@@ -1,0 +1,72 @@
+Shortcuts for new windows and folders, hidden files on German keyboards
+
+Ctrl+N opens a window and Ctrl+Shift+N makes a folder, as in other file
+managers. Shift turns the full stop into a colon on German keyboards.
+
+diff --git a/src/desktop/desktopwindow.cpp b/src/desktop/desktopwindow.cpp
+index dd7f5c6..d2286c2 100644
+--- a/src/desktop/desktopwindow.cpp
++++ b/src/desktop/desktopwindow.cpp
+@@ -392,8 +392,8 @@ bool DesktopWindow::handleKey(const ui::KeyEvent& event)
+                 break;
+             }
+         }
+-        // Command+Shift+.; Shift makes the key ">" on most layouts.
+-        if (modifiers == (ui::ControlModifier | ui::ShiftModifier) && (key == '.' || key == '>')) {
++        // Command+Shift+.; Shift makes the key ">" or, on German layouts, ":".
++        if (modifiers == (ui::ControlModifier | ui::ShiftModifier) && (key == '.' || key == '>' || key == ':')) {
+             model.setShowHiddenFiles(!model.showHiddenFiles());
+             return true;
+         }
+diff --git a/src/views/folderpage.cpp b/src/views/folderpage.cpp
+index 9472531..0a58651 100644
+--- a/src/views/folderpage.cpp
++++ b/src/views/folderpage.cpp
+@@ -430,8 +430,8 @@ bool FolderPage::handleKey(const ui::KeyEvent& event)
+                 break;
+             }
+         }
+-        // Command+Shift+.; Shift makes the key ">" on most layouts.
+-        if (modifiers == (ui::ControlModifier | ui::ShiftModifier) && (key == '.' || key == '>')) {
++        // Command+Shift+.; Shift makes the key ">" or, on German layouts, ":".
++        if (modifiers == (ui::ControlModifier | ui::ShiftModifier) && (key == '.' || key == '>' || key == ':')) {
+             model.setShowHiddenFiles(!model.showHiddenFiles());
+             return true;
+         }
+diff --git a/src/views/folderwindow.cpp b/src/views/folderwindow.cpp
+index 493a9ce..2ae140b 100644
+--- a/src/views/folderwindow.cpp
++++ b/src/views/folderwindow.cpp
+@@ -739,6 +739,15 @@ void FolderWindow::addShortcuts()
+     ui::Window& window = *m_window;
+     window.addShortcut(ui::ControlModifier, 'w', [this] { closeTab(m_currentTab); });
+     window.addShortcut(ui::ControlModifier, 'k', [this] { m_sidebar->connectToServer(); });
++    window.addShortcut(ui::ControlModifier, 'n', [this] {
++        if (FolderPage* page = currentPage())
++            page->model().openInNewWindow(page->currentUrl());
++    });
++    window.addShortcut(ui::ControlModifier | ui::ShiftModifier, 'n', [this] {
++        if (FolderPage* page = currentPage(); page && page->model().action("newFolder").visible
++            && page->model().action("newFolder").enabled)
++            page->model().newFolder();
++    });
+     // A disk image's window has no tabs and no search field.
+     if (m_kind == Kind::DiskImage)
+         return;
+@@ -1236,12 +1245,14 @@ void FolderWindow::buildMainMenu()
+     // A disk image's window has no tabs, path bar or search field.
+     const bool browser = m_kind == Kind::Browser;
+     ui::Menu* file = m_mainMenu->addSubmenu(tr("File"));
+-    file->addItem(tr("New Window"), onPage([](FolderPage& page) { page.model().openInNewWindow(page.currentUrl()); }));
++    const size_t newWindow = file->addItem(tr("New Window"), onPage([](FolderPage& page) { page.model().openInNewWindow(page.currentUrl()); }));
++    file->setItemKeyEquivalent(newWindow, "n", control);
+     if (browser) {
+         const size_t newTabRow = file->addItem(tr("New Tab"), onPage([this](FolderPage& page) { openTab(page.currentUrl()); }));
+         file->setItemKeyEquivalent(newTabRow, "t", control);
+     }
+-    addAction(file, "newFolder");
++    const size_t newFolder = addAction(file, "newFolder");
++    file->setItemKeyEquivalent(newFolder, "n", control | shift);
+     addAction(file, "newTextFile");
+     file->addSeparator();
+     const size_t open = addAction(file, "open");
