@@ -1,0 +1,618 @@
+Show a program's menus in the menu bar of other desktops
+
+Cutefish's own compositor takes the menus through a protocol of its own.
+Without it, export them on D-Bus as com.canonical.dbusmenu and tell the
+compositor where through gtk_shell1, as GTK programs do.
+
+diff --git a/protocols/gtk-shell.xml b/protocols/gtk-shell.xml
+new file mode 100644
+index 0000000..fb9ec21
+--- /dev/null
++++ b/protocols/gtk-shell.xml
+@@ -0,0 +1,38 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="gtk_shell">
++  <!-- Version 1 of the protocol GTK programs use with Mutter and Muffin, as
++       far as it tells the desktop where a window's menu is on D-Bus. -->
++  <interface name="gtk_shell1" version="1">
++    <event name="capabilities">
++      <arg name="capabilities" type="uint"/>
++    </event>
++    <request name="get_gtk_surface">
++      <arg name="gtk_surface" type="new_id" interface="gtk_surface1"/>
++      <arg name="surface" type="object" interface="wl_surface"/>
++    </request>
++    <request name="set_startup_id">
++      <arg name="startup_id" type="string" allow-null="true"/>
++    </request>
++    <request name="system_bell">
++      <arg name="surface" type="object" interface="gtk_surface1" allow-null="true"/>
++    </request>
++  </interface>
++  <interface name="gtk_surface1" version="1">
++    <request name="set_dbus_properties">
++      <arg name="application_id" type="string" allow-null="true"/>
++      <arg name="app_menu_path" type="string" allow-null="true"/>
++      <arg name="menubar_path" type="string" allow-null="true"/>
++      <arg name="window_object_path" type="string" allow-null="true"/>
++      <arg name="application_object_path" type="string" allow-null="true"/>
++      <arg name="unique_bus_name" type="string" allow-null="true"/>
++    </request>
++    <request name="set_modal"/>
++    <request name="unset_modal"/>
++    <request name="present">
++      <arg name="time" type="uint"/>
++    </request>
++    <event name="configure">
++      <arg name="states" type="array"/>
++    </event>
++  </interface>
++</protocol>
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 90d43c4..8dcaac6 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -55,6 +55,8 @@ cutefish_wayland_protocol(cutefish-shell-v1
+     ${PROJECT_SOURCE_DIR}/protocols/cutefish-shell-v1.xml)
+ cutefish_wayland_protocol(cutefish-main-menu-v1
+     ${PROJECT_SOURCE_DIR}/protocols/cutefish-main-menu-v1.xml)
++cutefish_wayland_protocol(gtk-shell
++    ${PROJECT_SOURCE_DIR}/protocols/gtk-shell.xml)
+ cutefish_wayland_protocol(cutefish-status-item-v1
+     ${PROJECT_SOURCE_DIR}/protocols/cutefish-status-item-v1.xml)
+ cutefish_wayland_protocol(cutefish-window-placement-v1
+@@ -158,6 +160,7 @@ add_library(cutefish-toolkit SHARED
+     wayland/selection.cpp
+     wayland/keyboard.cpp
+     wayland/main_menu.cpp
++    wayland/menu_export.cpp
+     wayland/text_input.cpp
+     wayland/shell_surface.cpp
+     wayland/wayland_window.cpp
+@@ -283,6 +286,7 @@ add_library(cutefish-toolkit SHARED
+     ${cutefish-surface-blur-v1_SOURCES}
+     ${cutefish-shell-v1_SOURCES}
+     ${cutefish-main-menu-v1_SOURCES}
++    ${gtk-shell_SOURCES}
+     ${cutefish-status-item-v1_SOURCES}
+     ${cutefish-window-placement-v1_SOURCES}
+ )
+diff --git a/src/ui/menu.h b/src/ui/menu.h
+index 51c17ab..3fa047b 100644
+--- a/src/ui/menu.h
++++ b/src/ui/menu.h
+@@ -21,6 +21,7 @@ struct PopupPlacement;
+ 
+ namespace wayland {
+ class MainMenuMirror;
++class MenuExport;
+ }
+ 
+ // What a submenu of a main menu is for: the menu bar opens the
+@@ -158,6 +159,7 @@ private:
+     friend class Surface;
+     friend class TestDriver;
+     friend class wayland::MainMenuMirror;
++    friend class wayland::MenuExport;
+ 
+     struct Item
+     {
+diff --git a/src/wayland/connection.cpp b/src/wayland/connection.cpp
+index ecc3956..4cbc892 100644
+--- a/src/wayland/connection.cpp
++++ b/src/wayland/connection.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include <cursor-shape-v1-client-protocol.h>
+ #include <cutefish-main-menu-v1-client-protocol.h>
++#include <gtk-shell-client-protocol.h>
+ #include <cutefish-shell-v1-client-protocol.h>
+ #include <cutefish-status-item-v1-client-protocol.h>
+ #include <cutefish-surface-blur-v1-client-protocol.h>
+@@ -42,6 +43,7 @@
+ #include "wayland/data_device.h"
+ #include "wayland/keyboard.h"
+ #include "wayland/main_menu.h"
++#include "wayland/menu_export.h"
+ #include "wayland/primary_selection.h"
+ #include "wayland/text_input.h"
+ #include "wayland/shell_surface.h"
+@@ -142,6 +144,8 @@ struct ConnectionListeners
+         } else if (strcmp(interface, cutefish_main_menu_manager_v1_interface.name) == 0) {
+             self->m_mainMenus = bind<cutefish_main_menu_manager_v1>(
+                 registry, name, &cutefish_main_menu_manager_v1_interface, version, 1);
++        } else if (strcmp(interface, gtk_shell1_interface.name) == 0) {
++            self->m_gtkShell = bind<gtk_shell1>(registry, name, &gtk_shell1_interface, version, 1);
+         } else if (strcmp(interface, cutefish_shell_v1_interface.name) == 0) {
+             self->m_shell = bind<cutefish_shell_v1>(registry, name, &cutefish_shell_v1_interface, version, 1);
+         } else if (strcmp(interface, wl_shm_interface.name) == 0) {
+@@ -752,6 +756,8 @@ Connection::~Connection()
+         cutefish_status_item_manager_v1_destroy(m_statusItems);
+     if (m_mainMenus)
+         cutefish_main_menu_manager_v1_destroy(m_mainMenus);
++    if (m_gtkShell)
++        gtk_shell1_destroy(m_gtkShell);
+     if (m_dialogManager)
+         xdg_wm_dialog_v1_destroy(m_dialogManager);
+     for (const auto& pending : m_activations)
+@@ -1079,6 +1085,24 @@ std::shared_ptr<MainMenuMirror> Connection::mainMenu(Menu* menu)
+     return mirror;
+ }
+ 
++std::shared_ptr<MenuExport> Connection::menuExport(Menu* menu)
++{
++    base::dbus::Connection* bus = menu ? base::dbus::Connection::session(&m_loop) : nullptr;
++    if (!bus)
++        return nullptr;
++    std::weak_ptr<MenuExport>& entry = m_menuExports[menu];
++    std::shared_ptr<MenuExport> exported = entry.lock();
++    // A menu at the address of one destroyed since.
++    if (exported && !exported->isAlive())
++        exported.reset();
++    if (!exported) {
++        exported = std::make_shared<MenuExport>(*this, *bus, menu);
++        entry = exported;
++    }
++    std::erase_if(m_menuExports, [](const auto& e) { return e.second.expired(); });
++    return exported;
++}
++
+ static void tokenDone(void* data, xdg_activation_token_v1* token, const char* tokenString)
+ {
+     auto* self = static_cast<Connection*>(data);
+diff --git a/src/wayland/connection.h b/src/wayland/connection.h
+index 5889c59..37457c6 100644
+--- a/src/wayland/connection.h
++++ b/src/wayland/connection.h
+@@ -18,6 +18,7 @@ struct cutefish_surface_blur_v1;
+ struct cutefish_shell_v1;
+ struct cutefish_status_item_manager_v1;
+ struct cutefish_window_hints_v1;
++struct gtk_shell1;
+ struct cutefish_window_placement_v1;
+ struct wl_compositor;
+ struct wl_subcompositor;
+@@ -67,6 +68,7 @@ namespace cutefish::ui::wayland {
+ 
+ class DataDevice;
+ class MainMenuMirror;
++class MenuExport;
+ class PrimarySelection;
+ class Keyboard;
+ class TextInput;
+@@ -118,6 +120,11 @@ public:
+     // The menu as a cutefish_menu_v1, one for all the windows showing it;
+     // null without mainMenus().
+     std::shared_ptr<MainMenuMirror> mainMenu(Menu* menu);
++    // Where windows tell other desktops about their menus; null without.
++    gtk_shell1* gtkShell() const { return m_gtkShell; }
++    // The menu on D-Bus, one for all the windows showing it; null without a
++    // session bus.
++    std::shared_ptr<MenuExport> menuExport(Menu* menu);
+     xdg_wm_dialog_v1* dialogManager() const { return m_dialogManager; }
+     zxdg_importer_v2* importer() const { return m_importer; }
+     wl_seat* seat() const { return m_seat; }
+@@ -225,6 +232,8 @@ private:
+     cutefish_status_item_manager_v1* m_statusItems = nullptr;
+     cutefish_main_menu_manager_v1* m_mainMenus = nullptr;
+     std::map<Menu*, std::weak_ptr<MainMenuMirror>> m_mainMenuMirrors;
++    gtk_shell1* m_gtkShell = nullptr;
++    std::map<Menu*, std::weak_ptr<MenuExport>> m_menuExports;
+     cutefish_shell_v1* m_shell = nullptr;
+     xdg_wm_dialog_v1* m_dialogManager = nullptr;
+     xdg_activation_v1* m_activation = nullptr;
+diff --git a/src/wayland/menu_export.cpp b/src/wayland/menu_export.cpp
+new file mode 100644
+index 0000000..3e64f25
+--- /dev/null
++++ b/src/wayland/menu_export.cpp
+@@ -0,0 +1,240 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "wayland/menu_export.h"
++
++#include <functional>
++
++#include "base/event_loop.h"
++#include "ui/event.h"
++#include "wayland/connection.h"
++
++namespace cutefish::ui::wayland {
++
++using base::dbus::Variant;
++using base::dbus::VariantMap;
++
++static std::string nextPath()
++{
++    static unsigned count = 0;
++    return "/org/cutefish/MenuBar/" + std::to_string(++count);
++}
++
++MenuExport::MenuExport(Connection& connection, base::dbus::Connection& bus, Menu* menu)
++    : m_connection(connection)
++    , m_menu(menu)
++    , m_alive(menu->m_alive)
++    , m_object(&bus, nextPath(), "com.canonical.dbusmenu")
++{
++    m_object.addProperty("Version", [] { return uint32_t(3); });
++    m_object.addProperty("Status", [] { return std::string("normal"); });
++    m_object.addProperty("TextDirection", [] { return std::string("ltr"); });
++    m_object.addProperty("IconThemePath", [] { return std::vector<std::string>(); });
++    m_object.addSignal("LayoutUpdated", "ui");
++    m_object.addSignal("ItemsPropertiesUpdated", "a(ia{sv})a(ias)");
++    m_object.addSignal("ItemActivationRequested", "iu");
++
++    m_object.addMethod("GetLayout", [this](int32_t parent, int32_t depth, std::vector<std::string>) {
++        Menu* from = menuOf(parent);
++        return std::tuple<uint32_t, Layout>(m_revision, layout(parent, from, depth));
++    });
++    m_object.addMethod("GetGroupProperties", [this](std::vector<int32_t> ids, std::vector<std::string>) {
++        std::vector<std::tuple<int32_t, VariantMap>> result;
++        for (int32_t id : ids)
++            result.emplace_back(id, properties(id));
++        return result;
++    });
++    m_object.addMethod("GetProperty", [this](int32_t id, std::string name) {
++        const VariantMap all = properties(id);
++        const auto found = all.find(name);
++        return found == all.end() ? Variant(std::string()) : found->second;
++    });
++    m_object.addMethod("Event", [this](int32_t id, std::string name, Variant, uint32_t) { event(id, name); });
++    m_object.addMethod("EventGroup", [this](std::vector<Event> events) {
++        for (const Event& e : events)
++            event(std::get<0>(e), std::get<1>(e));
++        return std::vector<int32_t>();
++    });
++    m_object.addMethod("AboutToShow", [this](int32_t id) { return aboutToShow(id); });
++    m_object.addMethod("AboutToShowGroup", [this](std::vector<int32_t> ids) {
++        std::vector<int32_t> updated;
++        for (int32_t id : ids) {
++            if (aboutToShow(id))
++                updated.push_back(id);
++        }
++        return std::tuple<std::vector<int32_t>, std::vector<int32_t>>(updated, {});
++    });
++    watch(menu);
++    m_object.publish();
++}
++
++MenuExport::~MenuExport()
++{
++    for (const auto& [menu, alive] : m_watched) {
++        if (!alive.expired())
++            menu->m_changed = nullptr;
++    }
++}
++
++void MenuExport::watch(Menu* menu)
++{
++    std::weak_ptr<bool>& alive = m_watched[menu];
++    if (alive.expired()) {
++        alive = menu->m_alive;
++        menu->m_changed = [this, self = std::weak_ptr<bool>(m_self)] {
++            if (!self.expired())
++                scheduleUpdate();
++        };
++    }
++    for (const Menu::Item& item : menu->m_items) {
++        if (item.submenu)
++            watch(item.submenu.get());
++    }
++}
++
++void MenuExport::scheduleUpdate()
++{
++    if (m_updatePosted)
++        return;
++    m_updatePosted = true;
++    // The program may be changing several rows at once.
++    m_connection.loop().post([self = std::weak_ptr<bool>(m_self), this] {
++        if (self.expired())
++            return;
++        m_updatePosted = false;
++        if (!isAlive())
++            return;
++        std::erase_if(m_watched, [](const auto& e) { return e.second.expired(); });
++        std::erase_if(m_places, [](const auto& e) { return e.second.alive.expired(); });
++        std::erase_if(m_ids, [this](const auto& e) { return !m_places.count(e.second); });
++        watch(m_menu);
++        m_object.emitSignal("LayoutUpdated", ++m_revision, int32_t(0));
++    });
++}
++
++int32_t MenuExport::idOf(Menu* menu, size_t index)
++{
++    int32_t& id = m_ids[{menu, index}];
++    const auto place = m_places.find(id);
++    // Another menu may have the address of one destroyed since.
++    if (id == 0 || place == m_places.end() || place->second.alive.expired()) {
++        if (id != 0)
++            m_places.erase(id);
++        id = m_nextId++;
++        m_places[id] = {menu, menu->m_alive, index};
++    }
++    return id;
++}
++
++Menu* MenuExport::menuOf(int32_t id) const
++{
++    if (id == 0)
++        return isAlive() ? m_menu : nullptr;
++    const auto found = m_places.find(id);
++    if (found == m_places.end() || found->second.alive.expired())
++        return nullptr;
++    const Place& place = found->second;
++    return place.index < place.menu->m_items.size() ? place.menu->m_items[place.index].submenu.get() : nullptr;
++}
++
++VariantMap MenuExport::properties(int32_t id) const
++{
++    const auto found = m_places.find(id);
++    if (found != m_places.end() && !found->second.alive.expired()) {
++        const std::vector<Menu::Item>& items = found->second.menu->m_items;
++        if (found->second.index < items.size())
++            return properties(items[found->second.index]);
++    }
++    return id == 0 ? VariantMap{{"children-display", std::string("submenu")}} : VariantMap();
++}
++
++VariantMap MenuExport::properties(const Menu::Item& item)
++{
++    VariantMap result;
++    if (!item.visible)
++        result["visible"] = false;
++    if (item.separator) {
++        result["type"] = std::string("separator");
++        return result;
++    }
++    // An underscore marks the access key, two are an underscore.
++    std::string label;
++    for (char c : item.text)
++        label += c == '_' ? std::string("__") : std::string(1, c);
++    result["label"] = label;
++    if (!item.enabled)
++        result["enabled"] = false;
++    if (!item.icon.empty())
++        result["icon-name"] = item.icon;
++    if (item.checked || item.mixed) {
++        result["toggle-type"] = std::string("checkmark");
++        result["toggle-state"] = int32_t(item.mixed ? -1 : 1);
++    }
++    if (!item.keyEquivalent.empty()) {
++        std::vector<std::string> keys;
++        if (item.keyModifiers & ControlModifier)
++            keys.push_back("Control");
++        if (item.keyModifiers & AltModifier)
++            keys.push_back("Alt");
++        if (item.keyModifiers & ShiftModifier)
++            keys.push_back("Shift");
++        if (item.keyModifiers & SuperModifier)
++            keys.push_back("Super");
++        keys.push_back(item.keyEquivalent);
++        result["shortcut"] = std::vector<std::vector<std::string>>{keys};
++    }
++    if (item.submenu) {
++        result["children-display"] = std::string("submenu");
++        // Not in the specification: menu bars that don't know it ignore it.
++        if (item.submenu->role() == MenuRole::Application)
++            result["x-cutefish-role"] = std::string("application");
++    }
++    return result;
++}
++
++MenuExport::Layout MenuExport::layout(int32_t id, Menu* menu, int32_t depth)
++{
++    std::vector<Variant> children;
++    if (menu && depth != 0) {
++        for (size_t i = 0; i < menu->m_items.size(); ++i)
++            children.push_back(Variant(layout(idOf(menu, i), menu->m_items[i].submenu.get(), depth - 1)));
++    }
++    return {id, properties(id), children};
++}
++
++bool MenuExport::aboutToShow(int32_t id)
++{
++    Menu* menu = menuOf(id);
++    if (!menu || !menu->onAboutToShow)
++        return false;
++    // The handler may change the menus, this one included.
++    const std::function<void()> handler = menu->onAboutToShow;
++    handler();
++    return true;
++}
++
++void MenuExport::event(int32_t id, const std::string& name)
++{
++    if (name != "clicked" && name != "closed")
++        return;
++    // After the reply: a handler may take its time, or destroy the menu.
++    m_connection.loop().post([self = std::weak_ptr<bool>(m_self), this, id, clicked = name == "clicked"] {
++        if (self.expired())
++            return;
++        std::function<void()> handler;
++        if (clicked) {
++            const auto found = m_places.find(id);
++            if (found == m_places.end() || found->second.alive.expired())
++                return;
++            const std::vector<Menu::Item>& items = found->second.menu->m_items;
++            if (found->second.index < items.size() && items[found->second.index].enabled)
++                handler = items[found->second.index].action;
++        } else if (Menu* menu = menuOf(id)) {
++            handler = menu->onClosed;
++        }
++        if (handler)
++            handler();
++    });
++}
++
++} // namespace cutefish::ui::wayland
+diff --git a/src/wayland/menu_export.h b/src/wayland/menu_export.h
+new file mode 100644
+index 0000000..f077691
+--- /dev/null
++++ b/src/wayland/menu_export.h
+@@ -0,0 +1,74 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <cstdint>
++#include <map>
++#include <memory>
++#include <string>
++#include <tuple>
++#include <utility>
++#include <vector>
++
++#include "base/dbus.h"
++#include "ui/menu.h"
++
++namespace cutefish::ui::wayland {
++
++class Connection;
++
++// One ui::Menu as a com.canonical.dbusmenu object, for desktops without
++// cutefish_main_menu_manager_v1 whose menu bar reads menus from D-Bus.
++// WaylandWindow tells the compositor where it is through gtk_shell1.
++class MenuExport
++{
++public:
++    MenuExport(Connection& connection, base::dbus::Connection& bus, Menu* menu);
++    ~MenuExport();
++
++    MenuExport(const MenuExport&) = delete;
++    MenuExport& operator=(const MenuExport&) = delete;
++
++    const std::string& path() const { return m_object.path(); }
++    // The menu still exists.
++    bool isAlive() const { return !m_alive.expired(); }
++
++private:
++    // An entry: the menu it is in and its place there. The root is no entry.
++    struct Place
++    {
++        Menu* menu = nullptr;
++        std::weak_ptr<bool> alive;
++        size_t index = 0;
++    };
++    // id, properties, children
++    using Layout = std::tuple<int32_t, base::dbus::VariantMap, std::vector<base::dbus::Variant>>;
++    using Event = std::tuple<int32_t, std::string, base::dbus::Variant, uint32_t>;
++
++    // The menu an id opens, null when it is gone or opens none.
++    Menu* menuOf(int32_t id) const;
++    int32_t idOf(Menu* menu, size_t index);
++    void watch(Menu* menu);
++    void scheduleUpdate();
++    Layout layout(int32_t id, Menu* menu, int32_t depth);
++    base::dbus::VariantMap properties(int32_t id) const;
++    static base::dbus::VariantMap properties(const Menu::Item& item);
++    bool aboutToShow(int32_t id);
++    void event(int32_t id, const std::string& name);
++
++    Connection& m_connection;
++    Menu* m_menu;
++    std::weak_ptr<bool> m_alive;
++    base::dbus::Object m_object;
++    std::map<int32_t, Place> m_places;
++    std::map<std::pair<Menu*, size_t>, int32_t> m_ids;
++    // The menus whose changes come here.
++    std::map<Menu*, std::weak_ptr<bool>> m_watched;
++    int32_t m_nextId = 1;
++    uint32_t m_revision = 1;
++    bool m_updatePosted = false;
++    std::shared_ptr<bool> m_self = std::make_shared<bool>(true);
++};
++
++} // namespace cutefish::ui::wayland
+diff --git a/src/wayland/wayland_window.cpp b/src/wayland/wayland_window.cpp
+index 0c57034..dcdeaa1 100644
+--- a/src/wayland/wayland_window.cpp
++++ b/src/wayland/wayland_window.cpp
+@@ -9,6 +9,7 @@
+ #include <wayland-egl.h>
+ 
+ #include <cutefish-main-menu-v1-client-protocol.h>
++#include <gtk-shell-client-protocol.h>
+ 
+ #include "include/core/SkBlendMode.h"
+ #include "include/core/SkCanvas.h"
+@@ -31,6 +32,7 @@
+ #include "wayland/connection.h"
+ #include "wayland/data_device.h"
+ #include "wayland/main_menu.h"
++#include "wayland/menu_export.h"
+ #include "wayland/text_input.h"
+ 
+ namespace cutefish::ui::wayland {
+@@ -62,6 +64,8 @@ WaylandWindow::~WaylandWindow()
+ {
+     for (SubsurfaceClient* client : std::vector<SubsurfaceClient*>(m_subsurfaces))
+         client->parentGone();
++    if (m_gtkSurface)
++        gtk_surface1_destroy(m_gtkSurface);
+     auto& gpu = *m_gpu;
+     if (m_eglSurface != EGL_NO_SURFACE) {
+         gpu.makeCurrent(m_eglSurface);
+@@ -540,8 +544,28 @@ void WaylandWindow::setUserResizable(bool resizable)
+         m_shell->setServerResize(resizable);
+ }
+ 
++void WaylandWindow::exportMainMenu(Menu* menu)
++{
++    if (!m_connection->gtkShell())
++        return;
++    std::shared_ptr<MenuExport> exported = m_connection->menuExport(menu);
++    if (exported == m_menuExport)
++        return;
++    if (!m_gtkSurface)
++        m_gtkSurface = gtk_shell1_get_gtk_surface(m_connection->gtkShell(), m_shell->surface());
++    // The compositor hears of the new menu before the old one goes.
++    const std::string name = exported ? base::dbus::Connection::session(&m_connection->loop())->uniqueName() : "";
++    gtk_surface1_set_dbus_properties(m_gtkSurface, nullptr, nullptr, exported ? exported->path().c_str() : nullptr,
++                                     nullptr, nullptr, exported ? name.c_str() : nullptr);
++    m_menuExport = std::move(exported);
++}
++
+ void WaylandWindow::setMainMenu(Menu* menu)
+ {
++    if (m_shell && m_shell->toplevel() && !m_connection->mainMenus()) {
++        exportMainMenu(menu);
++        return;
++    }
+     if (!m_shell || !m_shell->toplevel() || !m_connection->mainMenus())
+         return;
+     std::shared_ptr<MainMenuMirror> mirror = m_connection->mainMenu(menu);
+diff --git a/src/wayland/wayland_window.h b/src/wayland/wayland_window.h
+index 074595b..2684b2e 100644
+--- a/src/wayland/wayland_window.h
++++ b/src/wayland/wayland_window.h
+@@ -16,6 +16,7 @@
+ 
+ class SkSurface;
+ struct wl_egl_window;
++struct gtk_surface1;
+ 
+ namespace cutefish::ui::gpu {
+ class EglContext;
+@@ -25,6 +26,7 @@ namespace cutefish::ui::wayland {
+ 
+ class Connection;
+ class MainMenuMirror;
++class MenuExport;
+ 
+ // A child surface that hears of the window's commits.
+ class SubsurfaceClient
+@@ -174,6 +176,10 @@ private:
+     double m_outputScale = 0;
+     std::vector<SubsurfaceClient*> m_subsurfaces;
+     std::shared_ptr<MainMenuMirror> m_mainMenu;
++    // Without cutefish_main_menu_manager_v1: the menu on D-Bus.
++    void exportMainMenu(Menu* menu);
++    std::shared_ptr<MenuExport> m_menuExport;
++    gtk_surface1* m_gtkSurface = nullptr;
+     std::shared_ptr<MainMenuMirror> m_dockMenu;
+     wl_egl_window* m_eglWindow = nullptr;
+     EGLSurface m_eglSurface = EGL_NO_SURFACE;
