@@ -1,0 +1,21 @@
+name: Packages
+
+# Builds on our build server like the ISO. The job reaches the Docker
+# daemon of the build host, which means root there: never add a pull_request
+# trigger.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+jobs:
+  packages:
+    name: Build the Cutefish packages
+    runs-on: iso-builder
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: ./build.sh

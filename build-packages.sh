@@ -1,0 +1,85 @@
+#!/bin/bash
+# Runs inside the build container: builds the packages of `versions` with our
+# patches. A project whose commit, patches and dependencies are unchanged is
+# taken from the store, so a change to the file manager doesn't compile Skia
+# again.
+#
+# Usage: build-packages.sh <store>
+#   <store>/built/<project>-<key>/*.deb   every build, by content
+#   <store>/output/*.deb                  the current set
+set -euo pipefail
+
+STORE=$1
+REPO=$(cd "$(dirname "$0")" && pwd)
+WORK=/work
+JOBS=${JOBS:-8}
+export DEBIAN_FRONTEND=noninteractive DEB_BUILD_OPTIONS="parallel=${JOBS} nocheck"
+export GIT_AUTHOR_NAME=KintsugiOS GIT_AUTHOR_EMAIL=build@localhost
+export GIT_COMMITTER_NAME=KintsugiOS GIT_COMMITTER_EMAIL=build@localhost
+
+info() { echo >&2 "===]> $*"; }
+
+info "Installing the build tools..."
+apt-get update -q >/dev/null
+apt-get install -y -q --no-install-recommends devscripts equivs git ca-certificates curl unzip \
+  python3 debhelper dpkg-dev rsync xz-utils file >/dev/null
+
+mkdir -p "${WORK}" "${STORE}/built"
+rm -rf "${STORE}/output.new" && mkdir -p "${STORE}/output.new"
+
+checkout() {  # <project> <url> <commit>: the sources with our patches as one commit
+  git init -q "${WORK}/$1"
+  git -C "${WORK}/$1" fetch -q --depth 1 "$2" "$3"
+  git -C "${WORK}/$1" checkout -q --detach FETCH_HEAD
+  if compgen -G "${REPO}/patches/$1/*.patch" >/dev/null; then
+    for patch in "${REPO}/patches/$1"/*.patch; do
+      info "  $(basename "${patch}")"
+      git -C "${WORK}/$1" apply --index "${patch}"
+    done
+    # Same date as the upstream commit: the version stays the same for the same sources
+    GIT_COMMITTER_DATE=$(git -C "${WORK}/$1" log -1 --format=%cI) \
+      git -C "${WORK}/$1" commit -q --date="$(git -C "${WORK}/$1" log -1 --format=%cI)" -m "KintsugiOS patches"
+  fi
+}
+
+BUILD=$(date -u +%Y%m%d%H%M%S)
+key="$(. /etc/os-release; echo "${VERSION_ID}")"
+while read -r project url commit; do
+  [[ -z "${project}" || "${project}" == \#* ]] && continue
+  # Each key contains the one before, so whatever comes later is rebuilt too
+  key=$( { echo "${key} ${project} ${commit}"; cat "${REPO}/patches/${project}"/*.patch 2>/dev/null || true; } \
+    | sha256sum | cut -c1-16)
+  info "${project} ${commit:0:7} (${key})"
+  built="${STORE}/built/${project}-${key}"
+
+  if [ "${project}" = packaging ]; then
+    checkout "${project}" "${url}" "${commit}"
+    continue
+  fi
+  if [ -d "${built}" ]; then
+    info "  unchanged, from the store"
+    apt-get install -y -q "${built}"/*.deb >/dev/null
+  else
+    checkout "${project}" "${url}" "${commit}"
+    for fetch in "${WORK}/${project}"/scripts/fetch-*.sh; do
+      [ ! -e "${fetch}" ] || { info "  $(basename "${fetch}")"; "${fetch}"; }
+    done
+    out="${WORK}/packaging/out/debian"
+    rm -rf "${out}"
+    "${WORK}/packaging/debian/build.sh" --install --snapshot --build "${BUILD}" "${project}"
+    rm -rf "${built}.new" && mkdir -p "${built}.new"
+    find "${out}" -maxdepth 1 -name '*.deb' ! -name '*-dbgsym_*' -exec cp -t "${built}.new" {} +
+    mv "${built}.new" "${built}"
+  fi
+  cp "${built}"/*.deb "${STORE}/output.new/"
+done <"${REPO}/versions"
+
+info "Checking the file manager..."
+if ldd "$(command -v cutefish-filemanager)" | grep "not found"; then exit 1; fi
+
+(cd "${STORE}/output.new" && sha256sum ./*.deb >SHA256SUMS)
+chmod -R a+rX "${STORE}"
+rm -rf "${STORE}/output" && mv "${STORE}/output.new" "${STORE}/output"
+# Old builds are not needed for long
+find "${STORE}/built" -mindepth 1 -maxdepth 1 -mtime +60 -exec rm -rf {} +
+ls -l "${STORE}/output"

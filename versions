@@ -1,0 +1,7 @@
+# The CutefishOS projects this builds, in build order: name, repository, commit.
+# To update: raise the commits together, then check that patches/ still applies.
+packaging https://github.com/cutefishos/packaging 291b3751a774d5b400c93f5cad4b33abc1fe4c09
+cutefish-toolkit https://github.com/cutefishos/cutefish-toolkit acbf913abdb7b9a96ce10a2b3e92431f89bd97c9
+cutefish-framework https://github.com/cutefishos/cutefish-framework 9c61873bfd63350b4d37955f367f7a102866e289
+icons https://github.com/cutefishos/icons e8cd78d458b1405aa50afa1074c360eed7d7faf5
+filemanager https://github.com/cutefishos/filemanager 1e7ae30256493f5b398dc06b18c49336b6e6d0b1
