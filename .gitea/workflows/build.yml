@@ -10,6 +10,10 @@ on:
     paths-ignore: ['**.md']
   workflow_dispatch:
 
+concurrency:
+  group: packages
+  cancel-in-progress: true
+
 jobs:
   packages:
     name: Build the Cutefish packages

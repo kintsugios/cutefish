@@ -44,7 +44,8 @@ checkout() {  # <project> <url> <commit>: the sources with our patches as one co
 
 BUILD=$(date -u +%Y%m%d%H%M%S)
 key="$(. /etc/os-release; echo "${VERSION_ID}")"
-while read -r project url commit; do
+# From descriptor 3: apt and debhelper would read the list from stdin
+while read -r project url commit <&3; do
   [[ -z "${project}" || "${project}" == \#* ]] && continue
   # Each key contains the one before, so whatever comes later is rebuilt too
   key=$( { echo "${key} ${project} ${commit}"; cat "${REPO}/patches/${project}"/*.patch 2>/dev/null || true; } \
@@ -72,7 +73,7 @@ while read -r project url commit; do
     mv "${built}.new" "${built}"
   fi
   cp "${built}"/*.deb "${STORE}/output.new/"
-done <"${REPO}/versions"
+done 3<"${REPO}/versions"
 
 info "Checking the file manager..."
 if ldd "$(command -v cutefish-filemanager)" | grep "not found"; then exit 1; fi
