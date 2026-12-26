@@ -1,0 +1,252 @@
+Resize edges on other desktops
+
+Cutefish's compositor offers the edges of a window itself, others leave that
+to the program. Without cutefish_window_hints_v1, take the pointer along the
+inside of the frame and ask for xdg_toplevel.resize.
+
+diff --git a/src/wayland/shell_surface.cpp b/src/wayland/shell_surface.cpp
+index d9021b0..706ffa7 100644
+--- a/src/wayland/shell_surface.cpp
++++ b/src/wayland/shell_surface.cpp
+@@ -532,6 +532,12 @@ void ShellSurface::startMove()
+         xdg_toplevel_move(m_xdgToplevel, m_connection.seat(), m_connection.buttonSerial());
+ }
+ 
++void ShellSurface::startResize(uint32_t edge)
++{
++    if (m_xdgToplevel)
++        xdg_toplevel_resize(m_xdgToplevel, m_connection.seat(), m_connection.buttonSerial(), edge);
++}
++
+ void ShellSurface::setBlur(const RectF& rect, double radius)
+ {
+     cutefish_surface_blur_v1* blur = m_connection.surfaceBlur();
+diff --git a/src/wayland/shell_surface.h b/src/wayland/shell_surface.h
+index 06e6d3c..a112b66 100644
+--- a/src/wayland/shell_surface.h
++++ b/src/wayland/shell_surface.h
+@@ -135,6 +135,8 @@ public:
+     void setMinimumSize(int width, int height);
+     void setMaximumSize(int width, int height);
+     void startMove();
++    // `edge` as xdg_toplevel's resize_edge names it.
++    void startResize(uint32_t edge);
+     void setMaximized(bool maximized);
+     void setFullScreen(bool fullScreen);
+     void minimize();
+diff --git a/src/wayland/wayland_window.cpp b/src/wayland/wayland_window.cpp
+index dcdeaa1..be30a7e 100644
+--- a/src/wayland/wayland_window.cpp
++++ b/src/wayland/wayland_window.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include <cutefish-main-menu-v1-client-protocol.h>
+ #include <gtk-shell-client-protocol.h>
++#include <xdg-shell-client-protocol.h>
+ 
+ #include "include/core/SkBlendMode.h"
+ #include "include/core/SkCanvas.h"
+@@ -90,6 +91,7 @@ void WaylandWindow::setAppId(const std::string& appId)
+ 
+ void WaylandWindow::setMinimumSize(int width, int height)
+ {
++    m_minimumSize = {double(width), double(height)};
+     if (m_shell)
+         m_shell->setMinimumSize(width, height);
+ }
+@@ -107,6 +109,7 @@ WaylandWindow::WaylandWindow(Window* window, WaylandWindow* parent,
+ 
+ void WaylandWindow::setMaximumSize(int width, int height)
+ {
++    m_maximumSize = {double(width), double(height)};
+     if (m_shell)
+         m_shell->setMaximumSize(width, height);
+ }
+@@ -310,7 +313,8 @@ void WaylandWindow::setPlacementAnchor(const std::optional<PlacementAnchor>& anc
+ 
+ bool WaylandWindow::setDesktopRole(const std::string& outputName)
+ {
+-    return m_shell && m_shell->setDesktop(outputName);
++    m_desktop = m_shell && m_shell->setDesktop(outputName);
++    return m_desktop;
+ }
+ 
+ void WaylandWindow::setShellOutput(const std::string& outputName)
+@@ -359,13 +363,13 @@ void WaylandWindow::startMove()
+ 
+ void WaylandWindow::setCursorShape(CursorShape shape)
+ {
+-    if (m_shell)
++    if (m_shell && !m_resizeEdge)
+         m_shell->connection().setCursorShape(m_shell.get(), shape);
+ }
+ 
+ void WaylandWindow::setCursorImage(const Bitmap& image, int scale, double hotX, double hotY)
+ {
+-    if (m_shell)
++    if (m_shell && !m_resizeEdge)
+         m_shell->connection().setCursorImage(m_shell.get(), image, scale, hotX, hotY);
+ }
+ 
+@@ -498,6 +502,7 @@ void WaylandWindow::configure(int width, int height, const WindowStates& states)
+     // A status item's width is its own.
+     if (m_statusItem && width <= 0)
+         width = int(std::ceil(m_window->size().width));
++    m_states = states;
+     notifyConfigure(width, height, states);
+ }
+ 
+@@ -540,6 +545,7 @@ bool WaylandWindow::setScreenPosition(PointF position)
+ 
+ void WaylandWindow::setUserResizable(bool resizable)
+ {
++    m_userResizable = resizable;
+     if (m_shell)
+         m_shell->setServerResize(resizable);
+ }
+@@ -706,23 +712,111 @@ void WaylandWindow::discarded()
+     notifyDiscarded();
+ }
+ 
++uint32_t WaylandWindow::resizeEdge(double x, double y) const
++{
++    constexpr double kSide = 6;
++    constexpr double kCorner = 16;
++    if (!m_shell || !m_shell->toplevel() || m_connection->windowHints() || m_desktop || !m_userResizable
++        || m_states.maximized || m_states.fullScreen)
++        return XDG_TOPLEVEL_RESIZE_EDGE_NONE;
++    const SizeF size = m_window->size();
++    if (x < 0 || y < 0 || x >= size.width || y >= size.height)
++        return XDG_TOPLEVEL_RESIZE_EDGE_NONE;
++    const bool wide = m_maximumSize.width <= 0 || m_maximumSize.width > m_minimumSize.width;
++    const bool high = m_maximumSize.height <= 0 || m_maximumSize.height > m_minimumSize.height;
++    const double fromRight = size.width - x;
++    const double fromBottom = size.height - y;
++    // On an edge, the part near a corner takes both directions.
++    const bool onSide = wide && std::min(x, fromRight) <= kSide;
++    const bool onEnd = high && std::min(y, fromBottom) <= kSide;
++    if (!onSide && !onEnd)
++        return XDG_TOPLEVEL_RESIZE_EDGE_NONE;
++    uint32_t edge = XDG_TOPLEVEL_RESIZE_EDGE_NONE;
++    if (wide && std::min(x, fromRight) <= (onEnd ? kCorner : kSide))
++        edge |= x < fromRight ? XDG_TOPLEVEL_RESIZE_EDGE_LEFT : XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
++    if (high && std::min(y, fromBottom) <= (onSide ? kCorner : kSide))
++        edge |= y < fromBottom ? XDG_TOPLEVEL_RESIZE_EDGE_TOP : XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
++    return edge;
++}
++
++static CursorShape resizeCursor(uint32_t edge)
++{
++    switch (edge) {
++    case XDG_TOPLEVEL_RESIZE_EDGE_TOP:
++        return CursorShape::ResizeNorth;
++    case XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM:
++        return CursorShape::ResizeSouth;
++    case XDG_TOPLEVEL_RESIZE_EDGE_LEFT:
++        return CursorShape::ResizeWest;
++    case XDG_TOPLEVEL_RESIZE_EDGE_RIGHT:
++        return CursorShape::ResizeEast;
++    case XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT:
++        return CursorShape::ResizeNorthWest;
++    case XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT:
++        return CursorShape::ResizeNorthEast;
++    case XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT:
++        return CursorShape::ResizeSouthWest;
++    default:
++        return CursorShape::ResizeSouthEast;
++    }
++}
++
++// Takes the pointer from the window's views on an edge.
++void WaylandWindow::updateResizeEdge(double x, double y)
++{
++    const uint32_t edge = resizeEdge(x, y);
++    if (edge == m_resizeEdge)
++        return;
++    const bool leaving = !m_resizeEdge;
++    m_resizeEdge = edge;
++    if (!edge) {
++        // Sets the cursor of what is there, too.
++        notifyPointerEnter(x, y);
++        return;
++    }
++    if (leaving)
++        notifyPointerLeave();
++    m_connection->setCursorShape(m_shell.get(), resizeCursor(edge));
++}
++
+ void WaylandWindow::pointerEnter(double x, double y)
+ {
+-    notifyPointerEnter(x, y);
++    m_pressedButtons = 0;
++    m_resizeEdge = resizeEdge(x, y);
++    if (m_resizeEdge)
++        m_connection->setCursorShape(m_shell.get(), resizeCursor(m_resizeEdge));
++    else
++        notifyPointerEnter(x, y);
+ }
+ 
+ void WaylandWindow::pointerLeave()
+ {
+-    notifyPointerLeave();
++    m_pressedButtons = 0;
++    if (!m_resizeEdge)
++        notifyPointerLeave();
++    m_resizeEdge = 0;
+ }
+ 
+ void WaylandWindow::pointerMotion(double x, double y)
+ {
+-    notifyPointerMotion(x, y);
++    // A drag that began in the window goes on over its edges.
++    if (!m_pressedButtons)
++        updateResizeEdge(x, y);
++    if (!m_resizeEdge)
++        notifyPointerMotion(x, y);
+ }
+ 
+ void WaylandWindow::pointerButton(MouseButton button, bool pressed, uint32_t modifiers)
+ {
++    m_pressedButtons = std::max(0, m_pressedButtons + (pressed ? 1 : -1));
++    if (m_resizeEdge) {
++        if (pressed && button == MouseButton::Left) {
++            // The compositor has the pointer until the button is released.
++            m_pressedButtons = 0;
++            m_shell->startResize(m_resizeEdge);
++        }
++        return;
++    }
+     notifyPointerButton(button, pressed, modifiers);
+ }
+ 
+diff --git a/src/wayland/wayland_window.h b/src/wayland/wayland_window.h
+index 2684b2e..f0bc45e 100644
+--- a/src/wayland/wayland_window.h
++++ b/src/wayland/wayland_window.h
+@@ -12,6 +12,7 @@
+ #include "include/core/SkRefCnt.h"
+ 
+ #include "ui/platform_window.h"
++#include "ui/window.h"
+ #include "wayland/shell_surface.h"
+ 
+ class SkSurface;
+@@ -180,6 +181,18 @@ private:
+     void exportMainMenu(Menu* menu);
+     std::shared_ptr<MenuExport> m_menuExport;
+     gtk_surface1* m_gtkSurface = nullptr;
++    // Without cutefish_window_hints_v1 nobody else offers resize edges: the
++    // window does, along its inside. The edge as xdg_toplevel names it, 0
++    // for none.
++    uint32_t resizeEdge(double x, double y) const;
++    void updateResizeEdge(double x, double y);
++    uint32_t m_resizeEdge = 0;
++    int m_pressedButtons = 0;
++    bool m_userResizable = true;
++    bool m_desktop = false;
++    WindowStates m_states;
++    SizeF m_minimumSize;
++    SizeF m_maximumSize;
+     std::shared_ptr<MainMenuMirror> m_dockMenu;
+     wl_egl_window* m_eglWindow = nullptr;
+     EGLSurface m_eglSurface = EGL_NO_SURFACE;
