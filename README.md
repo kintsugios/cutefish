@@ -45,6 +45,20 @@ Our patches make it fit KintsugiOS:
 
 It calls UDisks2, which asks for the password.
 
+## Several screens
+
+Our patches to the compositor make it behave like macOS with more than one screen:
+
+- Every screen has a whole menu bar with the global menu, dimmed on the screens
+  without the active window. Menus and panels open on the screen they were clicked on.
+- The dock comes to the screen where the pointer keeps pushing against the bottom
+  edge. Launchpad opens on the screen with the pointer.
+
+The package build doesn't run the compositor's unit tests. By hand, with the built
+toolkit and framework installed: `cmake -B build -DBUILD_TESTING=ON`, then
+`menubar_view_test`, `app_menus_test`, `wallpaper_test`, `shell_components_test`
+and `launchpad_window_test`.
+
 ## Update Cutefish
 
 Raise the commits in `versions` together and push. If a patch no longer
