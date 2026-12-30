@@ -1,0 +1,83 @@
+GTK theme of KintsugiOS
+
+GTK programs use the MacTahoe theme when kintsugios-look has installed it,
+else Adwaita as before. Its header bars have their own sizes, so GTK 3 then
+goes without Cutefish's stylesheet for Adwaita.
+
+diff --git a/cutefish-services/appearance/gtksettings.cpp b/cutefish-services/appearance/gtksettings.cpp
+index 673df56..c3bc5b7 100644
+--- a/cutefish-services/appearance/gtksettings.cpp
++++ b/cutefish-services/appearance/gtksettings.cpp
+@@ -20,11 +20,25 @@ static std::string gtk3SettingsIniPath()
+     return paths::configHome() + "/gtk-3.0/settings.ini";
+ }
+ 
++// KintsugiOS's GTK theme, empty where it is not installed. The solid variant: the compositor
++// blurs nothing behind a GTK window.
++static std::string systemGtkTheme(bool darkMode)
++{
++    const std::string name = darkMode ? "MacTahoe-Dark-solid" : "MacTahoe-Light-solid";
++    for (const std::string &directory : paths::dataDirectories()) {
++        std::error_code error;
++        if (fs::exists(directory + "/themes/" + name + "/gtk-3.0/gtk.css", error))
++            return name;
++    }
++    return {};
++}
++
+ void writeGtkSettings(const GtkSettings &gtk)
+ {
+     const std::string fontName = gtk.fontFamily + ' ' + number(gtk.fontPointSize, 'g', -1);
+-    // No Cutefish GTK theme ships; Adwaita's dark variant is what gtk-theme can switch to.
+-    const std::string gtkTheme = gtk.darkMode ? "Adwaita-dark" : "Adwaita";
++    std::string gtkTheme = systemGtkTheme(gtk.darkMode);
++    if (gtkTheme.empty())
++        gtkTheme = gtk.darkMode ? "Adwaita-dark" : "Adwaita";
+     const bool subpixel = gtk.fontAntialias && gtk.fontRgba != "none";
+ 
+     // Only GTK clients on Xwayland still read this, for every key the compositor's XSETTINGS
+@@ -73,7 +87,8 @@ void writeGtkSettings(const GtkSettings &gtk)
+     });
+ }
+ 
+-static void ensureGtkCssImport(const std::string &gtkDir)
++// Without `wanted` takes the import out again.
++static void ensureGtkCssImport(const std::string &gtkDir, bool wanted = true)
+ {
+     const std::string importLine =
+             "@import url(\"" + url::fromLocalFile(CUTEFISH_GTK_CSS_DIR "/" + gtkDir + ".css") + "\");";
+@@ -93,6 +108,12 @@ static void ensureGtkCssImport(const std::string &gtkDir)
+     while (!lines.empty() && lines.back().empty())
+         lines.pop_back();
+ 
++    if (!wanted) {
++        if (std::erase(lines, importLine) && !file::writeAtomically(path, join(lines, "\n") + "\n"))
++            CF_WARNING(services::log()) << "Cannot write" << path;
++        return;
++    }
++
+     // GTK drops an @import that follows any rule, so ours has to lead the file. Rewriting an
+     // unchanged file would make every running GTK client reload its styles.
+     if (!lines.empty() && lines.front() == importLine)
+@@ -106,6 +127,8 @@ static void ensureGtkCssImport(const std::string &gtkDir)
+ 
+ void ensureGtkCssImports()
+ {
+-    ensureGtkCssImport("gtk-3.0");
++    // The stylesheet fits Adwaita's header bars and pulls the buttons of the KintsugiOS theme
++    // apart. GTK 4 keeps it for libadwaita, which follows no GTK theme.
++    ensureGtkCssImport("gtk-3.0", systemGtkTheme(false).empty());
+     ensureGtkCssImport("gtk-4.0");
+ }
+diff --git a/cutefish-services/appearance/gtksettings.h b/cutefish-services/appearance/gtksettings.h
+index 3bb9ef5..3e2baaa 100644
+--- a/cutefish-services/appearance/gtksettings.h
++++ b/cutefish-services/appearance/gtksettings.h
+@@ -24,6 +24,7 @@ void writeGtkSettings(const GtkSettings &settings);
+ 
+ // Puts the Cutefish stylesheet import at the top of the user's gtk.css for GTK 3 and 4, keeping
+ // the rest of the file. It is re-added at every login, even after the user removed it.
++// With KintsugiOS's GTK theme installed, GTK 3 goes without it.
+ void ensureGtkCssImports();
+ 
+ #endif
