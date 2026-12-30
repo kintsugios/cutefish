@@ -1,6 +1,6 @@
 name: Packages
 
-# Builds on our build server like the ISO. The job reaches the Docker
+# Builds on a build server of ours like the ISO. The job reaches the Docker
 # daemon of the build host, which means root there: never add a pull_request
 # trigger.
 
@@ -23,3 +23,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build
         run: ./build.sh
+        env:
+          STORE: ${{ vars.PACKAGE_STORE }}

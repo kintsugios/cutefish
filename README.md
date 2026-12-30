@@ -13,8 +13,8 @@ This repository holds no Cutefish sources, only:
 
 ## Build
 
-Every push to `main` builds on our build server. The `.deb` files end up on
-that host in `/srv/kintsugios-cutefish/output`. A project is only
+Every push to `main` builds on our build server. The `.deb` files end up
+there in `output` below `STORE`. A project is only
 compiled again if its commit, its patches or a project before it changed; the
 first build compiles Skia and takes the longest.
 

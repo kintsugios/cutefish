@@ -3,13 +3,13 @@
 # release Linux Mint 27 is based on. Works from a CI job that only reaches the
 # Docker daemon of its host: the sources are copied into the container.
 #
-# STORE  directory ON THE DOCKER HOST for the builds and the result
+# STORE  directory ON THE DOCKER HOST for the builds and the result, required
 # CPUS, MEMORY  limits of the container
 set -euo pipefail
 cd "$(dirname "$0")"
 
 IMAGE=ubuntu:26.04
-STORE=${STORE:-/srv/kintsugios-cutefish}
+STORE=${STORE:?set it to a directory on the Docker host}
 CPUS=${CPUS:-12}
 MEMORY=${MEMORY:-12g}
 NAME="kintsugios-cutefish-${GITHUB_RUN_ID:-local}-$$"
