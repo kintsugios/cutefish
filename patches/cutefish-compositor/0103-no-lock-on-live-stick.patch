@@ -1,0 +1,65 @@
+diff --git a/src/core/compositor_shell.cpp b/src/core/compositor_shell.cpp
+index d8bd6e3..5d17d69 100644
+--- a/src/core/compositor_shell.cpp
++++ b/src/core/compositor_shell.cpp
+@@ -614,7 +614,7 @@ bool CompositorShell::init()
+     });
+     m_screenSaver.registerService();
+     if (!m_options.noDrm)
+-        m_sleepLock.start(!m_options.login);
++        m_sleepLock.start(!m_options.login && !session::isLiveSystem());
+     m_seat.setSessionGate(&m_sessionController);
+     m_windowManager.setSessionGate(&m_sessionController);
+     m_secureOutputsUpdate = m_displayManager.displaysChanged.connect([this](uint64_t, uint64_t) {
+diff --git a/src/session/session_controller.cpp b/src/session/session_controller.cpp
+index 9d88eb4..5b1109f 100644
+--- a/src/session/session_controller.cpp
++++ b/src/session/session_controller.cpp
+@@ -6,6 +6,8 @@
+ 
+ #include <algorithm>
+ 
++#include "base/file.h"
++#include "base/strings.h"
+ #include "core/logging.h"
+ #include "display/display_types.h"
+ #include "session/secure_container.h"
+@@ -75,6 +77,13 @@ void SessionController::setState(SessionState state)
+         observer->onSessionStateChanged(state);
+ }
+ 
++bool isLiveSystem(const std::string &commandLine)
++{
++    const std::vector<std::string> words =
++            base::strings::splitWhitespace(base::file::read(commandLine).value_or(std::string()));
++    return std::find(words.begin(), words.end(), "boot=casper") != words.end();
++}
++
+ void SessionController::setSleeping(bool sleeping)
+ {
+     if (m_sleeping == sleeping)
+@@ -95,7 +104,8 @@ bool SessionController::requestLock()
+             m_secure->setCovered(true, false);
+         return true;
+     }
+-    if (isBlocked())
++    static const bool live = isLiveSystem();
++    if (isBlocked() || live)
+         return false;
+     setState(SessionState::Locking);
+     return true;
+diff --git a/src/session/session_state.h b/src/session/session_state.h
+index 5b6e584..2cf6420 100644
+--- a/src/session/session_state.h
++++ b/src/session/session_state.h
+@@ -25,6 +25,10 @@ constexpr bool isSessionBlocked(SessionState state)
+ 
+ const char *toString(SessionState state);
+ 
++// The session of a live stick (casper). Its user has no password, so a locked
++// screen could never be unlocked again: there is no lock.
++bool isLiveSystem(const std::string &commandLine = "/proc/cmdline");
++
+ class SessionObserver
+ {
+ public:

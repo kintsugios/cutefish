@@ -88,7 +88,12 @@ applies, the build stops and names it.
 The toolkit only speaks Wayland. In the X11 session, and for the icons on the
 desktop, KintsugiOS uses Nemo.
 
-Not built: Cutefish's installer, web browser, boot screen, terminal and small
+Of Cutefish's installer only the window is built. Its service, which erases the
+disk, is cut out; the window talks to the one in `iso-builder`, which keeps all
+data. The window also has pages of our own: Wi-Fi, region, keyboard, where to
+install, programs.
+
+Not built: Cutefish's web browser, boot screen, terminal and small
 programs, and the packages `cutefish-desktop` and `cutefish-release`. Those two
 would rename the system and add Cutefish's own package source for Debian.
 

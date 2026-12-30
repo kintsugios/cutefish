@@ -1,0 +1,25 @@
+diff --git a/cutefish-services/power/displaypolicy.cpp b/cutefish-services/power/displaypolicy.cpp
+index 2de7f3d..4f7ad00 100644
+--- a/cutefish-services/power/displaypolicy.cpp
++++ b/cutefish-services/power/displaypolicy.cpp
+@@ -12,6 +12,7 @@
+ #include <string>
+ #include <utility>
+ 
++#include "base/file.h"
+ #include "log.h"
+ 
+ using namespace std::chrono_literals;
+@@ -395,7 +396,11 @@ void DisplayPolicy::startSuspendCountdown()
+     m_suspendTimer.stop();
+     m_suspendDue = false;
+ 
+-    if (!idleSleepApplies())
++    // A live stick (casper) stays awake: an installation may be running, and
++    // the stick may not come back after sleep.
++    static const bool live =
++            file::read("/proc/cmdline").value_or(std::string()).find("boot=casper") != std::string::npos;
++    if (live || !idleSleepApplies())
+         return;
+ 
+     m_displayOffTimer.restart();

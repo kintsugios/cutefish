@@ -82,10 +82,15 @@ while read -r project url commit <&3; do
 done 3<"${REPO}/versions"
 
 info "Checking the programs..."
-for program in filemanager disk-utility compositor dm session settings; do
+for program in filemanager disk-utility compositor dm session settings installer; do
   path=$(command -v "cutefish-${program}") || { echo >&2 "cutefish-${program} is missing"; exit 1; }
   if ldd "${path}" | grep "not found"; then exit 1; fi
 done
+
+# Cutefish's own service erases disks. Ours comes with the ISO and never does.
+if dpkg -L cutefish-installer | grep -E "installer-service|dbus-1|systemd"; then
+  echo >&2 "cutefish-installer brings its erasing service"; exit 1
+fi
 
 (cd "${NEW}" && sha256sum ./*.deb >SHA256SUMS)
 chmod -R a+rX "${STORE}"

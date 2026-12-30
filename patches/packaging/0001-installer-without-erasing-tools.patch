@@ -1,0 +1,22 @@
+diff --git a/debian/cutefish-installer/debian/control b/debian/cutefish-installer/debian/control
+index c6cf2e5..154ac86 100644
+--- a/debian/cutefish-installer/debian/control
++++ b/debian/cutefish-installer/debian/control
+@@ -13,15 +13,8 @@ Homepage: https://github.com/cutefishos/cutefish-installer
+ Package: cutefish-installer
+ Architecture: any
+ Depends: cutefish-toolkit,
+-         cryptsetup-initramfs,
+-         dmsetup,
+-         dosfstools,
+-         e2fsprogs,
+-         fdisk,
+-         squashfs-tools,
+-         util-linux,
+          ${misc:Depends},
+          ${shlibs:Depends}
+ Description: Cutefish installer
+- Installs Cutefish from the live system onto a disk. It is meant for the live
+- image only: installing the system removes it.
++ The window of the KintsugiOS installer. The work is done by the service of
++ KintsugiOS's ISO, which keeps all data. Installing the system removes it.
