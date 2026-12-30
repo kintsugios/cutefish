@@ -21,8 +21,8 @@ This repository holds no Cutefish sources, only:
 ## Build
 
 Every push to `main` builds on our build server. This branch is started by
-hand (Actions, Packages, Run workflow). The `.deb` files end up on that host in
-`/srv/kintsugios-cutefish/output-desktop`, those of `main` in
+hand (Actions, Packages, Run workflow). The `.deb` files end up there in
+`output-desktop` below `STORE`, those of `main` in
 `output`, whose packages all go into the normal ISO. A project is only
 compiled again if its commit, its patches or a project before it changed; the
 first build compiles Skia and takes the longest.
