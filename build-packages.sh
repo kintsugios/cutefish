@@ -33,22 +33,26 @@ apt-get install -y -q --no-install-recommends devscripts equivs git ca-certifica
 mkdir -p "${WORK}" "${STORE}/built"
 rm -rf "${NEW}" && mkdir -p "${NEW}"
 
+NOW=$(date +%s)
+BUILD=$(date -u -d "@${NOW}" +%Y%m%d%H%M%S)
+
 checkout() {  # <project> <url> <commit>: the sources with our patches as one commit
   git init -q "${WORK}/$1"
   git -C "${WORK}/$1" fetch -q --depth 1 "$2" "$3"
   git -C "${WORK}/$1" checkout -q --detach FETCH_HEAD
-  if compgen -G "${REPO}/patches/$1/*.patch" >/dev/null; then
-    for patch in "${REPO}/patches/$1"/*.patch; do
-      info "  $(basename "${patch}")"
-      git -C "${WORK}/$1" apply --index "${patch}"
-    done
-    # Same date as the upstream commit: the version stays the same for the same sources
-    GIT_COMMITTER_DATE=$(git -C "${WORK}/$1" log -1 --format=%cI) \
-      git -C "${WORK}/$1" commit -q --date="$(git -C "${WORK}/$1" log -1 --format=%cI)" -m "KintsugiOS patches"
-  fi
+  for patch in "${REPO}/patches/$1"/*.patch; do
+    [ -e "${patch}" ] || continue
+    info "  $(basename "${patch}")"
+    git -C "${WORK}/$1" apply --index "${patch}"
+  done
+  # The version is this commit's date, then its hash. Dated like the upstream
+  # commit, two builds with different patches would sort by hash, and apt would
+  # take the newer one for a downgrade. Without patches too: dropping the last
+  # one must not lead back to the upstream date.
+  GIT_COMMITTER_DATE="@${NOW} +0000" \
+    git -C "${WORK}/$1" commit -q --allow-empty --date="@${NOW} +0000" -m "KintsugiOS patches"
 }
 
-BUILD=$(date -u +%Y%m%d%H%M%S)
 key="$(. /etc/os-release; echo "${VERSION_ID}")"
 # From descriptor 3: apt and debhelper would read the list from stdin
 while read -r project url commit <&3; do
