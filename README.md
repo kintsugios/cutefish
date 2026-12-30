@@ -128,6 +128,26 @@ the document is drawn by a new helper.
 
 Its test is `QuickLook*` in `filemanager-tests`, which needs both helpers built.
 
+## Columns view
+
+"As Columns" in the View menu, or the third button in the header, shows the folders
+of the path side by side, like the Finder. Left and Right move between them.
+
+- `patches/filemanager/0103` is upstream's open pull request
+  [92](https://github.com/cutefishos/filemanager/pull/92) by piazzean, unchanged but
+  for one menu row. Once upstream merges it, drop it and check what of `0104`, our
+  fixes, is still needed.
+- With one folder selected, whose contents show in the next column, Paste, New Folder
+  and the search go into that folder. Rename, the trash and Quick Look are for the
+  selected item itself.
+- Before a folder gets a column, a thread checks that it answers. Selecting one on a
+  server that is gone therefore freezes nothing; opening it still does, as in
+  every view.
+- The trash, search results and folders that are not local show the list instead.
+
+Its tests are `ColumnViewTest`, `ColumnBrowserTest` and `ColumnPathsTest` in
+`filemanager-tests`.
+
 ## Windows of an application, Force Quit
 
 Two shortcuts of macOS in the compositor. Their names in Settings > Keyboard >
