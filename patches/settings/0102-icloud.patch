@@ -1,0 +1,636 @@
+diff --git a/po/de.po b/po/de.po
+index cba4792..a52d990 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -2951,3 +2951,103 @@ msgstr "Keine Ergebnisse"
+ #~ msgctxt "key"
+ #~ msgid "Mail"
+ #~ msgstr "Mail"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "iCloud"
++msgstr "iCloud"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Sign Out…"
++msgstr "Abmelden …"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Sign in with your Apple Account"
++msgstr "Mit deinem Apple Account anmelden"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Email address"
++msgstr "E-Mail-Adresse"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "name@icloud.com"
++msgstr "name@icloud.com"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "App-specific password"
++msgstr "App-spezifisches Passwort"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Sign In"
++msgstr "Anmelden"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "How to get an app-specific password"
++msgstr "So bekommst du ein app-spezifisches Passwort"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Create it at account.apple.com under Sign-In and Security. Your normal password stays with Apple, and you can revoke the app-specific one there at any time."
++msgstr "Erstelle es auf account.apple.com unter „Anmeldung und Sicherheit“. Dein normales Passwort bleibt bei Apple, und das app-spezifische kannst du dort jederzeit widerrufen."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Open Apple Account…"
++msgstr "Apple Account öffnen …"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Use on this computer"
++msgstr "Auf diesem Computer verwenden"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Calendars"
++msgstr "Kalender"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Contacts"
++msgstr "Kontakte"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "iCloud Mail is added in your mail program, with your iCloud address and the app-specific password."
++msgstr "iCloud Mail richtest du in deinem Mail-Programm ein, mit deiner iCloud-Adresse und dem app-spezifischen Passwort."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "The account service does not answer."
++msgstr "Der Kontodienst antwortet nicht."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Signed in to iCloud"
++msgstr "Bei iCloud angemeldet"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Your calendars and contacts, the same on all your devices."
++msgstr "Deine Kalender und Kontakte, gleich auf all deinen Geräten."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "iCloud did not accept the Apple Account or the password. Check both, or create a new app-specific password."
++msgstr "iCloud hat den Apple Account oder das Passwort nicht angenommen. Prüfe beides oder erstelle ein neues app-spezifisches Passwort."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "iCloud cannot be reached. Check the internet connection and try again."
++msgstr "iCloud ist nicht erreichbar. Prüfe die Internetverbindung und versuche es noch einmal."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "An app-specific password like abcd-efgh-ijkl-mnop is needed. The password of your Apple Account does not work here."
++msgstr "Hier brauchst du ein app-spezifisches Passwort wie abcd-efgh-ijkl-mnop. Das Passwort deines Apple Accounts funktioniert hier nicht."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Signing in failed."
++msgstr "Die Anmeldung ist fehlgeschlagen."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Sign out of iCloud?"
++msgstr "Bei iCloud abmelden?"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Calendars and contacts disappear from this computer. They stay in iCloud."
++msgstr "Kalender und Kontakte verschwinden von diesem Computer. In iCloud bleiben sie erhalten."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Sign Out"
++msgstr "Abmelden"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Apple Account, Apple ID, calendar, contacts, cloud, sync"
++msgstr "Apple Account, Apple-ID, Kalender, Kontakte, Cloud, synchronisieren"
+diff --git a/src/images/icloud.svg b/src/images/icloud.svg
+new file mode 100644
+index 0000000..7a929ad
+--- /dev/null
++++ b/src/images/icloud.svg
+@@ -0,0 +1,5 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
++  <defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="#5ac8f5"/><stop offset="1" stop-color="#2a7de1"/></linearGradient></defs>
++  <rect x="3" y="3" width="42" height="42" rx="10" fill="url(#g)"/>
++  <g fill="#fff"><circle cx="17" cy="27" r="6"/><circle cx="25" cy="22" r="8"/><circle cx="33" cy="28" r="5"/><rect x="17" y="25" width="16" height="8"/></g>
++</svg>
+diff --git a/src/images/sidebar/dark/icloud.svg b/src/images/sidebar/dark/icloud.svg
+new file mode 100644
+index 0000000..57b28fe
+--- /dev/null
++++ b/src/images/sidebar/dark/icloud.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"><g fill="#fff"><circle cx="7" cy="14.5" r="4.5"/><circle cx="12.8" cy="10.8" r="6"/><circle cx="18.2" cy="15" r="4"/><rect x="7" y="13" width="11.2" height="6"/></g></svg>
+diff --git a/src/pages/icloud/icloudpage.cpp b/src/pages/icloud/icloudpage.cpp
+new file mode 100644
+index 0000000..d41364e
+--- /dev/null
++++ b/src/pages/icloud/icloudpage.cpp
+@@ -0,0 +1,394 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <algorithm>
++#include <chrono>
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/dbus.h"
++#include "base/i18n.h"
++#include "base/process.h"
++#include "base/strings.h"
++#include "base/timer.h"
++#include "ui/button.h"
++#include "ui/cell_layout.h"
++#include "ui/color_provider.h"
++#include "ui/dialog_window.h"
++#include "ui/label.h"
++#include "ui/progress_bar.h"
++#include "ui/switch.h"
++#include "ui/text_field.h"
++#include "widgets/card.h"
++#include "widgets/formdialog.h"
++#include "widgets/listrow.h"
++#include "widgets/metrics.h"
++#include "widgets/picture.h"
++#include "widgets/rowicon.h"
++#include "widgets/sections.h"
++#include "window/page.h"
++#include "window/pagelist.h"
++#include "window/settingswindow.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using cutefish::i18n::tr;
++namespace dbus = cutefish::base::dbus;
++
++namespace settings {
++
++namespace {
++
++constexpr const char* kService = "org.kintsugios.Accounts";
++constexpr const char* kPath = "/org/kintsugios/Accounts";
++constexpr const char* kInterface = "org.kintsugios.Accounts1";
++constexpr const char* kAppleAccountUrl = "https://account.apple.com/account/manage";
++constexpr double kPictureSize = 56;
++constexpr double kFieldWidth = 260;
++// Right after signing in the calendars and address books are still looked for.
++constexpr int kPolls = 10;
++
++template<typename T>
++T valueOf(const dbus::VariantMap& map, const char* key)
++{
++    const auto found = map.find(key);
++    return found == map.end() ? T {} : found->second.value<T>();
++}
++
++// The page's head as on a Mac: the picture, what it is, and a line about it.
++class HeadCard : public Card
++{
++public:
++    HeadCard()
++    {
++        RowLayout* row = addChild<RowLayout>();
++        row->setSpacing(metrics::l);
++        row->setLayoutHints({.fillWidth = true});
++        Picture* picture = row->addChild<Picture>(dataPath("images/icloud.svg"));
++        picture->setLayoutHints({.alignment = Alignment::Center, .preferredWidth = kPictureSize,
++                                 .preferredHeight = kPictureSize});
++        ColumnLayout* texts = row->addChild<ColumnLayout>();
++        texts->setSpacing(metrics::textSpacing);
++        texts->setLayoutHints({.fillWidth = true, .verticalAlignment = Alignment::Center});
++        m_title = texts->addChild<Label>();
++        m_title->setName("icloud:title");
++        m_title->setFontSize(18);
++        m_title->setWeight(600);
++        m_title->setElide(Label::Elide::Right);
++        m_title->setLayoutHints({.fillWidth = true});
++        m_detail = texts->addChild<SecondaryLabel>();
++        m_detail->setWrap(true);
++        m_detail->setLayoutHints({.fillWidth = true});
++        signOut = row->addChild<Button>(tr("Sign Out…"));
++        signOut->setName("icloud:signout");
++        signOut->setLayoutHints({.alignment = Alignment::Center});
++    }
++
++    void setText(std::string title, std::string detail)
++    {
++        m_title->setText(std::move(title));
++        m_detail->setText(std::move(detail));
++    }
++
++    Button* signOut;
++
++private:
++    Label* m_title;
++    Label* m_detail;
++};
++
++// A service of the account with its switch, and under its name what it brings.
++class ServiceRow : public ListRow
++{
++public:
++    ServiceRow(const std::string& title, const std::string& glyph, Color tint)
++    {
++        setInteractive(false);
++        setMinimumRowHeight(metrics::twoLineRowHeight);
++        setLeading<RowIcon>(glyph, tint);
++        ColumnLayout* texts = addContent<ColumnLayout>();
++        texts->setSpacing(metrics::textSpacing);
++        texts->setLayoutHints({.fillWidth = true, .verticalAlignment = Alignment::Center});
++        texts->addChild<Label>(title)->setLayoutHints({.fillWidth = true});
++        m_detail = texts->addChild<SecondaryLabel>();
++        m_detail->setElide(Label::Elide::Right);
++        m_detail->setLayoutHints({.fillWidth = true});
++        toggle = addContent<Switch>();
++        setTrailingSwitchPadding(toggle);
++    }
++
++    void setDetail(std::string text)
++    {
++        m_detail->setVisible(!text.empty());
++        m_detail->setText(std::move(text));
++    }
++
++    Switch* toggle;
++
++private:
++    SecondaryLabel* m_detail;
++};
++
++// The iCloud account of this user. What is behind it is the business of
++// org.kintsugios.Accounts, the only thing this page talks to.
++class ICloudPage : public Page
++{
++public:
++    explicit ICloudPage(SettingsWindow& window)
++        : Page(window, tr("iCloud"))
++        , m_service(dbus::Connection::session(), kService, kPath, kInterface)
++    {
++        m_service.setTimeout(std::chrono::seconds(60));
++
++        m_head = content()->addChild<HeadCard>();
++        m_head->setLayoutHints({.fillWidth = true});
++        m_head->signOut->onClicked = [this] { confirmSignOut(); };
++
++        m_form = content()->addChild<Section>(tr("Sign in with your Apple Account"));
++        m_form->setLayoutHints({.fillWidth = true});
++        Card* form = m_form->addChild<Card>(Card::Style::List);
++        form->setLayoutHints({.fillWidth = true});
++        m_appleId = form->addChild<TextFieldRow>(tr("Email address"), kFieldWidth)->field();
++        m_appleId->setName("icloud:id");
++        m_appleId->setPlaceholder(tr("name@icloud.com"));
++        m_appleId->onTextEdited = [this] { update(); };
++        m_appleId->onAccepted = [this] { m_password->setFocus(); };
++        m_password = form->addChild<TextFieldRow>(tr("App-specific password"), kFieldWidth)->field();
++        m_password->setName("icloud:password");
++        m_password->setEchoMode(TextField::EchoMode::Password);
++        m_password->setPlaceholder("xxxx-xxxx-xxxx-xxxx");
++        m_password->onTextEdited = [this] { update(); };
++        m_password->onAccepted = [this] { signIn(); };
++        ListRow* action = form->addChild<ListRow>();
++        action->setInteractive(false);
++        m_message = action->addContent<Label>();
++        m_message->setName("icloud:message");
++        m_message->setColor(accent::red);
++        m_message->setWrap(true);
++        m_message->setLayoutHints({.fillWidth = true, .verticalAlignment = Alignment::Center});
++        m_busy = action->addContent<BusyIndicator>();
++        m_signIn = action->addContent<Button>(tr("Sign In"));
++        m_signIn->setName("icloud:signin");
++        m_signIn->onClicked = [this] { signIn(); };
++
++        m_help = content()->addChild<Section>(tr("How to get an app-specific password"));
++        m_help->setLayoutHints({.fillWidth = true});
++        Card* help = m_help->addChild<Card>();
++        help->setLayoutHints({.fillWidth = true});
++        Label* text = help->addChild<Label>(
++                tr("Create it at account.apple.com under Sign-In and Security. Your normal password stays with Apple, "
++                   "and you can revoke the app-specific one there at any time."));
++        text->setWrap(true);
++        text->setLayoutHints({.fillWidth = true});
++        help->addChild<LinkLabel>(tr("Open Apple Account…"))->onClicked = [] {
++            base::Process::startDetached("xdg-open", {kAppleAccountUrl});
++        };
++
++        m_services = content()->addChild<Section>(tr("Use on this computer"));
++        m_services->setLayoutHints({.fillWidth = true});
++        Card* services = m_services->addChild<Card>(Card::Style::List);
++        services->setLayoutHints({.fillWidth = true});
++        m_calendars = addService(services, "calendars", tr("Calendars"), "datetime.svg", Color::rgb(0xFF5C6D));
++        m_contacts = addService(services, "contacts", tr("Contacts"), "accounts.svg", Color::rgb(0xDA7C43));
++        m_note = content()->addChild<Footnote>(
++                tr("iCloud Mail is added in your mail program, with your iCloud address and the app-specific "
++                   "password."));
++
++        m_poll.setSingleShot(true);
++        m_poll.onTimeout = [this] { refresh(); };
++        m_changed = m_service.onSignal("ICloudChanged", [this](const dbus::Message&) { refresh(); });
++        update();
++        refresh();
++    }
++
++private:
++    ServiceRow* addService(Card* card, const std::string& id, const std::string& title, const std::string& glyph,
++                           Color tint)
++    {
++        ServiceRow* row = card->addChild<ServiceRow>(title, glyph, tint);
++        row->toggle->setName("icloud:" + id);
++        row->toggle->onToggled = [this, id](bool on) {
++            setBusy(true);
++            m_polls = on ? kPolls : 0;
++            // The row then shows what is really set.
++            m_change = m_service.callAsync("SetICloudService", [this](const dbus::Reply&) {
++                setBusy(false);
++                refresh();
++            }, id, on);
++        };
++        return row;
++    }
++
++    bool signedIn() const { return valueOf<bool>(m_status, "signed-in"); }
++
++    void setBusy(bool busy)
++    {
++        m_working = busy;
++        update();
++    }
++
++    void refresh()
++    {
++        m_query = m_service.callAsync("GetICloud", [this](const dbus::Reply& reply) {
++            dbus::VariantMap status;
++            m_answered = !reply.isError() && reply.read(status);
++            m_failed = !m_answered;
++            m_status = std::move(status);
++            const bool complete = !valueOf<std::vector<std::string>>(m_status, "calendar-names").empty()
++                    && !valueOf<std::vector<std::string>>(m_status, "address-book-names").empty();
++            if (signedIn() && m_polls > 0 && !complete) {
++                --m_polls;
++                m_poll.start(std::chrono::seconds(2));
++            }
++            update();
++        });
++    }
++
++    void update()
++    {
++        const bool in = signedIn();
++        if (m_failed)
++            m_head->setText(tr("iCloud"), tr("The account service does not answer."));
++        else if (in)
++            m_head->setText(valueOf<std::string>(m_status, "apple-id"), tr("Signed in to iCloud"));
++        else
++            m_head->setText(tr("iCloud"), tr("Your calendars and contacts, the same on all your devices."));
++        m_head->signOut->setVisible(in);
++        m_head->signOut->setEnabled(!m_working);
++        m_form->setVisible(m_answered && !in);
++        m_help->setVisible(m_answered && !in);
++        m_services->setVisible(in);
++        m_note->setVisible(in);
++
++        m_appleId->setEnabled(!m_working);
++        m_password->setEnabled(!m_working);
++        m_busy->setVisible(m_working);
++        m_busy->setRunning(m_working);
++        m_signIn->setEnabled(!m_working && !m_appleId->text().empty() && !m_password->text().empty());
++        m_message->setText(m_problem);
++
++        const auto show = [this](ServiceRow* row, const char* key, const char* names) {
++            row->toggle->setChecked(valueOf<bool>(m_status, key));
++            row->toggle->setEnabled(!m_working);
++            row->setDetail(base::strings::join(valueOf<std::vector<std::string>>(m_status, names), ", "));
++        };
++        show(m_calendars, "calendars", "calendar-names");
++        show(m_contacts, "contacts", "address-book-names");
++    }
++
++    void signIn()
++    {
++        if (!m_signIn->isEnabled())
++            return;
++        m_problem.clear();
++        setBusy(true);
++        m_change = m_service.callAsync("SignInICloud", [this](const dbus::Reply& reply) {
++            const std::string name = reply.isError() ? reply.error().name : std::string();
++            const std::string error = name.substr(name.rfind('.') + 1);
++            if (error == "WrongPassword")
++                m_problem = tr("iCloud did not accept the Apple Account or the password. Check both, or create a new "
++                               "app-specific password.");
++            else if (error == "Unreachable")
++                m_problem = tr("iCloud cannot be reached. Check the internet connection and try again.");
++            else if (error == "InvalidInput")
++                m_problem = tr("An app-specific password like abcd-efgh-ijkl-mnop is needed. The password of your "
++                               "Apple Account does not work here.");
++            else if (!error.empty() && error != "AlreadySignedIn")
++                m_problem = tr("Signing in failed.");
++            if (m_problem.empty()) {
++                m_password->clear();
++                m_polls = kPolls;
++                refresh();
++            }
++            setBusy(false);
++        }, m_appleId->text(), m_password->text());
++    }
++
++    void confirmSignOut()
++    {
++        m_confirm = std::make_unique<ConfirmDialog>(
++                &settingsWindow().window(), tr("Sign out of iCloud?"),
++                tr("Calendars and contacts disappear from this computer. They stay in iCloud."));
++        m_confirm->setCancelText(tr("Cancel"));
++        m_confirm->setConfirmText(tr("Sign Out"));
++        m_confirm->onAccepted = [this] {
++            disposeDialog(m_confirm);
++            setBusy(true);
++            m_change = m_service.callAsync("SignOutICloud", [this](const dbus::Reply&) {
++                setBusy(false);
++                refresh();
++            });
++        };
++        m_confirm->onRejected = [this] { disposeDialog(m_confirm); };
++        m_confirm->show();
++    }
++
++    dbus::Proxy m_service;
++    dbus::Match m_changed;
++    dbus::PendingCall m_query;
++    dbus::PendingCall m_change;
++    base::Timer m_poll;
++    dbus::VariantMap m_status;
++    std::string m_problem;
++    int m_polls = 0;
++    bool m_answered = false;
++    bool m_failed = false;
++    bool m_working = false;
++    HeadCard* m_head;
++    Section* m_form;
++    Section* m_help;
++    Section* m_services;
++    Footnote* m_note;
++    TextField* m_appleId;
++    TextField* m_password;
++    Label* m_message;
++    BusyIndicator* m_busy;
++    Button* m_signIn;
++    ServiceRow* m_calendars;
++    ServiceRow* m_contacts;
++    std::unique_ptr<ConfirmDialog> m_confirm;
++};
++
++// The page is there when the service is installed, running or not.
++class ICloudWatch : public AvailabilityWatch
++{
++public:
++    explicit ICloudWatch(AvailabilityCallback callback)
++        : m_bus(dbus::Connection::session(), "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
++    {
++        // The second is added from inside the first one's reply.
++        m_calls.reserve(2);
++        ask("ListActivatableNames", [this, callback = std::move(callback)](bool installed) {
++            if (installed)
++                callback(true);
++            else
++                ask("ListNames", callback);
++        });
++    }
++
++private:
++    // Without starting it.
++    void ask(const char* method, AvailabilityCallback done)
++    {
++        m_calls.push_back(m_bus.callAsync(method, [done = std::move(done)](const dbus::Reply& reply) {
++            std::vector<std::string> names;
++            done(!reply.isError() && reply.read(names)
++                 && std::find(names.begin(), names.end(), kService) != names.end());
++        }));
++    }
++
++    dbus::Proxy m_bus;
++    std::vector<dbus::PendingCall> m_calls;
++};
++
++} // namespace
++
++static const PageRegistration registration(
++        "icloud",
++        [](SettingsWindow& window) -> std::unique_ptr<Page> { return std::make_unique<ICloudPage>(window); },
++        [](SettingsWindow&, AvailabilityCallback callback) -> std::unique_ptr<AvailabilityWatch> {
++            return std::make_unique<ICloudWatch>(std::move(callback));
++        });
++
++} // namespace settings
+diff --git a/src/window/pagelist.cpp b/src/window/pagelist.cpp
+index 622aeb0..a51e242 100644
+--- a/src/window/pagelist.cpp
++++ b/src/window/pagelist.cpp
+@@ -18,6 +18,12 @@ static std::vector<PageInfo> makePages()
+     std::vector<PageInfo> pages;
+     const auto add = [&pages](PageInfo page) { pages.push_back(std::move(page)); };
+ 
++    // The account first, in a group of its own, as on a Mac.
++    add({.id = "icloud", .name = "icloud", .title = trNoop("iCloud"), .icon = "icloud.svg",
++         .iconColor = Color::rgb(0x2A7DE1), .group = 6,
++         .keywords = trNoop("Apple Account, Apple ID, calendar, contacts, cloud, sync"),
++         .initiallyAvailable = false});
++
+     // Sidebar pages, in sidebar order. Ethernet and Bluetooth join it once
+     // their hardware is found, after Wi-Fi.
+     add({.id = "wlan", .name = "wlan", .title = trNoop("Wi-Fi"), .icon = "network-wireless-connected-100",
+diff --git a/tests/scenarios/icloud_test.cpp b/tests/scenarios/icloud_test.cpp
+new file mode 100644
+index 0000000..01a7be0
+--- /dev/null
++++ b/tests/scenarios/icloud_test.cpp
+@@ -0,0 +1,87 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <gtest/gtest.h>
++
++#include <memory>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/dbus.h"
++#include "base/event_loop.h"
++#include "scenario.h"
++#include "ui/window.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using base::dbus::Variant;
++
++// Signing in, a service switched off and signing out, against a made-up
++// org.kintsugios.Accounts.
++TEST(ICloudPage, SignsInAndOut)
++{
++    base::EventLoop* loop = base::EventLoop::current();
++    const auto bus = base::dbus::Connection::open(base::dbus::Connection::Bus::Session, loop);
++    ASSERT_TRUE(bus);
++    bool signedIn = false;
++    bool calendars = true;
++    std::string password;
++    base::dbus::Object service(bus.get(), "/org/kintsugios/Accounts", "org.kintsugios.Accounts1");
++    service.addMethod("GetICloud", [&] {
++        const auto names = [&](bool on, const char* name) {
++            return Variant(on && signedIn ? std::vector<std::string> {name, "Work"} : std::vector<std::string> {});
++        };
++        return base::dbus::VariantMap {{"signed-in", Variant(signedIn)},
++                                       {"apple-id", Variant(std::string(signedIn ? "ada@icloud.com" : ""))},
++                                       {"calendars", Variant(signedIn && calendars)},
++                                       {"contacts", Variant(signedIn)},
++                                       {"calendar-names", names(calendars, "Home")},
++                                       {"address-book-names", names(true, "iCloud")}};
++    });
++    service.addMethod("SignInICloud", [&](const std::string&, const std::string& secret) {
++        password = secret;
++        signedIn = true;
++    });
++    service.addMethod("SetICloudService", [&](const std::string& name, bool on) {
++        if (name == "calendars")
++            calendars = on;
++    });
++    service.addMethod("SignOutICloud", [&] { signedIn = false; });
++    ASSERT_TRUE(service.publish());
++    ASSERT_TRUE(bus->requestName("org.kintsugios.Accounts"));
++
++    Scenario scenario("general");
++    TestDriver& driver = scenario.driver;
++    const auto shows = [&](const std::string& name) {
++        return TestDriver::waitFor([&] {
++            driver.layout();
++            return driver.shows(name);
++        }, std::chrono::seconds(5));
++    };
++    const auto save = [&](const char* name) {
++        if (const char* directory = getenv("ICLOUD_SHOTS"))
++            scenario.settingsWindow().window().grab(1000000000).savePng(std::string(directory) + "/" + name + ".png");
++    };
++    TestDriver::waitFor([&] {
++        scenario.settingsWindow().switchToPage("icloud");
++        driver.layout();
++        return driver.shows("page:icloud");
++    }, std::chrono::seconds(5));
++    ASSERT_TRUE(shows("icloud:signin"));
++    save("icloud-1");
++    replaceText(driver, "icloud:id", "ada@icloud.com");
++    replaceText(driver, "icloud:password", "abcd-efgh-ijkl-mnop");
++    driver.click("icloud:signin");
++    ASSERT_TRUE(shows("icloud:calendars"));
++    EXPECT_EQ(password, "abcd-efgh-ijkl-mnop");
++    EXPECT_EQ(driver.text("icloud:title"), "ada@icloud.com");
++    save("icloud-2");
++    driver.click("icloud:calendars");
++    EXPECT_TRUE(TestDriver::waitFor([&] { return !calendars; }, std::chrono::seconds(5)));
++    ASSERT_TRUE(TestDriver::waitFor([&] {
++        driver.layout();
++        if (!driver.dialog())
++            driver.click("icloud:signout");
++        return driver.dialog() != nullptr;
++    }, std::chrono::seconds(5)));
++}
