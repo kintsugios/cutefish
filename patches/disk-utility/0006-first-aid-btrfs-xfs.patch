@@ -1,0 +1,127 @@
+First Aid: only check Btrfs, never repair it; say what to do about an XFS journal
+
+diff --git a/src/dialogs/firstaid.cpp b/src/dialogs/firstaid.cpp
+index 9a662c3..11c93c9 100644
+--- a/src/dialogs/firstaid.cpp
++++ b/src/dialogs/firstaid.cpp
+@@ -239,6 +239,9 @@ void FirstAid::start(const Selection& selection)
+         text = anyMounted ? tr("First Aid checks the volume for errors and repairs the ones it finds. The volume is "
+                                "unmounted while it is checked, so its files can’t be used until it’s done.")
+                           : tr("First Aid checks the volume for errors and repairs the ones it finds.");
++    const bool btrfs = std::any_of(volumes.begin(), volumes.end(), [](const Volume& v) { return v.type == "btrfs"; });
++    if (btrfs)
++        text += std::string(" ") + tr("Btrfs volumes are only checked, not repaired.");
+     m_confirm = std::make_unique<ConfirmDialog>(&m_context.window,
+                                                 format(tr("Run First Aid on “{name}”?"), {{"name", name}}), text);
+     m_confirm->setConfirmText(tr("Run"));
+@@ -409,7 +412,14 @@ void FirstAid::runCheck()
+         rehold();
+         if (!result.ok()) {
+             if (!stopOnCancel(result)) {
+-                log(format(tr("The check failed: {message}"), {{"message", result.errorMessage}}));
++                // UDisks2 reports errors found on Btrfs as a failed check too.
++                if (m_volumes[m_index].type == "btrfs") {
++                    log(format(tr("The check found errors or could not be finished: {message}"),
++                               {{"message", result.errorMessage}}));
++                    logBtrfsAdvice();
++                } else {
++                    log(format(tr("The check failed: {message}"), {{"message", result.errorMessage}}));
++                }
+                 ++m_failed;
+             }
+             remount();
+@@ -429,6 +439,14 @@ void FirstAid::runCheck()
+ void FirstAid::repairVolume()
+ {
+     const std::string type = m_volumes[m_index].type;
++    // "btrfs check --repair" can make the damage worse, and Btrfs's own
++    // advice is not to run it.
++    if (type == "btrfs") {
++        logBtrfsAdvice();
++        ++m_failed;
++        remount();
++        return;
++    }
+     m_context.operations.canRepair(type, [this, type, alive = std::weak_ptr<bool>(m_alive)](
+                                                  bool available, const std::string& missing) {
+         if (alive.expired())
+@@ -463,7 +481,15 @@ void FirstAid::repairVolume()
+                 ++m_unrepaired;
+             } else if (!stopOnCancel(result)) {
+                 log(format(tr("The repair failed: {message}"), {{"message", result.errorMessage}}));
+-                ++m_unrepaired;
++                // xfs_repair leaves a volume alone whose journal still holds
++                // changes: mounting it writes them, and nothing is broken.
++                if (m_volumes[m_index].type == "xfs") {
++                    log(tr("If the volume was not unmounted properly, mount it once, unmount it and run First Aid "
++                           "again."));
++                    ++m_failed;
++                } else {
++                    ++m_unrepaired;
++                }
+             }
+             remount();
+         });
+@@ -471,6 +497,12 @@ void FirstAid::repairVolume()
+     });
+ }
+ 
++void FirstAid::logBtrfsAdvice()
++{
++    log(tr("Btrfs volumes are not repaired here, because a repair can make the damage worse. Back up the data on it "
++           "first."));
++}
++
+ void FirstAid::remount()
+ {
+     Volume& volume = m_volumes[m_index];
+diff --git a/src/dialogs/firstaid.h b/src/dialogs/firstaid.h
+index be64546..06d576d 100644
+--- a/src/dialogs/firstaid.h
++++ b/src/dialogs/firstaid.h
+@@ -100,6 +100,7 @@ private:
+     void runCheck();
+     void repairVolume();
+     void remount();
++    void logBtrfsAdvice();
+     // A step failed: the run goes on with the next volume, or stops when
+     // the password prompt was dismissed.
+     bool stopOnCancel(const udisks::Result& result);
+diff --git a/tests/scenarios/volumetools_test.cpp b/tests/scenarios/volumetools_test.cpp
+index 33c331c..f46f87a 100644
+--- a/tests/scenarios/volumetools_test.cpp
++++ b/tests/scenarios/volumetools_test.cpp
+@@ -677,3 +677,33 @@ TEST_F(VolumeToolsTest, FirstAidKeepsTheDiskThroughARefusedCall)
+     runPosted();
+     EXPECT_FALSE(scenario.application.operations().isBusy(sample::kStick));
+ }
++
++TEST_F(VolumeToolsTest, FirstAidNeverRepairsBtrfs)
++{
++    scenario.model().changeProperties(sample::kMbrLinux, udisks::interface::kBlock,
++                                      {{"IdType", Variant(std::string("btrfs"))}});
++    runPosted();
++    select("v:" + sample::kMbrLinux);
++    ASSERT_TRUE(actions.trigger(Action::FirstAid));
++    {
++        auto confirm = over(scenario.driver);
++        ASSERT_TRUE(confirm);
++        confirm->clickText("Run");
++    }
++    runPosted();
++    answer(available(true));
++    EXPECT_EQ(answer(value(Variant(false))).method, "Check");
++    runPosted();
++    EXPECT_EQ(methods(), (std::vector<std::string>{"CanCheck", "Check"}));
++    auto dialog = over(scenario.driver);
++    ASSERT_TRUE(dialog);
++    EXPECT_NE(dialog->find<TextArea>("firstAid:log")->text().find("not repaired"), std::string::npos);
++
++    // Not from anywhere else either.
++    std::string error;
++    scenario.application.operations().repair(sample::kMbrLinux,
++                                             [&](const udisks::Result& result) { error = result.errorName; });
++    runPosted();
++    EXPECT_EQ(error, udisks::Operations::kUnsafeError);
++    EXPECT_EQ(methods(), (std::vector<std::string>{"CanCheck", "Check"}));
++}

@@ -1,0 +1,1986 @@
+Ask before an erase that loses data, and say what is lost
+
+Systems and users' folders are looked up on every volume, mounted so that
+nothing is written, not even the journal. Volumes from the running system's
+/etc/fstab are named with their mount point.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9603186..b9fe55a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -16,7 +16,9 @@ find_package(CutefishToolkit REQUIRED)
+ add_library(disk-utility-core STATIC
+     src/actions.cpp
+     src/application.cpp
++    src/dialogs/contents.cpp
+     src/dialogs/erase_plan.cpp
++    src/dialogs/inspection.cpp
+     src/dialogs/partition_plan.cpp
+     src/dialogs/plan_runner.cpp
+     src/dialogs/volume_format.cpp
+@@ -100,6 +102,8 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cutefish-disk-utility.desktop
+         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+ install(FILES data/cutefish-disk-utility.svg
+         DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
++# udev reads its rules there whatever the prefix's library directory is.
++install(FILES data/75-cutefish-disk-utility.rules DESTINATION lib/udev/rules.d)
+ 
+ if(BUILD_TESTING)
+     add_subdirectory(tests)
+diff --git a/data/75-cutefish-disk-utility.rules b/data/75-cutefish-disk-utility.rules
+new file mode 100644
+index 0000000..ac28393
+--- /dev/null
++++ b/data/75-cutefish-disk-utility.rules
+@@ -0,0 +1,10 @@
++# Before Disk Utility erases an unmounted volume it looks at what is on it,
++# mounted so that nothing is written, not even the journal. UDisks2 does not
++# allow the options for that on Btrfs and XFS; the rest of the lists is
++# UDisks2's own. Both options work only together with "ro".
++SUBSYSTEM!="block", GOTO="cutefish_disk_utility_end"
++
++ENV{ID_FS_TYPE}=="btrfs", ENV{UDISKS_MOUNT_OPTIONS_BTRFS_ALLOW}="compress,compress-force,datacow,nodatacow,datasum,nodatasum,autodefrag,noautodefrag,degraded,device,discard,nodiscard,subvol,subvolid,space_cache,rescue=nologreplay"
++ENV{ID_FS_TYPE}=="xfs", ENV{UDISKS_MOUNT_OPTIONS_XFS_ALLOW}="discard,nodiscard,inode32,largeio,wsync,norecovery"
++
++LABEL="cutefish_disk_utility_end"
+diff --git a/po/de.po b/po/de.po
+index d32f462..a0d37bc 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -2511,3 +2511,69 @@ msgstr "Die übrig gebliebenen Daten auf „{name}“ konnten nicht entfernt wer
+ 
+ msgid "The leftover data on “{name}” could not be cleared."
+ msgstr "Die übrig gebliebenen Daten auf „{name}“ konnten nicht entfernt werden."
++
++msgid "Encrypted, contents unknown"
++msgstr "Verschlüsselt, Inhalt unbekannt"
++
++msgid "Not active, contents could not be checked"
++msgstr "Nicht aktiv, Inhalt konnte nicht geprüft werden"
++
++msgid "Contents not checked: a password is needed"
++msgstr "Inhalt nicht geprüft: Dafür wird ein Passwort benötigt"
++
++msgid "Contents could not be checked"
++msgstr "Inhalt konnte nicht geprüft werden"
++
++msgid "Empty"
++msgstr "Leer"
++
++msgid "System: {names}"
++msgstr "System: {names}"
++
++msgid "Users’ folders: {names}"
++msgstr "Benutzerordner: {names}"
++
++msgid "Contains: {names}"
++msgstr "Enthält: {names}"
++
++msgid "Contains: {names} and {count} more"
++msgstr "Enthält: {names} und {count} weitere"
++
++msgid "{size} used"
++msgstr "{size} belegt"
++
++msgid "Only the mounted part could be checked"
++msgstr "Nur der eingehängte Teil konnte geprüft werden"
++
++msgid "Btrfs volumes are only checked, not repaired."
++msgstr "Btrfs-Volumes werden nur geprüft, nicht repariert."
++
++msgid "The check found errors or could not be finished: {message}"
++msgstr "Die Prüfung hat Fehler gefunden oder konnte nicht beendet werden: {message}"
++
++msgid "If the volume was not unmounted properly, mount it once, unmount it and run First Aid again."
++msgstr "Falls das Volume nicht richtig ausgehängt wurde, hängen Sie es einmal ein und wieder aus und starten Sie dann Erste Hilfe erneut."
++
++msgid "Btrfs volumes are not repaired here, because a repair can make the damage worse. Back up the data on it first."
++msgstr "Btrfs-Volumes werden hier nicht repariert, weil eine Reparatur den Schaden vergrößern kann. Sichern Sie zuerst die Daten darauf."
++
++msgid "“{name}” is in use by this system, which always mounts it at {path} (/etc/fstab). Whatever needs it there stops working."
++msgstr "„{name}“ wird von diesem System verwendet und immer unter {path} eingehängt (/etc/fstab). Was dort darauf angewiesen ist, funktioniert danach nicht mehr."
++
++msgid "Really erase “{name}”?"
++msgstr "„{name}“ wirklich löschen?"
++
++msgid "This is lost for good:"
++msgstr "Das geht endgültig verloren:"
++
++msgid "Volumes"
++msgstr "Volumes"
++
++msgid "Also"
++msgstr "Außerdem"
++
++msgid "Looking at what is stored there. Nothing is changed…"
++msgstr "Es wird nachgesehen, was dort gespeichert ist. Dabei wird nichts verändert …"
++
++msgid "Check Contents…"
++msgstr "Inhalt prüfen…"
+diff --git a/src/dialogs/contents.cpp b/src/dialogs/contents.cpp
+new file mode 100644
+index 0000000..8d55d1d
+--- /dev/null
++++ b/src/dialogs/contents.cpp
+@@ -0,0 +1,379 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "dialogs/contents.h"
++
++#include "udisks/describe.h"
++#include "udisks/system.h"
++
++#include "base/i18n.h"
++#include "base/strings.h"
++
++#include <algorithm>
++#include <cerrno>
++#include <fstream>
++#include <optional>
++#include <sstream>
++
++#include <dirent.h>
++#include <fcntl.h>
++#include <linux/openat2.h>
++#include <sys/stat.h>
++#include <sys/statvfs.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++
++using cutefish::i18n::format;
++using cutefish::i18n::tr;
++
++namespace dialogs {
++
++// Enough to tell what is there; a folder of a million files is not read to
++// its end.
++static constexpr size_t kMostEntries = 4096;
++static constexpr size_t kNamedEntries = 5;
++
++namespace {
++
++struct Entry
++{
++    std::string name;
++    bool folder = false;
++    bool link = false;
++    uid_t owner = 0;
++};
++
++// The filesystem as its own root: an absolute link on it, such as another
++// system's /etc/os-release, leads to its own files and never to ours.
++class Root
++{
++public:
++    explicit Root(const std::string& path)
++        : m_fd(::open(path.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC))
++    {
++    }
++    ~Root()
++    {
++        if (m_fd >= 0)
++            ::close(m_fd);
++    }
++    Root(const Root&) = delete;
++    Root& operator=(const Root&) = delete;
++
++    int open(const std::string& path, int flags) const
++    {
++        struct open_how how = {};
++        // A pipe or device on the disk must not block or act. openat2 takes
++        // no more flags than these with O_PATH.
++        how.flags = uint64_t(flags | O_CLOEXEC);
++        if (!(flags & O_PATH))
++            how.flags |= O_RDONLY | O_NONBLOCK | O_NOCTTY;
++        how.resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS;
++        return m_fd < 0 ? -1 : int(::syscall(SYS_openat2, m_fd, path.empty() ? "." : path.c_str(), &how, sizeof how));
++    }
++
++    bool isFolder(const std::string& path) const
++    {
++        const int fd = open(path, O_DIRECTORY | O_PATH);
++        if (fd >= 0)
++            ::close(fd);
++        return fd >= 0;
++    }
++
++    bool isFile(const std::string& path) const
++    {
++        const int fd = open(path, O_PATH);
++        struct stat info = {};
++        const bool file = fd >= 0 && ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode);
++        if (fd >= 0)
++            ::close(fd);
++        return file;
++    }
++
++    // The start of a regular file; empty when there is none.
++    std::string read(const std::string& path) const
++    {
++        const int fd = open(path, 0);
++        if (fd < 0)
++            return {};
++        std::string text;
++        struct stat info = {};
++        if (::fstat(fd, &info) == 0 && S_ISREG(info.st_mode)) {
++            text.resize(16384);
++            const ssize_t length = ::read(fd, text.data(), text.size());
++            text.resize(length > 0 ? size_t(length) : 0);
++        }
++        ::close(fd);
++        return text;
++    }
++
++    std::optional<std::vector<Entry>> list(const std::string& path) const
++    {
++        const int fd = open(path, O_DIRECTORY);
++        if (fd < 0)
++            return std::nullopt;
++        DIR* directory = ::fdopendir(fd);
++        if (!directory) {
++            ::close(fd);
++            return std::nullopt;
++        }
++        std::vector<Entry> entries;
++        errno = 0;
++        while (const dirent* found = ::readdir(directory)) {
++            const std::string name = found->d_name;
++            if (name == "." || name == "..")
++                continue;
++            struct stat info = {};
++            Entry entry{name};
++            if (::fstatat(fd, found->d_name, &info, AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT) == 0) {
++                entry.folder = S_ISDIR(info.st_mode);
++                entry.link = S_ISLNK(info.st_mode);
++                entry.owner = info.st_uid;
++            }
++            entries.push_back(std::move(entry));
++            if (entries.size() >= kMostEntries)
++                break;
++            errno = 0;
++        }
++        const bool failed = errno != 0;
++        ::closedir(directory);
++        if (failed)
++            return std::nullopt;
++        std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.name < b.name; });
++        return entries;
++    }
++
++    uint64_t used() const
++    {
++        const int fd = open({}, O_DIRECTORY);
++        struct statvfs info = {};
++        const bool known = fd >= 0 && ::fstatvfs(fd, &info) == 0;
++        if (fd >= 0)
++            ::close(fd);
++        return known && info.f_blocks > info.f_bfree ? uint64_t(info.f_blocks - info.f_bfree) * info.f_frsize : 0;
++    }
++
++private:
++    int m_fd;
++};
++
++} // namespace
++
++// Names come from the disk: control characters would break the lines, and
++// what is no UTF-8 would not show.
++static std::string printable(const std::string& text)
++{
++    std::string result;
++    for (size_t i = 0; i < text.size();) {
++        const auto byte = uint8_t(text[i]);
++        const size_t length = byte < 0x80 ? 1 : byte >= 0xc2 && byte < 0xe0 ? 2 : byte >= 0xe0 && byte < 0xf0 ? 3
++                : byte >= 0xf0 && byte < 0xf5 ? 4 : 0;
++        bool valid = length > 0 && i + length <= text.size() && byte >= 0x20 && byte != 0x7f;
++        for (size_t k = 1; valid && k < length; ++k)
++            valid = (uint8_t(text[i + k]) & 0xc0) == 0x80;
++        if (!valid) {
++            result += '?';
++            ++i;
++            continue;
++        }
++        result.append(text, i, length);
++        i += length;
++    }
++    return result.size() > 200 ? result.substr(0, 60) + "…" : result;
++}
++
++static void addOnce(std::vector<std::string>& list, const std::string& text)
++{
++    if (!text.empty() && std::find(list.begin(), list.end(), text) == list.end())
++        list.push_back(text);
++}
++
++static std::string systemName(const std::string& release)
++{
++    std::istringstream lines(release);
++    std::string name;
++    for (std::string line; std::getline(lines, line);) {
++        const bool pretty = line.starts_with("PRETTY_NAME=");
++        if (!pretty && !line.starts_with("NAME="))
++            continue;
++        std::string value = line.substr(line.find('=') + 1);
++        if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') && value.back() == value.front())
++            value = value.substr(1, value.size() - 2);
++        if (pretty && !value.empty())
++            return printable(value);
++        name = value;
++    }
++    return printable(name);
++}
++
++static const Entry* findFolder(const std::vector<Entry>& entries, const std::string& lower)
++{
++    for (const Entry& entry : entries) {
++        if (entry.folder && cutefish::base::strings::toAsciiLower(entry.name) == lower)
++            return &entry;
++    }
++    return nullptr;
++}
++
++// What a new or carried filesystem has without anyone storing anything.
++static bool isHousekeeping(const std::string& name)
++{
++    return name == "lost+found" || name == "System Volume Information" || name == ".fseventsd"
++            || name == ".Spotlight-V100";
++}
++
++static void addHomes(const Root& root, const std::string& folder, Contents& contents)
++{
++    const auto homes = root.list(folder);
++    if (!homes)
++        return;
++    for (const Entry& home : *homes) {
++        if (home.folder && !home.name.starts_with(".") && !isHousekeeping(home.name))
++            addOnce(contents.users, printable(home.name));
++    }
++}
++
++// A folder at the top of a volume of its own for /home.
++static bool isHome(const Root& root, const Entry& entry)
++{
++    if (!entry.folder || entry.name.starts_with(".") || isHousekeeping(entry.name))
++        return false;
++    for (const char* mark : {".profile", ".bashrc", ".bash_logout", ".zshrc"}) {
++        if (root.isFile(entry.name + "/" + mark))
++            return true;
++    }
++    if (root.isFolder(entry.name + "/.config") || root.isFolder(entry.name + "/.local"))
++        return true;
++    // Closed to others, as home folders are, and a user's.
++    const int fd = root.open(entry.name, O_DIRECTORY);
++    const bool closed = fd < 0 && errno == EACCES;
++    if (fd >= 0)
++        ::close(fd);
++    return closed && entry.owner >= 1000 && entry.owner < 60000;
++}
++
++Contents readContents(const std::string& path)
++{
++    Contents contents;
++    const Root root(path);
++    const auto top = root.list({});
++    if (!top)
++        return contents;
++    contents.state = Contents::State::Read;
++    contents.used = root.used();
++    for (const Entry& entry : *top) {
++        if (isHousekeeping(entry.name))
++            continue;
++        ++contents.entryCount;
++        if (contents.entries.size() < kNamedEntries)
++            contents.entries.push_back(printable(entry.name));
++    }
++
++    // A system at the top, or in its subvolume.
++    std::vector<std::string> bases = {""};
++    for (const Entry& entry : *top) {
++        if (entry.folder && bases.size() < 32
++            && (entry.name.starts_with("@") || entry.name == "root" || entry.name == "rootfs"))
++            bases.push_back(entry.name + "/");
++    }
++    for (const std::string& base : bases) {
++        std::string release = root.read(base + "etc/os-release");
++        if (release.empty())
++            release = root.read(base + "usr/lib/os-release");
++        const std::string name = systemName(release);
++        addOnce(contents.systems, name);
++        if (!name.empty())
++            addHomes(root, base + "home", contents);
++    }
++    for (const Entry& entry : *top) {
++        if (entry.folder && (entry.name == "@home" || entry.name == "home"))
++            addHomes(root, entry.name, contents);
++    }
++
++    if (const Entry* windows = findFolder(*top, "windows")) {
++        const auto inside = root.list(windows->name);
++        if (inside && findFolder(*inside, "system32"))
++            addOnce(contents.systems, "Windows");
++    }
++    if (root.isFile("System/Library/CoreServices/SystemVersion.plist"))
++        addOnce(contents.systems, "macOS");
++    if (const Entry* users = findFolder(*top, "users"); users && !contents.systems.empty()) {
++        if (const auto homes = root.list(users->name)) {
++            for (const Entry& home : *homes) {
++                const std::string lower = cutefish::base::strings::toAsciiLower(home.name);
++                if (home.folder && !home.link && !home.name.starts_with(".") && lower != "public"
++                    && lower != "default" && lower != "default user" && lower != "all users"
++                    && lower != "defaultuser0" && lower != "shared" && lower != "guest")
++                    addOnce(contents.users, printable(home.name));
++            }
++        }
++    }
++    // An installation stick of Ubuntu, Linux Mint or KintsugiOS.
++    if (std::string info = root.read(".disk/info"); !info.empty())
++        addOnce(contents.systems, printable(info.substr(0, info.find('\n'))));
++
++    if (contents.systems.empty() && contents.users.empty()) {
++        for (const Entry& entry : *top) {
++            if (isHome(root, entry))
++                addOnce(contents.users, printable(entry.name));
++        }
++    }
++    return contents;
++}
++
++bool showsWholeFilesystem(const std::string& mountPoint, const std::string& mountInfo)
++{
++    std::ifstream mounts(mountInfo);
++    bool whole = false;
++    // Of mounts over one another the last one shows.
++    for (std::string line; std::getline(mounts, line);) {
++        std::istringstream fields(line);
++        std::string id, parent, number, root, point;
++        if (fields >> id >> parent >> number >> root >> point && udisks::unescapeMountField(point) == mountPoint)
++            whole = root == "/";
++    }
++    return whole;
++}
++
++static std::string joined(const std::vector<std::string>& names)
++{
++    std::string text;
++    for (const std::string& name : names)
++        text += (text.empty() ? "" : ", ") + name;
++    return text;
++}
++
++std::vector<std::string> describeContents(const Contents& contents)
++{
++    switch (contents.state) {
++    case Contents::State::Encrypted:
++        return {tr("Encrypted, contents unknown")};
++    case Contents::State::Inactive:
++        return {tr("Not active, contents could not be checked")};
++    case Contents::State::NeedsPassword:
++        return {tr("Contents not checked: a password is needed")};
++    case Contents::State::Unreadable:
++        return {tr("Contents could not be checked")};
++    case Contents::State::Read:
++        break;
++    }
++    if (contents.isEmpty())
++        return {tr("Empty")};
++    std::vector<std::string> lines;
++    if (!contents.systems.empty())
++        lines.push_back(format(tr("System: {names}"), {{"names", joined(contents.systems)}}));
++    if (!contents.users.empty())
++        lines.push_back(format(tr("Users’ folders: {names}"), {{"names", joined(contents.users)}}));
++    if (lines.empty() && contents.entryCount > 0) {
++        const size_t more = contents.entryCount - contents.entries.size();
++        lines.push_back(more == 0 ? format(tr("Contains: {names}"), {{"names", joined(contents.entries)}})
++                                  : format(tr("Contains: {names} and {count} more"),
++                                           {{"names", joined(contents.entries)}, {"count", std::to_string(more)}}));
++    }
++    if (contents.used > 0)
++        lines.push_back(format(tr("{size} used"), {{"size", udisks::formatSize(contents.used)}}));
++    if (!contents.whole)
++        lines.push_back(tr("Only the mounted part could be checked"));
++    return lines;
++}
++
++} // namespace dialogs
+diff --git a/src/dialogs/contents.h b/src/dialogs/contents.h
+new file mode 100644
+index 0000000..1a16621
+--- /dev/null
++++ b/src/dialogs/contents.h
+@@ -0,0 +1,51 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <cstdint>
++#include <string>
++#include <vector>
++
++namespace dialogs {
++
++// What was found on a filesystem that is about to be erased.
++struct Contents
++{
++    enum class State {
++        Read,
++        // Locked: nobody knows what is in it.
++        Encrypted,
++        // A logical volume that is not active.
++        Inactive,
++        // Reading it needs an administrator's password.
++        NeedsPassword,
++        Unreadable,
++    };
++    State state = State::Unreadable;
++    // "Ubuntu 26.04 LTS", "Windows".
++    std::vector<std::string> systems;
++    // The names of the users' folders.
++    std::vector<std::string> users;
++    // The first files and folders at the top, and how many there are.
++    std::vector<std::string> entries;
++    size_t entryCount = 0;
++    uint64_t used = 0;
++    // The whole filesystem was seen, not just a folder or subvolume of it.
++    bool whole = true;
++
++    // It is certain that nothing is lost with it.
++    bool isEmpty() const { return state == State::Read && whole && entryCount == 0; }
++};
++
++// Looks at the filesystem mounted at root, without following a link out of
++// it. Blocks as long as the disk does; for a worker thread.
++Contents readContents(const std::string& root);
++
++// The mount point shows its filesystem from the top; false for a mounted
++// folder or subvolume, and for one not in the mount table.
++bool showsWholeFilesystem(const std::string& mountPoint, const std::string& mountInfo = "/proc/self/mountinfo");
++
++// A line each: "System: Windows", "Users' folders: anna, ben".
++std::vector<std::string> describeContents(const Contents& contents);
++
++} // namespace dialogs
+diff --git a/src/dialogs/erase.cpp b/src/dialogs/erase.cpp
+index e853b2a..d00d84d 100644
+--- a/src/dialogs/erase.cpp
++++ b/src/dialogs/erase.cpp
+@@ -21,9 +21,13 @@
+ #include "ui/menu.h"
+ #include "ui/progress_bar.h"
+ #include "ui/switch.h"
++#include "ui/text_area.h"
+ #include "ui/text_field.h"
+ #include "ui/window.h"
+ 
++#include <algorithm>
++#include <chrono>
++
+ using namespace cutefish::ui;
+ using cutefish::i18n::format;
+ using cutefish::i18n::tr;
+@@ -32,6 +36,8 @@ namespace dialogs {
+ 
+ static constexpr double kWidth = 440;
+ static constexpr double kFieldWidth = 200;
++static constexpr size_t kMostRows = 6;
++static constexpr std::chrono::milliseconds kSettleTime{600};
+ 
+ // The filesystem the dialog offers first: the one there now, else exFAT for
+ // something carried between computers and ext4 for the rest.
+@@ -82,6 +88,7 @@ EraseDialog::EraseDialog(views::Context& context, udisks::Node node)
+     m_dialog->onClosed = [this] {
+         m_guard->disarm();
+         m_subscriptions.clear();
++        endInspection();
+         forgetViews();
+     };
+     m_subscriptions.push_back(m_formats.changed.connect([this] { updateFormats(); }));
+@@ -90,7 +97,18 @@ EraseDialog::EraseDialog(views::Context& context, udisks::Node node)
+     m_formats.query();
+ }
+ 
+-EraseDialog::~EraseDialog() = default;
++EraseDialog::~EraseDialog()
++{
++    endInspection();
++}
++
++void EraseDialog::endInspection()
++{
++    if (m_inspection)
++        m_inspection->abandon();
++    m_inspection.reset();
++    m_settled.stop();
++}
+ 
+ void EraseDialog::show()
+ {
+@@ -125,8 +143,8 @@ void EraseDialog::buildForm()
+ 
+     const Loss loss = lossOf(m_context.model, m_node);
+     std::string lost;
+-    for (const std::string& volume : loss.volumes)
+-        lost += "\n" + volume;
++    for (const LostVolume& volume : loss.volumes)
++        lost += "\n" + volume.text();
+     if (!lost.empty()) {
+         // TRANSLATORS: followed by the volumes, a line each.
+         auto* list = form->add<Label>(tr("This is deleted:") + lost);
+@@ -356,6 +374,150 @@ void EraseDialog::erase()
+     if (isRunning() || !m_eraseButton || !m_eraseButton->isEnabled() || !m_context.model.matches(m_identity))
+         return;
+     m_lastRequest = request();
++    m_loss = lossOf(m_context.model, m_node);
++    if (m_loss.needsConfirmation())
++        confirm();
++    else
++        run();
++}
++
++void EraseDialog::confirm(bool mayAsk)
++{
++    endInspection();
++    m_contents.reset();
++    showLoss();
++    m_settled.setSingleShot(true);
++    m_settled.onTimeout = [this] { updateConfirm(); };
++    m_settled.start(kSettleTime);
++    m_inspection = Inspection::start(m_context.model, m_context.operations, m_loss.contents(), mayAsk,
++                                     [this](const std::vector<Contents>& contents) { inspected(contents); });
++}
++
++void EraseDialog::inspected(const std::vector<Contents>& contents)
++{
++    m_inspection.reset();
++    if (!m_loss.needsConfirmation(&contents)) {
++        // Formatted, but nothing on it.
++        run();
++        return;
++    }
++    m_contents = contents;
++    showLoss();
++}
++
++void EraseDialog::showLoss()
++{
++    forgetViews();
++    auto* form = m_dialog->setContent<Form>();
++    auto* question = form->add<Label>(format(tr("Really erase “{name}”?"), {{"name", m_name}}));
++    question->setWrap(true);
++    question->setWeight(600);
++    question->setName("erase:question");
++    auto* message = form->add<Label>(tr("This is lost for good:"));
++    message->setWrap(true);
++
++    // Each volume's own part of the contents found.
++    struct Row
++    {
++        const LostVolume* volume;
++        std::string text;
++        bool known;
++    };
++    std::vector<Row> rows;
++    std::string others;
++    bool needsPassword = false;
++    size_t index = 0;
++    for (const LostVolume& volume : m_loss.volumes) {
++        std::string text = volume.details;
++        // A system or users' folders come first in a long list.
++        bool known = false;
++        for (const LostContent& content : volume.contents) {
++            if (!m_contents)
++                break;
++            const Contents& found = (*m_contents)[index++];
++            needsPassword = needsPassword || found.state == Contents::State::NeedsPassword;
++            known = known || !found.systems.empty() || !found.users.empty();
++            std::string lines;
++            for (const std::string& line : describeContents(found))
++                lines += (lines.empty() ? "" : content.name.empty() ? "\n" : "; ") + line;
++            text += "\n" + (content.name.empty() ? lines : content.name + " – " + lines);
++        }
++        if (volume.contents.empty())
++            others += (others.empty() ? "" : ", ") + volume.name;
++        else
++            rows.push_back({&volume, text, known});
++    }
++    std::stable_partition(rows.begin(), rows.end(), [](const Row& row) { return row.known; });
++    // The rest is named together, so that the buttons stay on the screen.
++    for (; rows.size() > kMostRows; rows.pop_back())
++        others = rows.back().volume->text() + (others.empty() ? "" : ", ") + others;
++    if (rows.empty() && others.empty())
++        others = m_name;
++    Card* card = form->addCard();
++    for (size_t i = 0; i < rows.size(); ++i) {
++        auto* row = card->addChild<InfoRow>(rows[i].volume->name, rows[i].text);
++        row->value()->setName("erase:lost:" + std::to_string(i));
++    }
++    if (!others.empty()) {
++        auto* row = card->addChild<InfoRow>(rows.empty() ? tr("Volumes") : tr("Also"), others);
++        row->value()->setName("erase:lost:others");
++    }
++
++    for (const std::string& note : startupMountNotes(m_loss)) {
++        auto* label = form->add<Footnote>(note);
++        label->setName("erase:inUse");
++        label->setError(true);
++    }
++    for (const std::string& group : m_loss.groupsElsewhere) {
++        auto* note = form->add<Footnote>(format(tr("“{name}” also lies on another disk. Its volumes there are lost too."),
++                                                {{"name", group}}));
++        note->setError(true);
++    }
++    if (!m_contents) {
++        auto* note = form->add<Footnote>(tr("Looking at what is stored there. Nothing is changed…"));
++        note->setName("erase:looking");
++        auto* bar = form->add<ProgressBar>();
++        bar->setLayoutHints({.fillWidth = true});
++        bar->setIndeterminate(true);
++    }
++
++    Footer* footer = form->addFooter();
++    auto* back = footer->addStart<DialogButton>(tr("Back"));
++    back->setName("erase:back");
++    back->onClicked = [this] { backToForm(); };
++    if (needsPassword) {
++        auto* look = footer->addStart<DialogButton>(tr("Check Contents…"));
++        look->setName("erase:look");
++        look->onClicked = [this] { confirm(true); };
++    }
++    m_confirmButton = footer->addEnd<DialogButton>(tr("Erase"), true);
++    m_confirmButton->setName("erase:confirm");
++    m_confirmButton->setDestructive(true);
++    m_confirmButton->onClicked = [this] { run(); };
++    updateConfirm();
++    // Return must not erase.
++    back->setFocus();
++}
++
++void EraseDialog::updateConfirm()
++{
++    if (m_confirmButton)
++        m_confirmButton->setEnabled(m_contents && !m_settled.isActive());
++}
++
++void EraseDialog::backToForm()
++{
++    endInspection();
++    forgetViews();
++    buildForm();
++    restore();
++}
++
++void EraseDialog::run()
++{
++    if (isRunning() || !m_lastRequest || !m_context.model.matches(m_identity))
++        return;
++    endInspection();
+     std::vector<PlanStep> steps = eraseSteps(m_context.model, m_node, *m_lastRequest);
+     if (steps.empty())
+         return;
+@@ -383,6 +545,7 @@ void EraseDialog::forgetViews()
+     m_problem = nullptr;
+     m_eraseButton = nullptr;
+     m_securityButton = nullptr;
++    m_confirmButton = nullptr;
+     m_status = nullptr;
+     m_bar = nullptr;
+     m_stepNote = nullptr;
+@@ -468,9 +631,7 @@ void EraseDialog::finished()
+     // Turning down the password before anything changed goes back to the
+     // form as it was filled in.
+     if (dismissed(result) && m_runner->current() == 0) {
+-        forgetViews();
+-        buildForm();
+-        restore();
++        backToForm();
+         return;
+     }
+     m_bar->setIndeterminate(false);
+diff --git a/src/dialogs/erase.h b/src/dialogs/erase.h
+index de66666..22139f9 100644
+--- a/src/dialogs/erase.h
++++ b/src/dialogs/erase.h
+@@ -9,6 +9,7 @@
+ #include "udisks/tree.h"
+ 
+ #include "base/signal.h"
++#include "base/timer.h"
+ 
+ #include <functional>
+ #include <memory>
+@@ -64,7 +65,18 @@ private:
+     void updateFormats();
+     void update();
+     void showSecurityOptions();
++    // Erase in the form: goes on to the question, or erases at once when
++    // nothing is lost.
+     void erase();
++    // The second step: names what is erased and what goes with it, looks
++    // into the volumes and only then takes the answer.
++    void confirm(bool mayAsk = false);
++    void showLoss();
++    void inspected(const std::vector<Contents>& contents);
++    void updateConfirm();
++    void backToForm();
++    void endInspection();
++    void run();
+     void showProgress();
+     void stepStarted(size_t index);
+     void updateProgress();
+@@ -92,6 +104,14 @@ private:
+     std::unique_ptr<IdentityGuard> m_guard;
+     std::unique_ptr<cutefish::ui::Menu> m_securityMenu;
+ 
++    Loss m_loss;
++    // Empty until the volumes were looked into.
++    std::optional<std::vector<Contents>> m_contents;
++    std::shared_ptr<Inspection> m_inspection;
++    // A second click of a double click on Erase must not answer the
++    // question: its button takes clicks after a moment.
++    cutefish::base::Timer m_settled;
++
+     cutefish::ui::TextField* m_label = nullptr;
+     ChoiceButton* m_format = nullptr;
+     TextFieldRow* m_labelRow = nullptr;
+@@ -107,6 +127,8 @@ private:
+     cutefish::ui::DialogButton* m_eraseButton = nullptr;
+     cutefish::ui::DialogButton* m_securityButton = nullptr;
+ 
++    cutefish::ui::DialogButton* m_confirmButton = nullptr;
++
+     cutefish::ui::Label* m_status = nullptr;
+     cutefish::ui::ProgressBar* m_bar = nullptr;
+     Footnote* m_stepNote = nullptr;
+diff --git a/src/dialogs/erase_plan.cpp b/src/dialogs/erase_plan.cpp
+index b5e9e58..08c1111 100644
+--- a/src/dialogs/erase_plan.cpp
++++ b/src/dialogs/erase_plan.cpp
+@@ -93,6 +93,81 @@ std::vector<PlanStep> eraseSteps(const udisks::Model& model, const udisks::Node&
+     return steps;
+ }
+ 
++std::string LostVolume::text() const
++{
++    // TRANSLATORS: a volume that is deleted, such as "“Windows” (NTFS, 500 GB)".
++    return cutefish::i18n::format(cutefish::i18n::tr("“{name}” ({details})"), {{"name", name}, {"details", details}});
++}
++
++std::vector<LostContent> Loss::contents() const
++{
++    std::vector<LostContent> all;
++    for (const LostVolume& volume : volumes)
++        all.insert(all.end(), volume.contents.begin(), volume.contents.end());
++    return all;
++}
++
++bool Loss::needsConfirmation(const std::vector<Contents>* found) const
++{
++    if (!startupMounts.empty() || !groupsElsewhere.empty())
++        return true;
++    const size_t count = contents().size();
++    if (!found || found->size() != count)
++        return count > 0;
++    return std::any_of(found->begin(), found->end(), [](const Contents& contents) { return !contents.isEmpty(); });
++}
++
++std::vector<std::string> startupMountNotes(const Loss& loss)
++{
++    std::vector<std::string> notes;
++    for (const auto& [name, point] : loss.startupMounts)
++        notes.push_back(cutefish::i18n::format(
++                cutefish::i18n::tr("“{name}” is in use by this system, which always mounts it at {path} (/etc/fstab). "
++                                   "Whatever needs it there stops working."),
++                {{"name", name}, {"path", point}}));
++    return notes;
++}
++
++// Where data may be in the block, the volumes of its group included.
++static void findContents(const udisks::Model& model, const std::string& path, const std::string& logicalName,
++                         const std::string& volumeName, LostVolume& volume, Loss& loss, int depth = 0)
++{
++    const udisks::Object* block = model.object(path);
++    if (!block || !block->block || depth > 4)
++        return;
++    const udisks::Object* content = model.contentOf(path);
++    const std::string& shown = logicalName.empty() ? volumeName : logicalName;
++    std::vector<std::string> points = content->block->fstabPoints;
++    if (block->encrypted && content == block)
++        points = block->encrypted->childFstabPoints;
++    for (const std::string& point : points) {
++        const std::pair<std::string, std::string> mount(shown, point);
++        if (std::find(loss.startupMounts.begin(), loss.startupMounts.end(), mount) == loss.startupMounts.end())
++            loss.startupMounts.push_back(mount);
++    }
++    if (block->encrypted && content == block) {
++        volume.contents.push_back({LostContent::Kind::Locked, logicalName, path});
++        return;
++    }
++    if (const std::optional<udisks::VolumeGroup> group = udisks::volumeGroupOf(model, path)) {
++        for (const udisks::LogicalVolume& logical : group->volumes) {
++            if (logical.block.empty())
++                volume.contents.push_back({LostContent::Kind::Inactive, logical.name, {}});
++            else
++                findContents(model, logical.block, logical.name, volumeName, volume, loss, depth + 1);
++        }
++        return;
++    }
++    if (content->filesystem) {
++        volume.contents.push_back({LostContent::Kind::Filesystem, logicalName, content->path});
++        return;
++    }
++    const std::string& type = content->block->idType;
++    const bool nothing = type.empty() && model.partitionsOf(content->path).empty();
++    if (!nothing && !content->swapspace && type != "swap")
++        volume.contents.push_back({LostContent::Kind::Unknown, logicalName, content->path});
++}
++
+ Loss lossOf(const udisks::Model& model, const udisks::Node& node)
+ {
+     Loss loss;
+@@ -109,7 +184,7 @@ Loss lossOf(const udisks::Model& model, const udisks::Node& node)
+     for (const udisks::Object* block : blocks) {
+         const udisks::Object* content = model.contentOf(block->path);
+         const std::string type = udisks::filesystemName(content->block->idType, content->block->idVersion);
+-        if (type.empty() && block->path == node.block)
++        if (type.empty() && block->path == node.block && !block->encrypted)
+             continue;
+         udisks::Node part = node;
+         if (block->path != node.block) {
+@@ -139,10 +214,9 @@ Loss lossOf(const udisks::Model& model, const udisks::Node& node)
+         details += udisks::formatSize(block->block->size);
+         if (!inside.empty())
+             details += ": " + inside;
+-        // TRANSLATORS: a volume that is deleted, such as "“Windows” (NTFS, 500 GB)".
+-        loss.volumes.push_back(cutefish::i18n::format(cutefish::i18n::tr("“{name}” ({details})"),
+-                                                      {{"name", udisks::displayName(model, part)},
+-                                                       {"details", details}}));
++        LostVolume volume{udisks::displayName(model, part), details, {}};
++        findContents(model, block->path, {}, volume.name, volume, loss);
++        loss.volumes.push_back(std::move(volume));
+     }
+     return loss;
+ }
+diff --git a/src/dialogs/erase_plan.h b/src/dialogs/erase_plan.h
+index 747c5df..34fdf76 100644
+--- a/src/dialogs/erase_plan.h
++++ b/src/dialogs/erase_plan.h
+@@ -3,6 +3,7 @@
+ 
+ #pragma once
+ 
++#include "dialogs/inspection.h"
+ #include "dialogs/plan_runner.h"
+ #include "udisks/tree.h"
+ 
+@@ -45,13 +46,36 @@ std::vector<PlanStep> eraseSteps(const udisks::Model& model, const udisks::Node&
+ bool erasesWholeDisk(const udisks::Node& node);
+ 
+ // What goes with the erase, to be shown before it.
++struct LostVolume
++{
++    std::string name;
++    // "NTFS, 500 GB", "LVM, 1 TB: home, root".
++    std::string details;
++    // Where data may be: itself, or the logical volumes in it. Empty for
++    // swap space and what was never formatted.
++    std::vector<LostContent> contents;
++
++    // "“Windows” (NTFS, 500 GB)".
++    std::string text() const;
++};
++
+ struct Loss
+ {
+-    // "“Windows” (NTFS, 500 GB)", "“linux” (LVM, 1 TB: home, root)".
+-    std::vector<std::string> volumes;
++    std::vector<LostVolume> volumes;
++    // Volumes the running system mounts by itself, and where: name and mount
++    // point from /etc/fstab.
++    std::vector<std::pair<std::string, std::string>> startupMounts;
+     // Volume groups that also lie on other disks and lose their volumes there.
+     std::vector<std::string> groupsElsewhere;
++
++    // All the contents, volume by volume.
++    std::vector<LostContent> contents() const;
++    // The erase may destroy data, or take a volume from the running system.
++    // found: what an inspection of contents() saw, once it has.
++    bool needsConfirmation(const std::vector<Contents>* found = nullptr) const;
+ };
+ Loss lossOf(const udisks::Model& model, const udisks::Node& node);
++// A sentence for each volume the running system mounts by itself.
++std::vector<std::string> startupMountNotes(const Loss& loss);
+ 
+ } // namespace dialogs
+diff --git a/src/dialogs/inspection.cpp b/src/dialogs/inspection.cpp
+new file mode 100644
+index 0000000..4958f2b
+--- /dev/null
++++ b/src/dialogs/inspection.cpp
+@@ -0,0 +1,167 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "dialogs/inspection.h"
++
++#include "udisks/model.h"
++#include "udisks/operations.h"
++
++#include <thread>
++
++namespace dialogs {
++
++// "ro" alone still replays the journal of ext3, ext4, XFS and Btrfs, which
++// writes, and would ruin a system that sleeps on the disk. UDisks2 allows
++// XFS's and Btrfs's option only with our udev rule, and refuses the mount
++// without it. Filesystems whose drivers are poorly kept are not mounted: a
++// stick may be made to harm them.
++std::string readOnlyOptions(const std::string& filesystem)
++{
++    if (filesystem == "ext3" || filesystem == "ext4")
++        return "ro,noload";
++    if (filesystem == "btrfs")
++        return "ro,rescue=nologreplay,subvolid=5";
++    if (filesystem == "xfs")
++        return "ro,norecovery";
++    if (filesystem == "ext2" || filesystem == "vfat" || filesystem == "exfat" || filesystem == "ntfs"
++        || filesystem == "iso9660" || filesystem == "udf")
++        return "ro";
++    return {};
++}
++
++std::shared_ptr<Inspection> Inspection::start(udisks::Model& model, udisks::Operations& operations,
++                                              std::vector<LostContent> contents, bool mayAsk, Done done,
++                                              std::chrono::milliseconds patience)
++{
++    std::shared_ptr<Inspection> inspection(
++            new Inspection(model, operations, std::move(contents), mayAsk, std::move(done), patience));
++    cutefish::base::EventLoop::current()->post([inspection] { inspection->next(); });
++    return inspection;
++}
++
++Inspection::Inspection(udisks::Model& model, udisks::Operations& operations, std::vector<LostContent> contents,
++                       bool mayAsk, Done done, std::chrono::milliseconds patience)
++    : m_model(model)
++    , m_operations(operations)
++    , m_contents(std::move(contents))
++    , m_mayAsk(mayAsk)
++    , m_done(std::move(done))
++    , m_patience(patience)
++{
++}
++
++void Inspection::abandon()
++{
++    m_done = {};
++    if (m_timer)
++        cutefish::base::EventLoop::current()->stopTimer(m_timer);
++    m_timer = 0;
++}
++
++void Inspection::next()
++{
++    if (!m_done)
++        return;
++    if (m_index >= m_contents.size()) {
++        const Done done = std::move(m_done);
++        m_done = {};
++        done(m_results);
++        return;
++    }
++    look();
++}
++
++// The first answer for a volume counts: a late one, after the time was up,
++// changes nothing.
++void Inspection::settle(size_t index, Contents contents)
++{
++    if (!m_done || index != m_index)
++        return;
++    if (m_timer)
++        cutefish::base::EventLoop::current()->stopTimer(m_timer);
++    m_timer = 0;
++    m_results.push_back(std::move(contents));
++    ++m_index;
++    next();
++}
++
++void Inspection::startTimer()
++{
++    if (m_timer)
++        return;
++    m_timer = cutefish::base::EventLoop::current()->startTimer(m_patience, false,
++                                                               [self = shared_from_this(), index = m_index] {
++        self->m_timer = 0;
++        self->settle(index, {});
++    });
++}
++
++void Inspection::look()
++{
++    const size_t index = m_index;
++    const LostContent& content = m_contents[index];
++    if (content.kind == LostContent::Kind::Locked)
++        return settle(index, {.state = Contents::State::Encrypted});
++    if (content.kind == LostContent::Kind::Inactive)
++        return settle(index, {.state = Contents::State::Inactive});
++    const udisks::Object* object = m_model.object(content.block);
++    if (content.kind == LostContent::Kind::Unknown || !object || !object->block || !object->filesystem)
++        return settle(index, {});
++
++    // A password prompt takes as long as the user does: the time runs from
++    // its answer then.
++    if (!m_mayAsk)
++        startTimer();
++    if (!object->filesystem->mountPoints.empty())
++        return read(object->filesystem->mountPoints, {});
++
++    // UDisks2 mounts what is in /etc/fstab as it says there, whatever the
++    // options here: possibly for writing.
++    const std::string options = readOnlyOptions(object->block->idType);
++    if (options.empty() || object->block->configured)
++        return settle(index, {});
++    m_operations.mountReadOnly(content.block, options, m_mayAsk,
++                               [self = shared_from_this(), index, block = content.block](const udisks::Result& result) {
++        if (result.ok() && !result.string().empty()) {
++            if (self->m_done && self->m_index == index) {
++                self->read({result.string()}, block);
++                return;
++            }
++            self->m_operations.unmount(block);
++            return;
++        }
++        const bool password = result.errorName.starts_with("org.freedesktop.UDisks2.Error.NotAuthorized");
++        self->settle(index, {.state = password ? Contents::State::NeedsPassword : Contents::State::Unreadable});
++    });
++}
++
++void Inspection::read(const std::vector<std::string>& mountPoints, const std::string& mounted)
++{
++    startTimer();
++    const cutefish::base::LoopHandle loop = cutefish::base::EventLoop::current()->handle();
++    auto finished = [self = shared_from_this(), index = m_index, mounted](Contents contents) {
++        if (mounted.empty()) {
++            self->settle(index, std::move(contents));
++            return;
++        }
++        // Still mounted after a failure here, the erase unmounts it.
++        self->m_operations.unmount(mounted, [self, index, contents](const udisks::Result&) {
++            self->settle(index, contents);
++        });
++    };
++    std::thread([mountPoints, mounted, loop, finished = std::move(finished)]() mutable {
++        std::string point = mountPoints.front();
++        bool whole = !mounted.empty();
++        for (size_t i = 0; i < mountPoints.size() && !whole; ++i) {
++            whole = showsWholeFilesystem(mountPoints[i]);
++            if (whole)
++                point = mountPoints[i];
++        }
++        Contents contents = readContents(point);
++        contents.whole = whole;
++        // Freed on the loop's thread, with what it holds.
++        auto shared = std::make_shared<decltype(finished)>(std::move(finished));
++        loop.post([shared = std::move(shared), contents = std::move(contents)] { (*shared)(contents); });
++    }).detach();
++}
++
++} // namespace dialogs
+diff --git a/src/dialogs/inspection.h b/src/dialogs/inspection.h
+new file mode 100644
+index 0000000..14fbd7e
+--- /dev/null
++++ b/src/dialogs/inspection.h
+@@ -0,0 +1,90 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "dialogs/contents.h"
++
++#include "base/event_loop.h"
++
++#include <chrono>
++#include <functional>
++#include <memory>
++#include <string>
++#include <vector>
++
++namespace udisks {
++class Model;
++class Operations;
++}
++
++namespace dialogs {
++
++// Something that is erased and may hold data.
++struct LostContent
++{
++    enum class Kind {
++        Filesystem,
++        // Encrypted and locked.
++        Locked,
++        // A logical volume that is not active.
++        Inactive,
++        // A format nothing here can look into.
++        Unknown,
++    };
++    Kind kind = Kind::Unknown;
++    // The logical volume's name; empty for the volume itself.
++    std::string name;
++    // The block with the filesystem.
++    std::string block;
++};
++
++// Looks into volumes before they are erased, one after another. What is
++// mounted is read where it is; the rest is mounted read-only, in a way that
++// leaves the journal alone, and unmounted again. A volume for which there is
++// no such way is not mounted at all.
++//
++// It keeps itself alive until what it mounted is unmounted, also after
++// abandon(). The model and the operations must outlive it.
++class Inspection : public std::enable_shared_from_this<Inspection>
++{
++public:
++    // The contents, in the order given.
++    using Done = std::function<void(const std::vector<Contents>&)>;
++
++    // Without mayAsk a volume that needs a password is left as
++    // NeedsPassword; with it, polkit asks.
++    static std::shared_ptr<Inspection> start(udisks::Model& model, udisks::Operations& operations,
++                                             std::vector<LostContent> contents, bool mayAsk, Done done,
++                                             std::chrono::milliseconds patience = std::chrono::seconds(20));
++
++    // Nothing more is looked at, and done is not called.
++    void abandon();
++
++private:
++    Inspection(udisks::Model& model, udisks::Operations& operations, std::vector<LostContent> contents, bool mayAsk,
++               Done done, std::chrono::milliseconds patience);
++
++    void next();
++    void look();
++    void startTimer();
++    // Reads on a thread of its own; a disk that no longer answers would
++    // otherwise stop the window.
++    void read(const std::vector<std::string>& mountPoints, const std::string& mounted);
++    void settle(size_t index, Contents contents);
++
++    udisks::Model& m_model;
++    udisks::Operations& m_operations;
++    std::vector<LostContent> m_contents;
++    std::vector<Contents> m_results;
++    size_t m_index = 0;
++    bool m_mayAsk = false;
++    Done m_done;
++    std::chrono::milliseconds m_patience;
++    int m_timer = 0;
++};
++
++// The options that mount the filesystem without writing anything to it;
++// empty when there are none.
++std::string readOnlyOptions(const std::string& filesystem);
++
++} // namespace dialogs
+diff --git a/src/dialogs/partition.cpp b/src/dialogs/partition.cpp
+index 391b519..9ba1e40 100644
+--- a/src/dialogs/partition.cpp
++++ b/src/dialogs/partition.cpp
+@@ -3,6 +3,8 @@
+ 
+ #include "dialogs/partition.h"
+ 
++#include "dialogs/erase_plan.h"
++
+ #include "dialogs/cards.h"
+ #include "dialogs/choice_button.h"
+ #include "dialogs/pie_chart.h"
+@@ -514,6 +516,20 @@ void PartitionDialog::showSummary()
+     form->add<Footnote>(destroys ? tr("Deleted and erased volumes lose everything stored on them. Resizing can take "
+                                       "a while; keep the disk connected until it is done.")
+                                  : tr("Resizing can take a while; keep the disk connected until it is done."));
++    for (const PlanStep& step : steps) {
++        if (step.kind != PlanStep::Kind::Delete && step.kind != PlanStep::Kind::Format
++            && step.kind != PlanStep::Kind::CreateTable)
++            continue;
++        udisks::Node node;
++        node.kind = step.kind == PlanStep::Kind::CreateTable ? udisks::NodeKind::Disk : udisks::NodeKind::Volume;
++        node.block = step.path;
++        node.disk = m_disk;
++        for (const std::string& note : startupMountNotes(lossOf(m_context.model, node))) {
++            auto* label = form->add<Footnote>(note);
++            label->setName("partition:inUse");
++            label->setError(true);
++        }
++    }
+     Footer* footer = form->addFooter();
+     auto* back = footer->addStart<DialogButton>(tr("Back"));
+     back->setName("partition:back");
+diff --git a/src/dialogs/restore.cpp b/src/dialogs/restore.cpp
+index 0eb9235..97acca2 100644
+--- a/src/dialogs/restore.cpp
++++ b/src/dialogs/restore.cpp
+@@ -2,6 +2,8 @@
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
+ #include "dialogs/restore.h"
++
++#include "dialogs/erase_plan.h"
+ #include "dialogs/cards.h"
+ #include "dialogs/choice_button.h"
+ 
+@@ -252,6 +254,8 @@ void RestoreDialog::restore()
+     if (picked.endpoint.isBlock() && !images::mountedOn(m_context.model, picked.endpoint.block).empty())
+         text += " " + format(tr("“{source}” is unmounted before it is read, and stays so afterwards."),
+                              {{"source", sourceName}});
++    for (const std::string& note : startupMountNotes(lossOf(m_context.model, m_target)))
++        text += "\n\n" + note;
+     const udisks::Node target = m_target;
+     const std::string targetName = m_targetName;
+     const udisks::Identity targetIdentity = m_targetIdentity;
+diff --git a/src/dialogs/volume_actions.cpp b/src/dialogs/volume_actions.cpp
+index 5b52149..ae17cec 100644
+--- a/src/dialogs/volume_actions.cpp
++++ b/src/dialogs/volume_actions.cpp
+@@ -3,6 +3,8 @@
+ 
+ #include "dialogs/volume_actions.h"
+ 
++#include "dialogs/erase_plan.h"
++
+ #include "dialogs/cards.h"
+ #include "dialogs/choice_button.h"
+ #include "dialogs/erase.h"
+@@ -280,6 +282,15 @@ static void confirmDelete(VolumeActions& actions, const udisks::Node& node)
+         text = format(tr("The partitions in it, {names}, and everything stored on them are deleted. This can't be "
+                          "undone."),
+                       {{"names", inside}});
++    std::vector<udisks::Node> deleted = {node};
++    for (const udisks::Object* logical : context.model.logicalPartitionsOf(node.block)) {
++        deleted.push_back(node);
++        deleted.back().block = logical->path;
++    }
++    for (const udisks::Node& partition : deleted) {
++        for (const std::string& note : startupMountNotes(lossOf(context.model, partition)))
++            text += "\n\n" + note;
++    }
+     actions.confirm = std::make_unique<ConfirmDialog>(&context.window, format(tr("Delete “{name}”?"), {{"name", name}}),
+                                                       text);
+     actions.confirm->setConfirmText(tr("Delete"));
+diff --git a/src/udisks/operations.cpp b/src/udisks/operations.cpp
+index 0b7f912..f33fc4a 100644
+--- a/src/udisks/operations.cpp
++++ b/src/udisks/operations.cpp
+@@ -240,6 +240,14 @@ void Operations::mount(const std::string& block, Done done)
+     run(block, {{makeCall(block, interface::kFilesystem, "Mount", {options()})}}, std::move(done));
+ }
+ 
++void Operations::mountReadOnly(const std::string& block, const std::string& mountOptions, bool mayAsk, Done done)
++{
++    VariantMap map{{"options", Variant(mountOptions)}};
++    if (!mayAsk)
++        map["auth.no_user_interaction"] = Variant(true);
++    run(block, {{makeCall(block, interface::kFilesystem, "Mount", {options(std::move(map))})}}, std::move(done));
++}
++
+ void Operations::unmount(const std::string& block, Done done)
+ {
+     Call call = makeCall(block, interface::kFilesystem, "Unmount", {options()});
+@@ -268,6 +276,11 @@ void Operations::check(const std::string& block, Done done)
+ void Operations::repair(const std::string& block, Done done)
+ {
+     Call call = makeCall(block, interface::kFilesystem, "Repair", {options()}, kLong);
++    if (const Object* object = m_model.object(block); object && object->block && object->block->idType == "btrfs") {
++        refuse(std::move(call), kUnsafeError, tr("Btrfs volumes are only checked, not repaired."),
++               std::move(done));
++        return;
++    }
+     if (const std::string why = systemRefusal(m_model, block, Change::Volume); !why.empty()) {
+         refuse(std::move(call), kSystemError, why, std::move(done));
+         return;
+diff --git a/src/udisks/operations.h b/src/udisks/operations.h
+index e17feef..19da1c6 100644
+--- a/src/udisks/operations.h
++++ b/src/udisks/operations.h
+@@ -46,6 +46,7 @@ class Operations
+ {
+ public:
+     static constexpr const char* kSystemError = "org.cutefish.DiskUtility.Error.System";
++    static constexpr const char* kUnsafeError = "org.cutefish.DiskUtility.Error.Unsafe";
+     static constexpr const char* kBusyError = "org.cutefish.DiskUtility.Error.Busy";
+ 
+     Operations(Model& model, Backend& backend);
+@@ -57,10 +58,15 @@ public:
+     // Filesystem. For an encrypted volume these take its cleartext block.
+     // Mount's result string() is the mount point.
+     void mount(const std::string& block, Done done = {});
++    // With mount options such as "ro,noload". Unless mayAsk, it fails with
++    // UDisks2's NotAuthorizedCanObtain where a password is needed.
++    void mountReadOnly(const std::string& block, const std::string& options, bool mayAsk, Done done = {});
+     void unmount(const std::string& block, Done done = {});
+     void setLabel(const std::string& block, const std::string& label, Done done = {});
+     // boolean(): the filesystem is consistent, or was repaired. Unmounted
+-    // filesystems only.
++    // filesystems only. Btrfs is never repaired: UDisks2 would run
++    // "btrfs check --repair", which can turn a readable filesystem into an
++    // unreadable one.
+     void check(const std::string& block, Done done = {});
+     void repair(const std::string& block, Done done = {});
+     void resizeFilesystem(const std::string& block, uint64_t size, Done done = {});
+diff --git a/src/udisks/parse.cpp b/src/udisks/parse.cpp
+index 35c1075..f18c5a6 100644
+--- a/src/udisks/parse.cpp
++++ b/src/udisks/parse.cpp
+@@ -3,6 +3,8 @@
+ 
+ #include "udisks/types.h"
+ 
++#include <tuple>
++
+ namespace udisks {
+ 
+ using cutefish::base::dbus::ObjectPath;
+@@ -109,6 +111,20 @@ static std::vector<std::string> byteStrings(const VariantMap& map, const char* k
+     return result;
+ }
+ 
++// The mount points in a Configuration, a(sa{sv}): "fstab" entries have a
++// "dir", which is "none" for swap.
++static std::vector<std::string> fstabPoints(const VariantMap& map, const char* key)
++{
++    using Entries = std::vector<std::tuple<std::string, VariantMap>>;
++    std::vector<std::string> points;
++    for (const auto& [kind, details] : get<Entries>(map, key)) {
++        const std::string point = kind == "fstab" ? bytes(details, "dir") : std::string();
++        if (point.starts_with("/"))
++            points.push_back(point);
++    }
++    return points;
++}
++
+ static Drive parseDrive(const VariantMap& map)
+ {
+     Drive drive;
+@@ -196,6 +212,7 @@ static Block parseBlock(const VariantMap& map)
+     block.hintAuto = get<bool>(map, "HintAuto");
+     block.hintName = get<std::string>(map, "HintName");
+     block.configured = hasItems(map, "Configuration");
++    block.fstabPoints = fstabPoints(map, "Configuration");
+     block.hintIconName = get<std::string>(map, "HintIconName");
+     block.hintSymbolicIconName = get<std::string>(map, "HintSymbolicIconName");
+     return block;
+@@ -240,6 +257,7 @@ static Encrypted parseEncrypted(const VariantMap& map)
+     encrypted.hintEncryptionType = get<std::string>(map, "HintEncryptionType");
+     encrypted.metadataSize = number<uint64_t>(map, "MetadataSize");
+     encrypted.childConfigured = hasItems(map, "ChildConfiguration");
++    encrypted.childFstabPoints = fstabPoints(map, "ChildConfiguration");
+     return encrypted;
+ }
+ 
+diff --git a/src/udisks/types.h b/src/udisks/types.h
+index 6e433fc..7e7c842 100644
+--- a/src/udisks/types.h
++++ b/src/udisks/types.h
+@@ -131,6 +131,8 @@ struct Block
+     std::string hintSymbolicIconName;
+     // It has entries in /etc/fstab or /etc/crypttab.
+     bool configured = false;
++    // Where /etc/fstab mounts it.
++    std::vector<std::string> fstabPoints;
+ };
+ 
+ struct PartitionTable
+@@ -172,6 +174,8 @@ struct Encrypted
+     uint64_t metadataSize = 0;
+     // Its cleartext block, while locked, has entries in /etc/fstab.
+     bool childConfigured = false;
++    // Where they mount it.
++    std::vector<std::string> childFstabPoints;
+ };
+ 
+ struct Loop
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 755856d..10bdf56 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -13,6 +13,7 @@ target_link_libraries(disk-utility-fake PUBLIC disk-utility-core)
+ add_executable(disk-utility-logic-tests
+     logic/main.cpp
+     logic/actions_test.cpp
++    logic/contents_test.cpp
+     logic/copy_test.cpp
+     logic/describe_test.cpp
+     logic/erase_plan_test.cpp
+diff --git a/tests/logic/contents_test.cpp b/tests/logic/contents_test.cpp
+new file mode 100644
+index 0000000..a2fb00a
+--- /dev/null
++++ b/tests/logic/contents_test.cpp
+@@ -0,0 +1,137 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "dialogs/contents.h"
++#include "dialogs/inspection.h"
++
++#include <gtest/gtest.h>
++
++#include <filesystem>
++#include <fstream>
++
++#include <stdlib.h>
++#include <sys/stat.h>
++
++using namespace dialogs;
++namespace fs = std::filesystem;
++
++class ContentsTest : public testing::Test
++{
++protected:
++    void SetUp() override
++    {
++        std::string path = (fs::temp_directory_path() / "contents-XXXXXX").string();
++        root = ::mkdtemp(path.data());
++    }
++    void TearDown() override { fs::remove_all(root); }
++
++    void write(const std::string& name, const std::string& text = {}) const
++    {
++        fs::create_directories((root / name).parent_path());
++        std::ofstream(root / name) << text;
++    }
++
++    using Names = std::vector<std::string>;
++    fs::path root;
++};
++
++TEST_F(ContentsTest, ANewVolumeIsEmpty)
++{
++    fs::create_directory(root / "lost+found");
++    EXPECT_TRUE(readContents(root).isEmpty());
++    write("a.txt");
++    EXPECT_FALSE(readContents(root).isEmpty());
++}
++
++TEST_F(ContentsTest, HiddenFilesAndTrashCount)
++{
++    write(".Trash-1000/files/letter.txt");
++    EXPECT_FALSE(readContents(root).isEmpty());
++}
++
++TEST_F(ContentsTest, AFolderOfAVolumeIsNeverEmpty)
++{
++    Contents contents = readContents(root);
++    contents.whole = false;
++    EXPECT_FALSE(contents.isEmpty());
++}
++
++TEST_F(ContentsTest, WhatCannotBeReadIsNotEmpty)
++{
++    EXPECT_FALSE(readContents(root / "missing").isEmpty());
++    EXPECT_EQ(readContents(root / "missing").state, Contents::State::Unreadable);
++}
++
++TEST_F(ContentsTest, FindsASystemInBtrfsSubvolumes)
++{
++    write("@/etc/os-release", "NAME=\"KintsugiOS\"\nPRETTY_NAME=\"KintsugiOS 27\"\n");
++    write("@home/anna/.bashrc");
++    fs::create_directories(root / "@home/lost+found");
++    const Contents contents = readContents(root);
++    EXPECT_EQ(contents.systems, Names{"KintsugiOS 27"});
++    EXPECT_EQ(contents.users, Names{"anna"});
++}
++
++TEST_F(ContentsTest, AnAbsoluteLinkStaysOnTheDisk)
++{
++    // This computer has the file; the disk does not.
++    write("etc/hostname", "x");
++    fs::create_symlink("/usr/lib/os-release", root / "etc/os-release");
++    EXPECT_TRUE(readContents(root).systems.empty());
++    write("usr/lib/os-release", "PRETTY_NAME=Other\n");
++    EXPECT_EQ(readContents(root).systems, Names{"Other"});
++}
++
++TEST_F(ContentsTest, APipeDoesNotBlock)
++{
++    fs::create_directory(root / "etc");
++    ASSERT_EQ(::mkfifo((root / "etc/os-release").c_str(), 0600), 0);
++    EXPECT_TRUE(readContents(root).systems.empty());
++}
++
++TEST_F(ContentsTest, FindsWindowsAndItsUsers)
++{
++    fs::create_directories(root / "WINDOWS/System32");
++    for (const char* name : {"anna", "Public", "Default", "All Users"})
++        fs::create_directories(root / "Users" / name);
++    const Contents contents = readContents(root);
++    EXPECT_EQ(contents.systems, Names{"Windows"});
++    EXPECT_EQ(contents.users, Names{"anna"});
++}
++
++TEST_F(ContentsTest, FindsHomesOnAVolumeOfTheirOwn)
++{
++    write("anna/.profile");
++    fs::create_directories(root / "ben/.config");
++    fs::create_directories(root / "Photos");
++    EXPECT_EQ(readContents(root).users, (Names{"anna", "ben"}));
++}
++
++TEST_F(ContentsTest, NamesSomeFilesAndCountsTheRest)
++{
++    for (int i = 0; i < 8; ++i)
++        write("file" + std::to_string(i));
++    write("a\nb");
++    const Contents contents = readContents(root);
++    EXPECT_EQ(contents.entryCount, 9u);
++    ASSERT_EQ(contents.entries.size(), 5u);
++    EXPECT_EQ(contents.entries[0], "a?b");
++    EXPECT_NE(describeContents(contents).front().find("4 more"), std::string::npos);
++}
++
++TEST_F(ContentsTest, KnowsAMountedSubvolumeFromTheWhole)
++{
++    write("mountinfo", "30 1 0:40 / /media/all\\040of rw - btrfs /dev/sdb1 rw\n"
++                       "31 1 0:40 /@games /games rw - btrfs /dev/sdb1 rw,subvol=/@games\n");
++    EXPECT_TRUE(showsWholeFilesystem("/media/all of", root / "mountinfo"));
++    EXPECT_FALSE(showsWholeFilesystem("/games", root / "mountinfo"));
++    EXPECT_FALSE(showsWholeFilesystem("/other", root / "mountinfo"));
++}
++
++TEST(ReadOnlyOptions, LeaveTheJournalAlone)
++{
++    EXPECT_EQ(readOnlyOptions("ext4"), "ro,noload");
++    EXPECT_EQ(readOnlyOptions("xfs"), "ro,norecovery");
++    EXPECT_NE(readOnlyOptions("btrfs").find("nologreplay"), std::string::npos);
++    for (const char* type : {"hfsplus", "jfs", "apfs", "zfs_member", ""})
++        EXPECT_EQ(readOnlyOptions(type), "") << type;
++}
+diff --git a/tests/logic/lvm_test.cpp b/tests/logic/lvm_test.cpp
+index 46248a3..d43ac2c 100644
+--- a/tests/logic/lvm_test.cpp
++++ b/tests/logic/lvm_test.cpp
+@@ -130,8 +130,8 @@ TEST_F(LvmTest, WhatIsDeleted)
+     load(true);
+     const dialogs::Loss loss = dialogs::lossOf(model, node(NodeKind::Disk, sda, sda));
+     ASSERT_EQ(loss.volumes.size(), 2u);
+-    EXPECT_NE(loss.volumes[1].find("linux"), std::string::npos);
+-    EXPECT_NE(loss.volumes[1].find("home, old, root"), std::string::npos);
++    EXPECT_NE(loss.volumes[1].text().find("linux"), std::string::npos);
++    EXPECT_NE(loss.volumes[1].text().find("home, old, root"), std::string::npos);
+     EXPECT_EQ(loss.groupsElsewhere, std::vector<std::string>{"linux"});
+     model.reset(tree.objects());
+ }
+diff --git a/tests/scenarios/erase_test.cpp b/tests/scenarios/erase_test.cpp
+index acc40b3..13946c0 100644
+--- a/tests/scenarios/erase_test.cpp
++++ b/tests/scenarios/erase_test.cpp
+@@ -13,12 +13,17 @@
+ #include "ui/header_button.h"
+ #include "ui/keys.h"
+ #include "ui/switch.h"
++#include "ui/text_area.h"
+ #include "ui/text_field.h"
+ 
+ #include <gtest/gtest.h>
+ 
++#include <filesystem>
++#include <fstream>
+ #include <tuple>
+ 
++#include <stdlib.h>
++
+ #include <sys/sysmacros.h>
+ 
+ using namespace cutefish::ui;
+@@ -56,7 +61,8 @@ protected:
+     {
+         std::vector<std::string> result;
+         for (const udisks::Call& call : const_cast<EraseTest*>(this)->scenario.backend().calls) {
+-            if (!call.method.starts_with("Can"))
++            // Nor the looks at what is erased.
++            if (!call.method.starts_with("Can") && call.method != "Mount")
+                 result.push_back(call.path + " " + call.method);
+         }
+         return result;
+@@ -108,6 +114,26 @@ protected:
+         return view && view->isEnabled();
+     }
+ 
++    static bool waitForConfirm(TestDriver& driver)
++    {
++        return TestDriver::waitFor([&] {
++            driver.layout();
++            return enabled(driver, "erase:confirm");
++        });
++    }
++
++    // Erase, and the question after it where there is one.
++    static void eraseConfirmed(TestDriver& driver)
++    {
++        driver.click("erase:erase");
++        EXPECT_TRUE(TestDriver::waitFor([&] {
++            driver.layout();
++            return !driver.shows("erase:confirm") || enabled(driver, "erase:confirm");
++        }));
++        if (driver.shows("erase:confirm"))
++            driver.click("erase:confirm");
++    }
++
+     Scenario scenario;
+     std::string failing;
+     std::string failingError = "org.freedesktop.UDisks2.Error.Failed";
+@@ -137,7 +163,7 @@ TEST_F(EraseTest, ErasesAMountedVolume)
+ 
+     replaceText(*driver, "erase:name", "Holiday");
+     ASSERT_TRUE(enabled(*driver, "erase:erase"));
+-    driver->click("erase:erase");
++    eraseConfirmed(*driver);
+     ASSERT_TRUE(TestDriver::waitFor([&] {
+         driver->layout();
+         return driver->shows("erase:done");
+@@ -199,7 +225,7 @@ TEST_F(EraseTest, ErasesAWholeDiskWithItsScheme)
+     driver->click("erase:scheme");
+     EXPECT_TRUE(driver->choosePopupItem("Master Boot Record"));
+     replaceText(*driver, "erase:name", "CAMERA");
+-    driver->click("erase:erase");
++    eraseConfirmed(*driver);
+     ASSERT_TRUE(TestDriver::waitFor([&] {
+         driver->layout();
+         return driver->shows("erase:done");
+@@ -235,7 +261,7 @@ TEST_F(EraseTest, EncryptsWithTheVerifiedPassphrase)
+     driver->click("erase:security");
+     EXPECT_TRUE(driver->choosePopupItem("Zero Out Data"));
+     EXPECT_TRUE(driver->shows("erase:securityNote"));
+-    driver->click("erase:erase");
++    eraseConfirmed(*driver);
+     ASSERT_TRUE(TestDriver::waitFor([&] {
+         driver->layout();
+         return driver->shows("erase:done");
+@@ -253,7 +279,7 @@ TEST_F(EraseTest, ShowsTheError)
+     openErase("v:" + sample::kData);
+     auto driver = dialog();
+     ASSERT_TRUE(driver);
+-    driver->click("erase:erase");
++    eraseConfirmed(*driver);
+     ASSERT_TRUE(TestDriver::waitFor([&] {
+         driver->layout();
+         return driver->shows("erase:done");
+@@ -270,7 +296,7 @@ TEST_F(EraseTest, AJobCancelledElsewhereIsReported)
+     openErase("v:" + sample::kData);
+     auto driver = dialog();
+     ASSERT_TRUE(driver);
+-    driver->click("erase:erase");
++    eraseConfirmed(*driver);
+     ASSERT_TRUE(TestDriver::waitFor([&] {
+         driver->layout();
+         return driver->shows("erase:done");
+@@ -286,7 +312,7 @@ TEST_F(EraseTest, TheDialogStaysWhileItsVolumeGoes)
+     auto driver = dialog();
+     ASSERT_TRUE(driver);
+     Window* erase = scenario.driver.dialog();
+-    driver->click("erase:erase");
++    eraseConfirmed(*driver);
+     ASSERT_EQ(scenario.backend().pendingCount(), 1u);
+ 
+     // The disk resets while the format runs: the dialog stays to report it.
+@@ -318,7 +344,7 @@ TEST_F(EraseTest, AFailureAfterTheNewMapSaysSo)
+     openErase("d:" + sample::kCard);
+     auto driver = dialog();
+     ASSERT_TRUE(driver);
+-    driver->click("erase:erase");
++    eraseConfirmed(*driver);
+     ASSERT_TRUE(TestDriver::waitFor([&] {
+         driver->layout();
+         return driver->shows("erase:done");
+@@ -340,7 +366,7 @@ TEST_F(EraseTest, TurningDownThePasswordKeepsTheForm)
+     driver->click("erase:encrypt");
+     replaceText(*driver, "erase:passphrase", "secret words");
+     replaceText(*driver, "erase:verify", "secret words");
+-    driver->click("erase:erase");
++    eraseConfirmed(*driver);
+     ASSERT_TRUE(TestDriver::waitFor([&] {
+         driver->layout();
+         return driver->shows("erase:name");
+@@ -354,7 +380,7 @@ TEST_F(EraseTest, TurningDownThePasswordKeepsTheForm)
+ 
+     // Cancelled later, it says so rather than failed.
+     failing = "Format";
+-    driver->click("erase:erase");
++    eraseConfirmed(*driver);
+     ASSERT_TRUE(TestDriver::waitFor([&] {
+         driver->layout();
+         return driver->shows("erase:done");
+@@ -370,7 +396,7 @@ TEST_F(EraseTest, StopsAZeroFill)
+     ASSERT_TRUE(driver);
+     driver->click("erase:security");
+     EXPECT_TRUE(driver->choosePopupItem("Zero Out Data"));
+-    driver->click("erase:erase");
++    eraseConfirmed(*driver);
+     driver->layout();
+     EXPECT_FALSE(driver->shows("erase:stop"));
+ 
+@@ -514,7 +540,7 @@ TEST_F(EraseTest, ADiskSwappedWhileBusyIsReportedAfterwards)
+     openErase("v:" + sample::kStickVolume);
+     auto driver = dialog();
+     ASSERT_TRUE(driver);
+-    driver->click("erase:erase");
++    eraseConfirmed(*driver);
+     ASSERT_EQ(scenario.backend().pendingCount(), 1u);
+     // Another stick in its place while the password is asked for.
+     scenario.model().changeProperties(sample::kStickVolume, udisks::interface::kPartition,
+@@ -563,7 +589,7 @@ TEST_F(EraseTest, LeavesAnEmptyDiskForAnInstaller)
+     EXPECT_FALSE(driver->shows("erase:encrypt"));
+     EXPECT_NE(driver->text("erase:loss").find("“Data” (NTFS"), std::string::npos);
+     ASSERT_TRUE(enabled(*driver, "erase:erase"));
+-    driver->click("erase:erase");
++    eraseConfirmed(*driver);
+     ASSERT_TRUE(TestDriver::waitFor([&] {
+         driver->layout();
+         return driver->shows("erase:done");
+@@ -581,3 +607,150 @@ TEST_F(EraseTest, AnInstalledSystemOffersAVolumeFirst)
+     EXPECT_EQ(driver->find<dialogs::ChoiceButton>("erase:format")->currentValue(), "ext4");
+     EXPECT_TRUE(driver->shows("erase:name"));
+ }
++
++// A folder that stands for a mounted volume.
++class Folder
++{
++public:
++    Folder()
++    {
++        std::string path = (std::filesystem::temp_directory_path() / "erase-XXXXXX").string();
++        root = ::mkdtemp(path.data());
++    }
++    ~Folder() { std::filesystem::remove_all(root); }
++
++    void write(const std::string& name, const std::string& text = {}) const
++    {
++        const std::filesystem::path path = root / name;
++        std::filesystem::create_directories(path.parent_path());
++        std::ofstream(path) << text;
++    }
++
++    std::filesystem::path root;
++};
++
++TEST_F(EraseTest, AsksAgainAndSaysWhatIsLost)
++{
++    Folder disk;
++    disk.write("etc/os-release", "NAME=Ubuntu\nPRETTY_NAME=\"Ubuntu 26.04 LTS\"\n");
++    disk.write("home/anna/.profile");
++    disk.write("home/ben/.profile");
++    auto answers = scenario.backend().responder;
++    scenario.backend().responder = [&, answers](const udisks::Call& call) {
++        if (call.method == "Mount")
++            return std::optional(udisks::Result{{}, {}, {Variant(disk.root.string())}});
++        return answers(call);
++    };
++    openErase("v:" + sample::kMbrLinux);
++    auto driver = dialog();
++    ASSERT_TRUE(driver);
++    driver->click("erase:erase");
++    driver->layout();
++    // Not before the volume was looked into.
++    ASSERT_TRUE(driver->shows("erase:confirm"));
++    EXPECT_FALSE(enabled(*driver, "erase:confirm"));
++    EXPECT_NE(driver->text("erase:question").find("Linux"), std::string::npos);
++    ASSERT_TRUE(waitForConfirm(*driver));
++    const std::string lost = driver->find<TextArea>("erase:lost:0")->text();
++    EXPECT_NE(lost.find("ext4"), std::string::npos) << lost;
++    EXPECT_NE(lost.find("Ubuntu 26.04 LTS"), std::string::npos) << lost;
++    EXPECT_NE(lost.find("anna, ben"), std::string::npos) << lost;
++
++    // Mounted without a write, and without a password prompt nobody asked for.
++    const udisks::Call* mount = lastCall("Mount");
++    ASSERT_TRUE(mount);
++    const VariantMap options = mount->arguments.at(0).value<VariantMap>();
++    EXPECT_EQ(options.at("options").value<std::string>(), "ro,noload");
++    EXPECT_TRUE(options.at("auth.no_user_interaction").value<bool>());
++    EXPECT_EQ(calls(), std::vector<std::string>{sample::kMbrLinux + " Unmount"});
++
++    // Return erases nothing; Back shows the form as it was.
++    driver->typeKey(key::Return);
++    driver->layout();
++    EXPECT_EQ(lastCall("Format"), nullptr);
++    if (driver->shows("erase:back"))
++        driver->click("erase:back");
++    driver->layout();
++    EXPECT_TRUE(driver->shows("erase:name"));
++    EXPECT_EQ(lastCall("Format"), nullptr);
++}
++
++TEST_F(EraseTest, AnEmptyVolumeIsErasedWithoutAQuestion)
++{
++    Folder disk;
++    std::filesystem::create_directory(disk.root / "System Volume Information");
++    auto answers = scenario.backend().responder;
++    scenario.backend().responder = [&, answers](const udisks::Call& call) {
++        if (call.method == "Mount")
++            return std::optional(udisks::Result{{}, {}, {Variant(disk.root.string())}});
++        return answers(call);
++    };
++    openErase("v:" + sample::kData);
++    auto driver = dialog();
++    ASSERT_TRUE(driver);
++    driver->click("erase:erase");
++    ASSERT_TRUE(TestDriver::waitFor([&] {
++        driver->layout();
++        return driver->shows("erase:done");
++    }));
++    EXPECT_TRUE(lastCall("Format"));
++}
++
++TEST_F(EraseTest, AVolumeThatNeedsAPasswordIsLeftToTheUser)
++{
++    failing = "Mount";
++    failingError = "org.freedesktop.UDisks2.Error.NotAuthorizedCanObtain";
++    openErase("v:" + sample::kData);
++    auto driver = dialog();
++    ASSERT_TRUE(driver);
++    driver->click("erase:erase");
++    ASSERT_TRUE(waitForConfirm(*driver));
++    EXPECT_NE(driver->find<TextArea>("erase:lost:0")->text().find("password"), std::string::npos);
++    driver->click("erase:look");
++    ASSERT_TRUE(waitForConfirm(*driver));
++    EXPECT_EQ(lastCall("Mount")->arguments.at(0).value<VariantMap>().count("auth.no_user_interaction"), 0u);
++}
++
++TEST_F(EraseTest, NamesAVolumeOfTheRunningSystemsFstab)
++{
++    using Entries = std::vector<std::tuple<std::string, VariantMap>>;
++    scenario.model().changeProperties(
++            sample::kData, udisks::interface::kBlock,
++            {{"Configuration", Variant(Entries{{"fstab", {{"dir", Variant(udisks::encodeBytes("/games"))}}}})}});
++    runPosted();
++    openErase("v:" + sample::kData);
++    auto driver = dialog();
++    ASSERT_TRUE(driver);
++    driver->click("erase:erase");
++    ASSERT_TRUE(waitForConfirm(*driver));
++    EXPECT_NE(driver->text("erase:inUse").find("/games"), std::string::npos);
++    // UDisks2 would mount it as /etc/fstab says, for writing.
++    EXPECT_EQ(lastCall("Mount"), nullptr);
++}
++
++TEST_F(EraseTest, ALockedVolumeIsUnknown)
++{
++    openErase("v:" + sample::kLocked);
++    auto driver = dialog();
++    ASSERT_TRUE(driver);
++    driver->click("erase:erase");
++    ASSERT_TRUE(waitForConfirm(*driver));
++    EXPECT_NE(driver->find<TextArea>("erase:lost:0")->text().find("Encrypted, contents unknown"), std::string::npos);
++    EXPECT_EQ(lastCall("Mount"), nullptr);
++}
++
++TEST_F(EraseTest, ClosedWhileLookingItStillUnmounts)
++{
++    waiting = "Mount";
++    openErase("v:" + sample::kData);
++    auto driver = dialog();
++    ASSERT_TRUE(driver);
++    driver->click("erase:erase");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return scenario.backend().pendingCount() == 1; }));
++    driver->typeKey(key::Escape);
++    driver.reset();
++    ASSERT_TRUE(TestDriver::waitFor([&] { return !scenario.driver.dialog(); }));
++    scenario.backend().reply(0, udisks::Result{{}, {}, {Variant(std::string("/nonexistent"))}});
++    ASSERT_TRUE(TestDriver::waitFor([&] { return !calls().empty(); }));
++    EXPECT_EQ(calls(), std::vector<std::string>{sample::kData + " Unmount"});
++}

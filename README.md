@@ -41,6 +41,11 @@ Our patches make it fit KintsugiOS:
 - It shows and stops LVM volumes and shows mounted Btrfs subvolumes. LVM needs the
   package `udisks2-lvm2`; without it, erasing a disk with active LVM volumes fails
   and changes nothing.
+- Before an erase that loses data it asks a second time and names what is lost, with
+  the systems and users' folders found. It mounts volumes for that so that nothing is
+  written, not even the journal; Btrfs and XFS need our udev rule for it, which is in
+  the package. What it can't look into safely, it says.
+- First Aid only checks Btrfs and never runs `btrfs check --repair`.
 - It has its own icon, as the one of the MacTahoe theme shows Apple's logo.
 
 It calls UDisks2, which asks for the password.
