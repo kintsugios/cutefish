@@ -1,0 +1,100 @@
+diff --git a/src/images/logo.svg b/src/images/logo.svg
+index 4a7011c..b3f3103 100755
+--- a/src/images/logo.svg
++++ b/src/images/logo.svg
+@@ -1,9 +1 @@
+-<svg width="128" height="60" viewBox="0 0 128 60" fill="none" xmlns="http://www.w3.org/2000/svg">
+-<path d="M96.4411 33.2228C98.2208 33.2228 99.6637 31.7799 99.6637 30.0002C99.6637 28.2204 98.2208 26.7775 96.4411 26.7775C94.6613 26.7775 93.2184 28.2204 93.2184 30.0002C93.2184 31.7799 94.6613 33.2228 96.4411 33.2228ZM118.056 27.7214C111.274 20.939 104.752 16.0709 98.1188 12.8394C90.4717 9.11381 82.6632 7.51065 74.2502 7.93905C65.2858 8.39516 55.8729 11.143 45.4732 16.3396C40.1995 18.9749 34.7449 22.2038 29.0337 26.0752C24.363 22.7437 19.4549 18.9412 14.2858 14.6336C12.9185 13.4942 10.8868 13.6788 9.74702 15.0463C8.60749 16.4135 8.79247 18.4455 10.1597 19.585C14.7612 23.4196 19.1836 26.8832 23.4581 30C19.1836 33.1165 14.7612 36.5802 10.1597 40.4149C8.79247 41.5544 8.60749 43.5864 9.74702 44.9537C10.8902 46.3255 12.923 46.5023 14.2858 45.3664C19.4549 41.0588 24.363 37.2563 29.0339 33.9247C34.7451 37.7962 40.1997 41.0251 45.4735 43.6603C55.3109 48.5762 65.8878 52.1286 76.8846 52.1286C84.304 52.1286 91.276 50.4945 98.119 47.1606C104.752 43.9291 111.274 39.0612 118.056 32.2786C118.685 31.6493 119 30.8245 119 30C119 29.1754 118.685 28.3506 118.056 27.7214ZM34.7567 30.0002C70.9338 6.20398 92.2491 12.226 111.149 30.0002C92.2488 47.7741 70.9336 53.7964 34.7567 30.0002Z" fill="url(#paint0_linear_10_2)"/>
+-<defs>
+-<linearGradient id="paint0_linear_10_2" x1="63.9998" y1="52.1286" x2="63.9998" y2="7.87158" gradientUnits="userSpaceOnUse">
+-<stop stop-color="#5558FF"/>
+-<stop offset="1" stop-color="#00C0FF"/>
+-</linearGradient>
+-</defs>
+-</svg>
++<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="16 16 224 224"><defs><linearGradient id="a" x1=".3" y1="0" x2=".7" y2="1"><stop stop-color="#5ab8ff"/><stop offset="1" stop-color="#0b49c9"/></linearGradient></defs><rect x="20" y="24" width="216" height="216" rx="52" fill="#000" opacity=".18"/><rect x="20" y="20" width="216" height="216" rx="52" fill="url(#a)"/><rect x="21.500" y="21.500" width="213" height="213" rx="50.500" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="3"/><g fill="#fff" transform="translate(62 66) scale(.63)"><path d="M40 40h32v120H40z"/><path d="M164.500 57.800 136.300 100l28.200 42.200-23.300 15.600L102.600 100l38.600-57.800z"/></g></svg>
+diff --git a/src/pages/about/aboutinfo.cpp b/src/pages/about/aboutinfo.cpp
+index 8063afe..d4318ff 100644
+--- a/src/pages/about/aboutinfo.cpp
++++ b/src/pages/about/aboutinfo.cpp
+@@ -60,6 +60,11 @@ std::string prettyProductName()
+     return {};
+ }
+ 
++std::string systemVersion()
++{
++    return osRelease("VERSION_ID");
++}
++
+ bool isCutefishSystem()
+ {
+     return osRelease("ID") == "cutefish";
+diff --git a/src/pages/about/aboutinfo.h b/src/pages/about/aboutinfo.h
+index 9dc6aaa..f0dcfaf 100644
+--- a/src/pages/about/aboutinfo.h
++++ b/src/pages/about/aboutinfo.h
+@@ -13,6 +13,8 @@ namespace about {
+ 
+ // The os-release PRETTY_NAME.
+ std::string prettyProductName();
++// The os-release VERSION_ID.
++std::string systemVersion();
+ // Whether os-release names the system Cutefish.
+ bool isCutefishSystem();
+ // Vendor and model family from the firmware tables, or the device tree
+diff --git a/src/pages/about/aboutpage.cpp b/src/pages/about/aboutpage.cpp
+index 923f8e4..a655be7 100644
+--- a/src/pages/about/aboutpage.cpp
++++ b/src/pages/about/aboutpage.cpp
+@@ -19,7 +19,6 @@
+ #include "window/settingswindow.h"
+ 
+ using namespace cutefish::ui;
+-using cutefish::i18n::format;
+ using cutefish::i18n::tr;
+ 
+ namespace settings {
+@@ -43,18 +42,18 @@ public:
+         brandHints.margins.top = metrics::l;
+         brand->setLayoutHints(brandHints);
+         Picture* logo = brand->addChild<Picture>(dataPath("images/logo.svg"));
+-        logo->setLayoutHints({.preferredWidth = 140, .preferredHeight = 72,
++        logo->setLayoutHints({.preferredWidth = 96, .preferredHeight = 96,
+                               .horizontalAlignment = Alignment::Center, .verticalAlignment = Alignment::Start});
+-        Label* name = brand->addChild<Label>("Cutefish");
++        Label* name = brand->addChild<Label>("KintsugiOS");
+         name->setFontSize(metrics::points(22));
+         name->setWeight(700);
+-        name->setColor(Color::rgb(0x3385FF));
+         name->setLayoutHints({.horizontalAlignment = Alignment::Center, .verticalAlignment = Alignment::Start});
+-        if (!about::isCutefishSystem()) {
+-            SecondaryLabel* runningOn = brand->addChild<SecondaryLabel>(
+-                    format(tr("Running on {system}"), {{"system", about::prettyProductName()}}));
+-            runningOn->setName("about:running-on");
+-            runningOn->setLayoutHints({.horizontalAlignment = Alignment::Center, .verticalAlignment = Alignment::Start});
++        const std::string version = about::systemVersion();
++        if (!version.empty()) {
++            // The same word in most languages, so it needs no translation.
++            SecondaryLabel* label = brand->addChild<SecondaryLabel>("Version " + version);
++            label->setName("about:version");
++            label->setLayoutHints({.horizontalAlignment = Alignment::Center, .verticalAlignment = Alignment::Start});
+         }
+ 
+         Card* card = content()->addChild<Card>(Card::Style::List);
+diff --git a/tests/scenarios/about_test.cpp b/tests/scenarios/about_test.cpp
+index 0ef5108..d96ee1a 100644
+--- a/tests/scenarios/about_test.cpp
++++ b/tests/scenarios/about_test.cpp
+@@ -21,10 +21,10 @@ TEST(AboutPage, ShowsTheSystemRows)
+     EXPECT_EQ(driver.countShown("about:info"), 6 + modelRows);
+ }
+ 
+-TEST(AboutPage, NamesTheSystemOnlyWhenNotCutefish)
++TEST(AboutPage, ShowsTheVersion)
+ {
+     Scenario scenario("about");
+-    EXPECT_EQ(scenario.driver.shows("about:running-on"), !settings::about::isCutefishSystem());
++    EXPECT_EQ(scenario.driver.shows("about:version"), !settings::about::systemVersion().empty());
+ }
+ 
+ TEST(AboutPage, EditsTheDeviceName)
