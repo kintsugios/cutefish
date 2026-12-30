@@ -124,6 +124,37 @@ the document is drawn by a new helper.
 
 Its test is `QuickLook*` in `filemanager-tests`, which needs both helpers built.
 
+## Windows of an application, Force Quit
+
+Two shortcuts of macOS in the compositor. Their names in Settings > Keyboard >
+Shortcuts come from `patches/settings/0103`.
+
+- **Command+\` and Command+<** (`0107`) go through the windows of the application in
+  front on the current desk, with Shift backwards, without the panel of
+  Command+Tab. Minimised windows are left out. Both keys work on every keyboard: the
+  one left of the 1 and the one left of Y on ISO keyboards, found by position on
+  other than US layouts. The PC shortcuts have Alt+\`. With only one window the
+  key goes to the application.
+- **Option+Command+Escape** or "Force Quit…" in the logo menu (`0108`) opens a window
+  with the running applications, over full screen too, but not on the lock screen.
+  The chosen one is ended through `WindowManager::forceQuit`, like one that does not
+  respond, with all its processes. The PC shortcuts have no key for it; one can be
+  set in the settings. In the question, Return presses the button that has the
+  focus, at first the red one.
+- What a launcher script started ends as a whole: its systemd scope
+  (`app-cutefish-…`) is found through the window's process. Not if another listed
+  application is in it, and never a terminal's: what was started there ends alone.
+  Quitting the terminal itself ends all of it, and the question names those
+  applications.
+- Never offered are the compositor and everything else `cutefish-session` starts,
+  and the desktop portals. The file manager is the exception: the session starts it
+  again, so it is offered as "Relaunch". After five quick relaunches the session
+  gives up on it until the next login; changing that needs `cutefish-core`. An
+  application without a window is not listed.
+
+The tests are `accelerator_switching_test`, `accelerator_dispatch_test`,
+`menu_shortcut_test`, `app_menus_test` and `force_quit_test`.
+
 ## Look of KintsugiOS
 
 Most of the look is settings, icons and a look pack, which the package
