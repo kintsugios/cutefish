@@ -50,6 +50,20 @@ Our patches make it fit KintsugiOS:
 
 It calls UDisks2, which asks for the password.
 
+## Look of KintsugiOS
+
+Most of the look is settings, icons and a look pack, which the package
+[kintsugios-look](https://github.com/kintsugios/kintsugios-look) brings. The
+patches numbered from `0101` do what settings can't:
+
+- **Compositor:** KintsugiOS's logo and the software manager in the menu at the
+  left of the menu bar, a lower menu bar, a tighter dock and rounder windows. It
+  needs `0001-menu-bar-on-every-screen.patch`.
+- **Services** (`cutefish-core`): GTK programs use the MacTahoe theme when it is
+  installed.
+- **Toolkit:** the colours of the window controls, menus, corners and sidebars. A
+  change here compiles Skia and everything after it again, so it is one patch.
+
 ## Update Cutefish
 
 Raise the commits in `versions` together and push. If a patch no longer

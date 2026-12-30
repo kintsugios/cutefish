@@ -1,0 +1,248 @@
+KintsugiOS look
+
+The menu bar starts with the system's logo (kintsugios-logo-symbolic, from
+kintsugios-look) instead of the user's picture, and its menu offers the
+software manager. Without the logo in the icon theme the picture stays.
+
+The menu bar is 28 pixels high instead of 32, windows have rounder corners (20
+instead of 14), and the dock is tighter: 8 pixels between icons instead of 16,
+and 74 instead of 86 pixels thick at the default icon size.
+
+Needs 0001-menu-bar-on-every-screen.patch before it. The upstream tests of these
+sizes still expect the old numbers.
+
+diff --git a/src/decoration/window_visual_style.cpp b/src/decoration/window_visual_style.cpp
+index 041cd01..f643b95 100644
+--- a/src/decoration/window_visual_style.cpp
++++ b/src/decoration/window_visual_style.cpp
+@@ -11,7 +11,7 @@ namespace cutefish::decoration {
+ 
+ namespace {
+ 
+-constexpr int kRadius = 14; // Logical pixels, all four corners.
++constexpr int kRadius = 20; // Logical pixels, all four corners.
+ constexpr double kOutlineWidthPx = 1.0;
+ 
+ constexpr render::Color kOutlineColor {0, 0, 0, 0.05f};
+diff --git a/src/shell/controlcenter/control_center.cpp b/src/shell/controlcenter/control_center.cpp
+index 2f23194..477295d 100644
+--- a/src/shell/controlcenter/control_center.cpp
++++ b/src/shell/controlcenter/control_center.cpp
+@@ -30,7 +30,7 @@
+ 
+ namespace cutefish::shell {
+ 
+-static constexpr int kBarHeight = 32;
++static constexpr int kBarHeight = 28;
+ 
+ class ControlCenter::PopupRoot final : public ui::View, public KnobGlassHost
+ {
+diff --git a/src/shell/dock/dock_metrics.h b/src/shell/dock/dock_metrics.h
+index 40217ac..21e4e22 100644
+--- a/src/shell/dock/dock_metrics.h
++++ b/src/shell/dock/dock_metrics.h
+@@ -14,12 +14,12 @@ struct DockMetrics {
+     static constexpr int kBaseIconSize = 54;
+ 
+     int iconSize = 54;
+-    int iconGap = 16;
+-    int lengthPadding = 16;
+-    int outerPadding = 16;
+-    int dotGap = 8;
++    int iconGap = 8;
++    int lengthPadding = 10;
++    int outerPadding = 9;
++    int dotGap = 4;
+     int dotSize = 4;
+-    int edgePadding = 4;
++    int edgePadding = 3;
+ 
+     static DockMetrics forIconSize(int iconSize)
+     {
+@@ -30,17 +30,17 @@ struct DockMetrics {
+         };
+         DockMetrics metrics;
+         metrics.iconSize = std::max(1, iconSize);
+-        metrics.iconGap = scaled(16);
+-        metrics.lengthPadding = scaled(16);
+-        metrics.outerPadding = scaled(16);
+-        metrics.dotGap = scaled(8);
++        metrics.iconGap = scaled(8);
++        metrics.lengthPadding = scaled(10);
++        metrics.outerPadding = scaled(9);
++        metrics.dotGap = scaled(4);
+         metrics.dotSize = scaled(4);
+-        metrics.edgePadding = scaled(4);
++        metrics.edgePadding = scaled(3);
+         return metrics;
+     }
+ 
+     int thickness() const { return edgePadding + dotSize + dotGap + iconSize + outerPadding; }
+-    int sectionExtent() const { return int(std::floor(iconGap * 1.5 + 0.5)); }
++    int sectionExtent() const { return iconGap * 2; }
+     int pitch() const { return iconSize + iconGap; }
+     int dotAreaSize() const { return edgePadding + dotSize + dotGap; }
+     int bounceHeight() const { return int(std::floor(iconSize * 0.35 + 0.5)); }
+@@ -57,14 +57,14 @@ struct DockMetrics {
+ 
+ struct DrawnDockMetrics {
+     double iconSize = 54;
+-    double iconGap = 16;
+-    double lengthPadding = 16;
+-    double outerPadding = 16;
+-    double dotGap = 8;
++    double iconGap = 8;
++    double lengthPadding = 10;
++    double outerPadding = 9;
++    double dotGap = 4;
+     double dotSize = 4;
+-    double edgePadding = 4;
+-    double separatorExtent = 24;
+-    double thickness = 86;
++    double edgePadding = 3;
++    double separatorExtent = 16;
++    double thickness = 74;
+ 
+     static DrawnDockMetrics of(const DockMetrics &metrics)
+     {
+diff --git a/src/shell/menubar/app_menus_model.cpp b/src/shell/menubar/app_menus_model.cpp
+index 6bb57c1..2448454 100644
+--- a/src/shell/menubar/app_menus_model.cpp
++++ b/src/shell/menubar/app_menus_model.cpp
+@@ -10,6 +10,8 @@
+ #include "base/i18n.h"
+ #include "compositor/menu_model.h"
+ #include "compositor/surface.h"
++#include "shell/common/app_launcher.h"
++#include "shell/common/applications.h"
+ #include "shell/common/task_windows.h"
+ #include "input/drag.h"
+ #include "input/seat.h"
+@@ -37,6 +39,11 @@ AppMenusModel::AppMenusModel(Shell *shell, AppMenuRegistrar *registrar, PowerAct
+     m_applicationMenu = std::make_unique<ApplicationMenu>(shell->bus(), shell->taskWindows(), shell->tasks(),
+                                                           registrar);
+     buildUserMenu();
++    // Again each time: the software manager may have come or gone.
++    m_userMenu->onAboutToShow = [this] {
++        m_userMenu->clear();
++        buildUserMenu();
++    };
+     m_applicationRowMenu->onAboutToShow = [this] { fillApplicationMenu(); };
+     m_userMenu->onClosed = [this] { menuClosed(); };
+     m_applicationRowMenu->onClosed = [this] { menuClosed(); };
+@@ -108,6 +115,8 @@ void AppMenusModel::buildUserMenu()
+     Shell *shell = m_shell;
+     menu.addItem(tr("About"), [shell] { shell->openSettings({"-m", "about"}); });
+     menu.addItem(tr("Settings"), [shell] { shell->openSettings(); });
++    if (const DesktopEntryPtr software = shell->applications().byId("mintinstall"))
++        menu.addItem(tr("Software"), [shell, software] { shell->launcher().launch(*software); });
+     menu.addSeparator();
+     PowerActions *power = m_power;
+     menu.addItem(tr("Suspend"), [power] {
+diff --git a/src/shell/menubar/app_menus_view.cpp b/src/shell/menubar/app_menus_view.cpp
+index 7336e08..36dd3da 100644
+--- a/src/shell/menubar/app_menus_view.cpp
++++ b/src/shell/menubar/app_menus_view.cpp
+@@ -15,6 +15,7 @@
+ #include "shell/shell.h"
+ #include "shell/menubar/bar_item.h"
+ #include "shell/menubar/menu_bar.h"
++#include "ui/icon.h"
+ #include "ui/image_view.h"
+ #include "ui/menu.h"
+ #include "ui/painter.h"
+@@ -40,8 +41,9 @@ public:
+             m_avatar->setCornerRadius(BarContext::kIconSize / 2);
+             m_avatar->setRendering(ui::ImageView::Rendering::MaskedLayer);
+             m_avatar->onStatusChanged = [this](ui::ImageView::Status status) {
+-                m_disc->setVisible(status != ui::ImageView::Status::Ready);
++                m_disc->setVisible(!m_hasLogo && status != ui::ImageView::Status::Ready);
+             };
++            m_logo = addChild<BarIcon>();
+         } else {
+             setInsets(BarContext::kHighlightGap / 2, BarContext::kHighlightGap / 2);
+             m_label = addChild<BarLabel>();
+@@ -66,7 +68,7 @@ public:
+             return;
+         m_disc->setColor(color);
+         m_avatar->setSource(file);
+-        m_disc->setVisible(m_avatar->status() != ui::ImageView::Status::Ready);
++        m_disc->setVisible(!m_hasLogo && m_avatar->status() != ui::ImageView::Status::Ready);
+     }
+ 
+     void updateLook()
+@@ -77,6 +79,18 @@ public:
+             m_label->setTextColor(bar()->menuTextColor());
+             m_label->setDropShadow(bar()->lightContents());
+         }
++        if (m_logo) {
++            // The system's logo, from the icon theme or hicolor; without one
++            // the entry shows the user's picture.
++            const std::string logo = ui::themeIconPath("kintsugios-logo-symbolic", int(BarContext::kIconSize));
++            m_hasLogo = !logo.empty();
++            m_logo->setSource(logo, true);
++            m_logo->setColor(bar()->menuTextColor());
++            m_logo->setDropShadow(bar()->lightContents());
++            m_logo->setVisible(m_hasLogo);
++            m_avatar->setVisible(!m_hasLogo);
++            m_disc->setVisible(!m_hasLogo && m_avatar->status() != ui::ImageView::Status::Ready);
++        }
+         barChanged();
+     }
+ 
+@@ -86,6 +100,7 @@ protected:
+         if (m_avatar) {
+             m_disc->setGeometry(centred({BarContext::kIconSize, BarContext::kIconSize}));
+             m_avatar->setGeometry(centred({BarContext::kIconSize, BarContext::kIconSize}));
++            m_logo->setGeometry(centred({BarContext::kIconSize, BarContext::kIconSize}));
+         }
+         if (m_label)
+             m_label->setGeometry(centred(m_label->sizeHint()));
+@@ -111,6 +126,8 @@ private:
+     };
+ 
+     const AppMenusModel::Row m_row;
++    BarIcon *m_logo = nullptr;
++    bool m_hasLogo = false;
+     BarLabel *m_label = nullptr;
+     Disc *m_disc = nullptr;
+     ui::ImageView *m_avatar = nullptr;
+diff --git a/src/shell/menubar/menu_bar_window.h b/src/shell/menubar/menu_bar_window.h
+index e0330d8..4ee6a69 100644
+--- a/src/shell/menubar/menu_bar_window.h
++++ b/src/shell/menubar/menu_bar_window.h
+@@ -41,7 +41,7 @@ class Wallpaper;
+ class MenuBarWindow : public Component, public BarContext, public MenuBarLevelItems
+ {
+ public:
+-    static constexpr int kHeight = 32;
++    static constexpr int kHeight = 28;
+     // The contents of the bars on outputs without the active window.
+     static constexpr double kInactiveOpacity = 0.5;
+ 
+diff --git a/src/shell/screenshot/screen_capture.h b/src/shell/screenshot/screen_capture.h
+index ead548b..974a5ff 100644
+--- a/src/shell/screenshot/screen_capture.h
++++ b/src/shell/screenshot/screen_capture.h
+@@ -99,7 +99,7 @@ public:
+     static constexpr int kToolbarScreenMargin = 32;
+     static constexpr std::chrono::milliseconds kPointerSettle {150};
+     // The compositor's rounded window corners.
+-    static constexpr double kWindowRadius = 14;
++    static constexpr double kWindowRadius = 20;
+     // Captures in a row reuse the overlays.
+     static constexpr std::chrono::seconds kOverlayExpiry {60};
+ 
+diff --git a/src/shell/wallpaper/bar_backdrop.h b/src/shell/wallpaper/bar_backdrop.h
+index 527afdd..e9da3ae 100644
+--- a/src/shell/wallpaper/bar_backdrop.h
++++ b/src/shell/wallpaper/bar_backdrop.h
+@@ -16,7 +16,7 @@ namespace cutefish::shell {
+ class BarBackdrop
+ {
+ public:
+-    static constexpr int kBarHeight = 32;
++    static constexpr int kBarHeight = 28;
+     static constexpr int kGradientHeight = kBarHeight * 3;
+ 
+     struct Sample {
