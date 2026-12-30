@@ -4903,14 +4903,16 @@ index 74c6827..11a3e24 100644
      bool m_succeeded = false;
 diff --git a/src/kintsugiospages.cpp b/src/kintsugiospages.cpp
 new file mode 100644
-index 0000000..a2dc06c
+index 0000000..645d4ae
 --- /dev/null
 +++ b/src/kintsugiospages.cpp
-@@ -0,0 +1,861 @@
+@@ -0,0 +1,863 @@
 +// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +#include "kintsugiospages.h"
++
++#include "languages.h"
 +
 +#include "base/file.h"
 +#include "base/i18n.h"
@@ -4997,10 +4999,10 @@ index 0000000..a2dc06c
 +            continue;
 +        if (std::any_of(regions.begin(), regions.end(), [&](const Choice& c) { return c.id == locale; }))
 +            continue;
-+        const std::string name = cutefish::base::Locale::territoryName(country);
++        const std::string name = countryName(country);
 +        regions.push_back({locale, name.empty() ? country : name});
 +    }
-+    std::sort(regions.begin(), regions.end(), [](const Choice& a, const Choice& b) { return a.title < b.title; });
++    std::sort(regions.begin(), regions.end(), [](const Choice& a, const Choice& b) { return goesBefore(a.title, b.title); });
 +    return regions;
 +}
 +
@@ -6018,6 +6020,70 @@ index 0000000..b382f08
 +    Card* m_card;
 +    std::vector<SummaryItem*> m_items;
 +};
+diff --git a/src/languages.cpp b/src/languages.cpp
+index 10380e3..22ec985 100644
+--- a/src/languages.cpp
++++ b/src/languages.cpp
+@@ -7,7 +7,12 @@
+ #include "base/paths.h"
+ #include "base/settings.h"
+ 
++#include <cstdlib>
++#include <memory>
++
++#include <unicode/coll.h>
+ #include <unicode/locid.h>
++#include <unicode/unistr.h>
+ 
+ const std::vector<InstallerLanguage>& installerLanguages()
+ {
+@@ -87,3 +92,33 @@ std::string sessionLanguage()
+ {
+     return sessionLanguage(cutefish::base::paths::cutefishConfig("services"));
+ }
++
++// The language the texts are in.
++static icu::Locale spokenLocale()
++{
++    // As gettext reads it: the first of LANGUAGE, which the session sets.
++    const char* list = std::getenv("LANGUAGE");
++    std::string language = list ? list : "";
++    language = language.substr(0, language.find(':'));
++    if (language.empty())
++        language = cutefish::base::Locale::systemLanguage();
++    return icu::Locale(language.empty() ? "en" : language.c_str());
++}
++
++std::string countryName(const std::string& code)
++{
++    icu::UnicodeString name;
++    icu::Locale("", code.c_str()).getDisplayCountry(spokenLocale(), name);
++    std::string text;
++    name.toUTF8String(text);
++    return text == code ? std::string() : text;
++}
++
++bool goesBefore(const std::string& a, const std::string& b)
++{
++    UErrorCode status = U_ZERO_ERROR;
++    const std::unique_ptr<icu::Collator> collator(icu::Collator::createInstance(spokenLocale(), status));
++    if (U_FAILURE(status))
++        return a < b;
++    return collator->compareUTF8(a, b, status) == UCOL_LESS;
++}
+diff --git a/src/languages.h b/src/languages.h
+index df13ad8..453a4d9 100644
+--- a/src/languages.h
++++ b/src/languages.h
+@@ -31,3 +31,8 @@ size_t installerLanguageFor(std::string_view code);
+ // languages in the settings file, else the system's.
+ std::string sessionLanguage(const std::string& servicesConfig);
+ std::string sessionLanguage();
++
++// "Deutschland" for "DE", in the language now spoken; or empty.
++std::string countryName(const std::string& code);
++// Whether one name goes before another in that language: Österreich before Polen.
++bool goesBefore(const std::string& a, const std::string& b);
 diff --git a/src/main.cpp b/src/main.cpp
 index 26c1c75..0820b59 100644
 --- a/src/main.cpp
@@ -7584,6 +7650,28 @@ index a5ef382..0000000
 -
 -// What a mount point is shown as: "/ (system)", "Swap".
 -std::string mountPointName(const std::string& mountPoint);
+diff --git a/src/timezones.cpp b/src/timezones.cpp
+index 88380ae..364f2cc 100644
+--- a/src/timezones.cpp
++++ b/src/timezones.cpp
+@@ -3,6 +3,8 @@
+ 
+ #include "timezones.h"
+ 
++#include "languages.h"
++
+ #include "base/file.h"
+ #include "base/locale.h"
+ #include "base/strings.h"
+@@ -53,7 +55,7 @@ std::vector<TimeZone> loadTimeZones(const std::string& zoneinfo)
+         const std::vector<std::string> fields = strings::split(line, '\t');
+         if (fields.size() < 3)
+             continue;
+-        std::string country = cutefish::base::Locale::territoryName(fields[0]);
++        std::string country = countryName(fields[0]);
+         if (country.empty())
+             country = countries[fields[0]];
+         zones.push_back({fields[2], cityOf(fields[2]), country, offsetText(fields[2])});
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
 index ab6b573..8c656ae 100644
 --- a/tests/CMakeLists.txt
@@ -8937,7 +9025,7 @@ index e76c8a8..0000000
 -    std::filesystem::remove_all(root);
 -}
 diff --git a/tests/window_test.cpp b/tests/window_test.cpp
-index b2ef8df..07ac399 100644
+index b2ef8df..40c3400 100644
 --- a/tests/window_test.cpp
 +++ b/tests/window_test.cpp
 @@ -5,6 +5,7 @@
@@ -8948,16 +9036,17 @@ index b2ef8df..07ac399 100644
  #include "pages.h"
  
  #include "ui/application.h"
-@@ -13,6 +14,8 @@
+@@ -13,6 +14,9 @@
  
  #include <gtest/gtest.h>
  
++#include <cstdlib>
 +#include <fstream>
 +
  using namespace cutefish;
  
  static void findFields(ui::View* view, std::vector<ui::TextField*>& fields)
-@@ -50,9 +53,6 @@ TEST(InstallerWindow, languages)
+@@ -50,9 +54,6 @@ TEST(InstallerWindow, languages)
  
      // What was chosen and typed stays when the pages are made again.
      window.showStep(InstallerWindow::Step::Account);
@@ -8967,7 +9056,7 @@ index b2ef8df..07ac399 100644
      std::vector<ui::TextField*> fields;
      findFields(window.accountPage(), fields);
      ASSERT_EQ(fields.size(), 5u);
-@@ -64,15 +64,14 @@ TEST(InstallerWindow, languages)
+@@ -64,15 +65,14 @@ TEST(InstallerWindow, languages)
      EXPECT_TRUE(before.picture.empty() || installer::isValidPictureName(before.picture));
  
      const LanguagePage* language = window.languagePage();
@@ -8987,7 +9076,7 @@ index b2ef8df..07ac399 100644
      installer::Options options;
      window.accountPage()->fill(options);
      EXPECT_EQ(options.fullName, "ada");
-@@ -117,34 +116,51 @@ TEST(InstallerWindow, languages)
+@@ -117,34 +117,59 @@ TEST(InstallerWindow, languages)
      item.setText("Ada", "ada · " + std::string(60, 'm') + "-pc");
      EXPECT_GT(item.heightForWidth(kContentWidth), SummaryItem::kHeight);
  
@@ -9065,6 +9154,14 @@ index b2ef8df..07ac399 100644
 +    ASSERT_EQ(regionsOf("en_US", file).size(), 1u);
 +    EXPECT_EQ(regionsOf("en_US", file)[0].id, "en_US");
 +    EXPECT_TRUE(regionsOf("fr_FR", file).empty());
++    setenv("LANGUAGE", "de:en", 1);
++    std::ofstream(file) << "de_DE.UTF-8 UTF-8\nde_AT.UTF-8 UTF-8\nde_CH.UTF-8 UTF-8\n";
++    const std::vector<Choice> german = regionsOf("de_DE", file);
++    ASSERT_EQ(german.size(), 3u);
++    EXPECT_EQ(german[0].title, "Deutschland");
++    EXPECT_EQ(german[1].title, "Österreich");
++    EXPECT_EQ(german[2].title, "Schweiz");
++    unsetenv("LANGUAGE");
 +    EXPECT_EQ(timeZoneOf("DE"), "Europe/Berlin");
 +    EXPECT_EQ(timeZoneOf("RU"), "Europe/Moscow");
 +    EXPECT_EQ(timeZoneOf("XX"), "");
