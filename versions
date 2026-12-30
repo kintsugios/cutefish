@@ -1,7 +1,15 @@
 # The CutefishOS projects this builds, in build order: name, repository, commit.
 # To update: raise the commits together, then check that patches/ still applies.
+# All of them are the state of 2026-12-25 12:32 UTC. The desktop comes after the
+# file manager, so the builds before it are taken from the store.
 packaging https://github.com/cutefishos/packaging 291b3751a774d5b400c93f5cad4b33abc1fe4c09
 cutefish-toolkit https://github.com/cutefishos/cutefish-toolkit acbf913abdb7b9a96ce10a2b3e92431f89bd97c9
 cutefish-framework https://github.com/cutefishos/cutefish-framework 9c61873bfd63350b4d37955f367f7a102866e289
 icons https://github.com/cutefishos/icons e8cd78d458b1405aa50afa1074c360eed7d7faf5
 filemanager https://github.com/cutefishos/filemanager 1e7ae30256493f5b398dc06b18c49336b6e6d0b1
+wallpapers https://github.com/cutefishos/wallpapers d0e37fb7e9a6498b0d5f31c51a7df3facbae15c9
+cutefish-core https://github.com/cutefishos/cutefish-core edf144f340b457d6d0b3462ffe6ea5f340cb0a24
+cutefish-compositor https://github.com/cutefishos/cutefish-compositor 1140e1204f21f9ba75d1221a5c87db1da2d8cf66
+cutefish-dm https://github.com/cutefishos/cutefish-dm 4e6adca9208b4ee2a5136ce654fdf9b10a9259ae
+settings https://github.com/cutefishos/settings 2b1163e93278c86ee4ae0370ab0e06dfc084d42d
+xdg-desktop-portal-cutefish https://github.com/cutefishos/xdg-desktop-portal-cutefish 00b5828a55b5f103cfbe84dc91ee7011c965b1bb

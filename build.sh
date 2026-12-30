@@ -4,6 +4,7 @@
 # Docker daemon of its host: the sources are copied into the container.
 #
 # STORE  directory ON THE DOCKER HOST for the builds and the result
+# OUTPUT  name of the directory with the result in there
 # CPUS, MEMORY  limits of the container
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -12,12 +13,13 @@ IMAGE=ubuntu:26.04
 STORE=${STORE:-/srv/kintsugios-cutefish}
 CPUS=${CPUS:-12}
 MEMORY=${MEMORY:-12g}
+OUTPUT=${OUTPUT:-output-desktop}
 NAME="kintsugios-cutefish-${GITHUB_RUN_ID:-local}-$$"
 
 trap 'docker rm -f "${NAME}" >/dev/null 2>&1 || true' EXIT
 docker pull -q "${IMAGE}"
-docker create --name "${NAME}" --cpus "${CPUS}" --memory "${MEMORY}" -e JOBS="${CPUS}" \
+docker create --name "${NAME}" --cpus "${CPUS}" --memory "${MEMORY}" -e JOBS="${CPUS}" -e OUTPUT="${OUTPUT}" \
   -v "${STORE}:/store" "${IMAGE}" bash /repo/build-packages.sh /store >/dev/null
 docker cp -q . "${NAME}:/repo"
 docker start -a "${NAME}"
-echo "The packages are on the Docker host in ${STORE}/output"
+echo "The packages are on the Docker host in ${STORE}/${OUTPUT}"

@@ -4,6 +4,10 @@ Builds the file manager of [CutefishOS](https://github.com/cutefishos) for
 KintsugiOS (Linux Mint 27, Ubuntu 26.04), with the toolkit and framework it
 needs. The installer offers it as an alternative to Nemo.
 
+This branch, `desktop`, is a trial: it also builds the whole Cutefish desktop
+(session, compositor, login screen, settings, portal) for the branch
+`cutefish-desktop` of iso-builder.
+
 This repository holds no Cutefish sources, only:
 
 - [`versions`](versions): the upstream commits that are built
@@ -13,8 +17,10 @@ This repository holds no Cutefish sources, only:
 
 ## Build
 
-Every push to `main` builds on our build server. The `.deb` files end up on
-that host in `/srv/kintsugios-cutefish/output`. A project is only
+Every push to `main` builds on our build server. This branch is started by
+hand (Actions, Packages, Run workflow). The `.deb` files end up on that host in
+`/srv/kintsugios-cutefish/output-desktop`, those of `main` in
+`output`, whose packages all go into the normal ISO. A project is only
 compiled again if its commit, its patches or a project before it changed; the
 first build compiles Skia and takes the longest.
 
@@ -30,6 +36,11 @@ applies, the build stops and names it.
 The toolkit only speaks Wayland. In the X11 session, and for the icons on the
 desktop, KintsugiOS uses Nemo.
 
+Not built: Cutefish's installer, web browser, boot screen, terminal and small
+programs, and the packages `cutefish-desktop` and `cutefish-release`. Those two
+would rename the system and add Cutefish's own package source for Debian.
+
 ## License
 
-Cutefish is BSD-3-Clause, by Reion Wong. Our patches are under the same license.
+Cutefish is BSD-3-Clause, by Reion Wong; the pointer acceleration in
+`cutefish-compositor` comes from Apple and is under the APSL 2.0. Our patches are under the same license.

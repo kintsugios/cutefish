@@ -6,13 +6,15 @@
 #
 # Usage: build-packages.sh <store>
 #   <store>/built/<project>-<key>/*.deb   every build, by content
-#   <store>/output/*.deb                  the current set
+#   <store>/$OUTPUT/*.deb                 the current set
 set -euo pipefail
 
 STORE=$1
 REPO=$(cd "$(dirname "$0")" && pwd)
 WORK=/work
 JOBS=${JOBS:-8}
+# Not "output": the ISO of the main branch installs everything it finds there
+OUTPUT=${OUTPUT:-output-desktop}
 export DEBIAN_FRONTEND=noninteractive DEB_BUILD_OPTIONS="parallel=${JOBS} nocheck"
 export GIT_AUTHOR_NAME=KintsugiOS GIT_AUTHOR_EMAIL=build@localhost
 export GIT_COMMITTER_NAME=KintsugiOS GIT_COMMITTER_EMAIL=build@localhost
@@ -25,7 +27,7 @@ apt-get install -y -q --no-install-recommends devscripts equivs git ca-certifica
   python3 debhelper dpkg-dev rsync xz-utils file >/dev/null
 
 mkdir -p "${WORK}" "${STORE}/built"
-rm -rf "${STORE}/output.new" && mkdir -p "${STORE}/output.new"
+rm -rf "${STORE}/${OUTPUT}.new" && mkdir -p "${STORE}/${OUTPUT}.new"
 
 checkout() {  # <project> <url> <commit>: the sources with our patches as one commit
   git init -q "${WORK}/$1"
@@ -72,15 +74,18 @@ while read -r project url commit <&3; do
     find "${out}" -maxdepth 1 -name '*.deb' ! -name '*-dbgsym_*' -exec cp -t "${built}.new" {} +
     mv "${built}.new" "${built}"
   fi
-  cp "${built}"/*.deb "${STORE}/output.new/"
+  cp "${built}"/*.deb "${STORE}/${OUTPUT}.new/"
 done 3<"${REPO}/versions"
 
-info "Checking the file manager..."
-if ldd "$(command -v cutefish-filemanager)" | grep "not found"; then exit 1; fi
+info "Checking the programs..."
+for program in filemanager compositor dm session settings; do
+  path=$(command -v "cutefish-${program}") || { echo >&2 "cutefish-${program} is missing"; exit 1; }
+  if ldd "${path}" | grep "not found"; then exit 1; fi
+done
 
-(cd "${STORE}/output.new" && sha256sum ./*.deb >SHA256SUMS)
+(cd "${STORE}/${OUTPUT}.new" && sha256sum ./*.deb >SHA256SUMS)
 chmod -R a+rX "${STORE}"
-rm -rf "${STORE}/output" && mv "${STORE}/output.new" "${STORE}/output"
+rm -rf "${STORE:?}/${OUTPUT}" && mv "${STORE}/${OUTPUT}.new" "${STORE}/${OUTPUT}"
 # Old builds are not needed for long
 find "${STORE}/built" -mindepth 1 -maxdepth 1 -mtime +60 -exec rm -rf {} +
-ls -l "${STORE}/output"
+ls -l "${STORE}/${OUTPUT}"

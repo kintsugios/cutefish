@@ -11,7 +11,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: packages
+  # A branch of its own, so a build of main and one of the trial don't cancel each other
+  group: packages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
