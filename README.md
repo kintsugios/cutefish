@@ -193,6 +193,66 @@ Shortcuts come from `patches/settings/0103`.
 The tests are `accelerator_switching_test`, `accelerator_dispatch_test`,
 `menu_shortcut_test`, `app_menus_test` and `force_quit_test`.
 
+## Printers & Scanners
+
+A page of our own in the settings (`patches/settings/0104` and `0105`), as Cutefish has
+none.
+
+- It lists the printers with their state, the default printer and the paper size. A
+  printer opens with its queue, where jobs are held, resumed and cancelled, with
+  "Pause" and "Remove", and with its name and location, which can be changed. Ink and
+  toner are shown as CUPS last heard of them. What changes elsewhere shows up within
+  five seconds.
+- **Add Printer** lists what needs no driver: printers that speak IPP in the network,
+  and at USB through `ipp-usb`. It goes on looking while it is open. A
+  printer it does not find is added by its address, if it speaks IPP. Shared Windows
+  printers and those with a driver of their own are set up in `system-config-printer`,
+  which the page opens.
+- The default printer is the computer's. One the user had set for themselves
+  (`~/.cups/lpoptions`) is dropped then, as it would win.
+- The paper size goes to every printer that takes A4 or US Letter, not to label
+  printers. A new printer gets the size of the others, or `/etc/papersize`. It is
+  written into the printer's PPD, which print dialogs go by. CUPS starts a running
+  job again when that changes, so a printer that is printing keeps its size.
+- Scanners are looked for once, for 30 seconds at most, and open `simple-scan` with
+  that scanner. A device that prints and scans is one entry, if the model of both is the
+  same and there is only one of it. A scanner that SANE reaches in two ways is there
+  twice, as it cannot be told from two scanners.
+
+It reads through libcups in threads of its own and changes through `cups-pk-helper`,
+never as root itself. On Linux Mint members of `sudo` and `lpadmin` need no password
+for that; others are asked for an administrator's. Without the helper everything can
+still be seen, and without a print server the page waits for one.
+
+A printer is never added under a name in use: CUPS would change the one that has it,
+also one the user may not print to, or a temporary one CUPS made for a program. An idle
+temporary one is removed first, so that the new one gets its name.
+
+It asks the print server `cups-pk-helper` changes: this computer's, or the one in
+`/etc/cups/client.conf`; not that of `CUPS_SERVER` or `~/.cups/client.conf`.
+
+The password is asked for before the page looks at what is there and changes it, as that
+may take a while. For this it calls the helper with something it refuses only after the
+password, such as an option without a value.
+
+A printer that takes the connection and does not answer keeps CUPS busy for minutes. The
+page waits until CUPS itself drops the printer: deleting it meanwhile takes it from under
+a thread of CUPS that still uses it. The dialog can be closed, the page tells the result.
+Until then such a printer cannot be removed, also after leaving the page and coming back,
+but after quitting the settings they no longer know. Print jobs of other printers can be
+held and cancelled meanwhile; `cups-pk-helper` may take a minute to get to it.
+
+A new printer is let go before CUPS asks it what it can do. Quitting meanwhile leaves
+a printer that works. In the moment before, some milliseconds, it would stay paused
+or without a driver: remove it and add it again.
+
+Not there: "Last Printer Used" as the default, which CUPS does not know, test pages,
+options such as two-sided printing, and groups of printers (classes), which are only
+shown. `cups-browsed` may bring a printer back that was removed.
+
+The tests are `printers_test` in `settings-logic-tests` and `settings-scenario-tests`.
+With `SETTINGS_TEST_PRINTER` set they also change a real CUPS: only in a container.
+
 ## Look of KintsugiOS
 
 Most of the look is settings, icons and a look pack, which the package
