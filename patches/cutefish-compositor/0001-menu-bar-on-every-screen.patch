@@ -1,0 +1,1123 @@
+A whole menu bar on every screen
+
+Every screen gets the bar of the primary one: the application's menus, the
+status icons, the tray and the clock. Menus, Control Center and the notification
+centre open on the screen they were clicked on. The bars of the screens without
+the active window are dimmed; the volume and brightness display hangs from the
+bar of the active screen.
+
+The bar of the primary screen keeps the others and shares its state with them,
+the imported application menus too. When a screen goes, its bar is only put away
+for the next one, as panels still closing refer to it. Items of
+cutefish_status_item_v1 stay on the primary screen, as each is a single surface.
+
+diff --git a/src/shell/menubar/app_menus_view.cpp b/src/shell/menubar/app_menus_view.cpp
+index 1829ed3..7336e08 100644
+--- a/src/shell/menubar/app_menus_view.cpp
++++ b/src/shell/menubar/app_menus_view.cpp
+@@ -116,13 +116,16 @@ private:
+     ui::ImageView *m_avatar = nullptr;
+ };
+ 
+-AppMenusView::AppMenusView(Shell *shell, MenuBarAppMenusHost host)
+-    : m_host(std::move(host))
++AppMenusView::AppMenusView(Shell *shell, MenuBarAppMenusHost host, std::shared_ptr<AppMenusModel> model)
++    : m_shell(shell)
++    , m_host(std::move(host))
++    , m_model(std::move(model))
+ {
+     setName("app-menus-view");
+     MenuBar *menuBar = m_host.menuBar;
+-    m_model = std::make_unique<AppMenusModel>(shell, menuBar ? &menuBar->appMenuRegistrar() : nullptr,
+-                                              menuBar ? &menuBar->powerActions() : nullptr);
++    if (!m_model)
++        m_model = std::make_shared<AppMenusModel>(shell, menuBar ? &menuBar->appMenuRegistrar() : nullptr,
++                                                  menuBar ? &menuBar->powerActions() : nullptr);
+ 
+     m_subscriptions.push_back(m_model->switched.connect([this] {
+         endFlash();
+@@ -130,10 +133,15 @@ AppMenusView::AppMenusView(Shell *shell, MenuBarAppMenusHost host)
+             close();
+     }));
+     m_subscriptions.push_back(m_model->rowsChanged.connect([this] { rebuildEntries(); }));
+-    m_subscriptions.push_back(
+-            m_model->activationRequested.connect([this](size_t row) { open(int(row), true); }));
++    m_subscriptions.push_back(m_model->activationRequested.connect([this](size_t row) {
++        if (isActive())
++            open(int(row), true);
++    }));
+     m_subscriptions.push_back(m_model->menuClosed.connect([this] { onMenuClosed(); }));
+-    m_subscriptions.push_back(m_model->keyActivated.connect([this](size_t row) { flash(row); }));
++    m_subscriptions.push_back(m_model->keyActivated.connect([this](size_t row) {
++        if (isActive())
++            flash(row);
++    }));
+     m_subscriptions.push_back(m_model->keyReleased.connect([this] { endFlash(); }));
+ 
+     if (const passwd *entry = getpwuid(getuid()))
+@@ -159,6 +167,11 @@ AppMenusView::~AppMenusView()
+     m_model.reset();
+ }
+ 
++std::unique_ptr<MenuBarAppMenus> AppMenusView::duplicate(MenuBarAppMenusHost host)
++{
++    return std::make_unique<AppMenusView>(m_shell, std::move(host), m_model);
++}
++
+ BarItem *AppMenusView::entry(size_t index) const
+ {
+     return index < m_entries.size() ? m_entries[index] : nullptr;
+diff --git a/src/shell/menubar/app_menus_view.h b/src/shell/menubar/app_menus_view.h
+index 54f3cdc..c5bf3ad 100644
+--- a/src/shell/menubar/app_menus_view.h
++++ b/src/shell/menubar/app_menus_view.h
+@@ -32,11 +32,13 @@ class AppMenusView final : public MenuBarAppMenus
+ public:
+     static constexpr double kPopupMargin = 6;
+ 
+-    AppMenusView(Shell *shell, MenuBarAppMenusHost host);
++    // `model` is another bar's, to show the same menus; null makes its own.
++    AppMenusView(Shell *shell, MenuBarAppMenusHost host, std::shared_ptr<AppMenusModel> model = nullptr);
+     ~AppMenusView() override;
+ 
+     void closeMenu() override { close(); }
+     void barChanged() override;
++    std::unique_ptr<MenuBarAppMenus> duplicate(MenuBarAppMenusHost host) override;
+ 
+     void open(int index, bool keyboard = false);
+     void close();
+@@ -60,9 +62,11 @@ private:
+     void onMenuClosed();
+     void flash(size_t row);
+     void endFlash();
++    bool isActive() const { return !m_host.isActive || m_host.isActive(); }
+ 
++    Shell *m_shell;
+     MenuBarAppMenusHost m_host;
+-    std::unique_ptr<AppMenusModel> m_model;
++    std::shared_ptr<AppMenusModel> m_model;
+     std::unique_ptr<accounts::UserAccount> m_account;
+     std::vector<Entry *> m_entries;
+     std::string m_userIcon;
+diff --git a/src/shell/menubar/menu_bar_app_menus.h b/src/shell/menubar/menu_bar_app_menus.h
+index 4e19988..242bc8b 100644
+--- a/src/shell/menubar/menu_bar_app_menus.h
++++ b/src/shell/menubar/menu_bar_app_menus.h
+@@ -6,6 +6,7 @@
+ #define CUTEFISH_SHELL_MENUBAR_MENU_BAR_APP_MENUS_H_
+ 
+ #include <functional>
++#include <memory>
+ 
+ #include "ui/geometry.h"
+ #include "ui/view.h"
+@@ -22,6 +23,9 @@ struct MenuBarAppMenusHost {
+     std::function<void()> closeTrayMenu;
+     // In the bar window's coordinates.
+     std::function<ui::RectF()> availableGeometry;
++    // Whether the bar is the one the keyboard opens menus on; unset for the
++    // only bar.
++    std::function<bool()> isActive;
+ };
+ 
+ class MenuBarAppMenus : public ui::View
+@@ -29,6 +33,8 @@ class MenuBarAppMenus : public ui::View
+ public:
+     virtual void closeMenu() = 0;
+     virtual void barChanged() = 0;
++    // The same menus for the bar of another output; null for none.
++    virtual std::unique_ptr<MenuBarAppMenus> duplicate(MenuBarAppMenusHost) { return nullptr; }
+ };
+ 
+ } // namespace cutefish::shell
+diff --git a/src/shell/menubar/menu_bar_window.cpp b/src/shell/menubar/menu_bar_window.cpp
+index c23a7c6..1bf2fc3 100644
+--- a/src/shell/menubar/menu_bar_window.cpp
++++ b/src/shell/menubar/menu_bar_window.cpp
+@@ -21,6 +21,7 @@
+ #include "core/main_loop.h"
+ #include "cutefish/powerprofiles/power_profiles.h"
+ #include "shell/shell_window.h"
++#include "shell/common/task_windows.h"
+ #include "shell/menubar/clock_format.h"
+ #include "shell/menubar/device_usage.h"
+ #include "shell/menubar/menu_bar_backdrop.h"
+@@ -35,6 +36,7 @@
+ #include "ui/path.h"
+ #include "render/renderer.h"
+ #include "ui/theme.h"
++#include "wm/activation.h"
+ #include "wm/status_items.h"
+ #include "wm/window.h"
+ #include "wm/window_manager.h"
+@@ -98,13 +100,21 @@ protected:
+ };
+ 
+ MenuBarWindow::MenuBarWindow(Shell *shell, std::unique_ptr<MenuBar> menuBar)
++    : MenuBarWindow(shell, std::move(menuBar), nullptr)
++{
++}
++
++MenuBarWindow::MenuBarWindow(Shell *shell, std::unique_ptr<MenuBar> menuBar, MenuBarWindow *primary)
+     : m_shell(shell)
+-    , m_menuBar(std::move(menuBar))
+-    , m_backdrop(std::make_unique<MenuBarBackdrop>())
++    , m_primaryBar(primary)
++    , m_menuBar(primary ? primary->m_menuBar : std::shared_ptr<MenuBar>(std::move(menuBar)))
++    , m_backdrop(primary ? primary->m_backdrop : std::make_shared<MenuBarBackdrop>())
+ {
+     base::dbus::Connection *bus = m_shell->bus();
+-    m_vpnNotifier = std::make_unique<VpnNotifier>(bus);
+-    m_vpnNotifier->openSettings = [shell] { shell->openSettings({"-m", "vpn"}); };
++    if (!m_primaryBar) {
++        m_vpnNotifier = std::make_unique<VpnNotifier>(bus);
++        m_vpnNotifier->openSettings = [shell] { shell->openSettings({"-m", "vpn"}); };
++    }
+     m_window = std::make_unique<ShellWindow>(shell, wm::WindowRole::Panel);
+     m_window->setFocusPolicy(wm::FocusPolicy::NoFocus);
+     m_window->window()->setBackgroundColor(ui::Color {0, 0, 0, 0});
+@@ -124,25 +134,27 @@ MenuBarWindow::MenuBarWindow(Shell *shell, std::unique_ptr<MenuBar> menuBar)
+     m_recording->setVisible(false);
+     m_recording->onClicked = [this](const ui::PointerEvent &) {
+         closePopups();
+-        if (onStopRecording)
+-            onStopRecording();
++        if (primaryBar().onStopRecording)
++            primaryBar().onStopRecording();
+     };
+     m_agentControl = m_root->addChild<StopItem>(this);
+     m_agentControl->setName("agent-control");
+     m_agentControl->setVisible(false);
+     m_agentControl->onClicked = [this](const ui::PointerEvent &) {
+         closePopups();
+-        if (onStopAgentControl)
+-            onStopAgentControl();
++        if (primaryBar().onStopAgentControl)
++            primaryBar().onStopAgentControl();
+     };
+ 
++    // Each is one surface of its client's, so only one bar can show it.
+     m_statusItems = m_root->addChild<StatusItemsView>(
+-            this, shell->windowManager() ? shell->windowManager()->statusItems() : nullptr);
++            this, !m_primaryBar && shell->windowManager() ? shell->windowManager()->statusItems() : nullptr);
+     m_statusItems->setName("status-items");
+     m_statusItems->onWidthChanged = [this] { layoutRow(); };
+ 
+     SystemTrayView::Host trayHost;
+     trayHost.closePanels = [this] {
++        closeOtherBarsMenus();
+         closePanels();
+         closeControlMenu();
+     };
+@@ -213,9 +225,8 @@ MenuBarWindow::MenuBarWindow(Shell *shell, std::unique_ptr<MenuBar> menuBar)
+         updatePlateBlur();
+     }));
+     m_subscriptions.push_back(m_backdrop->changed.connect([this] { updateLook(); }));
+-    if (bus)
++    if (bus && !m_primaryBar)
+         setDeviceUsage(DeviceUsage::create(&m_shell->tasks()));
+-    m_subscriptions.push_back(m_shell->outputsChanged.connect([this] { updateGeometry(); }));
+     m_subscriptions.push_back(m_window->mappedChanged.connect([this] { updateLook(); }));
+ 
+     updateGeometry();
+@@ -223,6 +234,8 @@ MenuBarWindow::MenuBarWindow(Shell *shell, std::unique_ptr<MenuBar> menuBar)
+     updateIndicators();
+     updateLook();
+     updateClock();
++    if (m_primaryBar)
++        return;
+     m_window->show();
+     if (wm::StatusItems *items = m_shell->windowManager() ? m_shell->windowManager()->statusItems() : nullptr) {
+         items->setBar(m_window->surface(), m_window->shellSurface());
+@@ -230,6 +243,18 @@ MenuBarWindow::MenuBarWindow(Shell *shell, std::unique_ptr<MenuBar> menuBar)
+         updateStatusItemLimits();
+         updateLook();
+     }
++
++    m_subscriptions.push_back(m_shell->outputsChanged.connect([this] {
++        updateGeometry();
++        updateOtherBars();
++    }));
++    if (wm::WindowManager *manager = m_shell->windowManager())
++        m_subscriptions.push_back(manager->activeWindowChanged.connect([this](wm::Window *) { updateActiveBar(); }));
++    m_subscriptions.push_back(m_shell->taskWindows().windowChanged.connect([this](uint64_t, uint32_t changes) {
++        if (changes & kGeometryChange)
++            updateActiveBar();
++    }));
++    updateOtherBars();
+ }
+ 
+ MenuBarWindow::~MenuBarWindow()
+@@ -243,9 +268,12 @@ MenuBarWindow::~MenuBarWindow()
+     m_panelSubscriptions.clear();
+     m_indicatorsChanged.reset();
+     m_deviceUsageChanged.reset();
+-    m_backdrop->follow(nullptr);
+-    if (wm::StatusItems *items = m_shell->windowManager() ? m_shell->windowManager()->statusItems() : nullptr)
+-        items->setBar(nullptr, nullptr);
++    m_otherBars.clear();
++    if (!m_primaryBar) {
++        m_backdrop->follow(nullptr);
++        if (wm::StatusItems *items = m_shell->windowManager() ? m_shell->windowManager()->statusItems() : nullptr)
++            items->setBar(nullptr, nullptr);
++    }
+     m_window.reset();
+     if (m_clockWatch)
+         core::mainLoop()->unwatch(m_clockWatch);
+@@ -253,13 +281,114 @@ MenuBarWindow::~MenuBarWindow()
+         close(m_clockFd);
+ }
+ 
++std::vector<MenuBarWindow *> MenuBarWindow::bars()
++{
++    std::vector<MenuBarWindow *> bars {&primaryBar()};
++    for (const std::unique_ptr<MenuBarWindow> &bar : primaryBar().m_otherBars)
++        bars.push_back(bar.get());
++    return bars;
++}
++
++MenuBarWindow *MenuBarWindow::barOn(const std::string &output)
++{
++    for (MenuBarWindow *bar : bars()) {
++        if (bar->m_window->isShown() && bar->m_window->outputName() == output)
++            return bar;
++    }
++    return nullptr;
++}
++
++void MenuBarWindow::updateOtherBars()
++{
++    // Without a display manager the outputs have no names to put a bar on.
++    std::vector<const Shell::Output *> uncovered;
++    for (const Shell::Output &output : m_shell->outputs()) {
++        if (!output.primary && !output.name.empty())
++            uncovered.push_back(&output);
++    }
++
++    // A bar stays on its output while that is there and not the primary one.
++    std::vector<MenuBarWindow *> spare;
++    for (const std::unique_ptr<MenuBarWindow> &bar : m_otherBars) {
++        const auto it = std::find_if(uncovered.begin(), uncovered.end(), [&](const Shell::Output *output) {
++            return bar->m_window->isShown() && output->name == bar->m_window->outputName();
++        });
++        if (it == uncovered.end()) {
++            bar->putAway();
++            spare.push_back(bar.get());
++        } else {
++            bar->placeOn(**it);
++            uncovered.erase(it);
++        }
++    }
++    for (const Shell::Output *output : uncovered) {
++        if (spare.empty()) {
++            addOtherBar();
++            spare.push_back(m_otherBars.back().get());
++        }
++        spare.back()->placeOn(*output);
++        spare.back()->m_window->show();
++        spare.pop_back();
++    }
++    updateActiveBar();
++}
++
++void MenuBarWindow::addOtherBar()
++{
++    MenuBarWindow *bar = m_otherBars.emplace_back(new MenuBarWindow(m_shell, nullptr, this)).get();
++    bar->m_recording->setVisible(m_recording->isVisible());
++    bar->m_agentControl->setVisible(m_agentControl->isVisible());
++    bar->updateDeviceUse();
++    bar->setIndicators(m_indicators);
++    for (MenuBarPanels *panels : m_panels)
++        bar->addPanels(panels);
++    if (m_appMenus)
++        bar->setAppMenus(m_appMenus->duplicate(bar->appMenusHost()));
++}
++
++void MenuBarWindow::putAway()
++{
++    if (!m_window->isShown())
++        return;
++    if (primaryBar().m_panelBar == this)
++        closePanels();
++    closeMenus();
++    m_window->clearExclusiveZone();
++    m_window->hide();
++}
++
++void MenuBarWindow::updateActiveBar()
++{
++    wm::WindowManager *manager = m_shell->windowManager();
++    // With no window active the last one's output stays the active one.
++    if (const wm::Window *window = manager ? manager->activation()->activeWindow() : nullptr) {
++        const base::Point output = manager->outputBoundsFor(window).topLeft();
++        for (MenuBarWindow *bar : bars()) {
++            if (bar->m_window->isShown() && bar->m_window->geometry().topLeft() == output)
++                m_active = bar;
++        }
++    }
++    if (!m_active->m_window->isShown())
++        m_active = this;
++    for (MenuBarWindow *bar : bars()) {
++        bar->m_root->setOpacity(bar == m_active ? 1 : kInactiveOpacity);
++        bar->updateChecked();
++    }
++}
++
+ void MenuBarWindow::updateGeometry()
+ {
+-    const Shell::Output *output = m_shell->output({});
+-    if (!output)
++    // The others are placed by the primary output's.
++    if (m_primaryBar)
+         return;
+-    m_window->setOutput(output->name);
+-    m_window->setGeometry(base::Rect(output->bounds.x(), output->bounds.y(), output->bounds.width(), kHeight));
++    if (const Shell::Output *output = m_shell->output({}))
++        placeOn(*output);
++}
++
++void MenuBarWindow::placeOn(const Shell::Output &output)
++{
++    m_window->setOutput(output.name);
++    m_window->setGeometry(base::Rect(output.bounds.x(), output.bounds.y(), output.bounds.width(), kHeight));
+     m_window->setExclusiveZone(wm::ScreenEdge::Top, kHeight);
+     updateStatusItemLimits();
+     updatePlateBlur();
+@@ -268,7 +397,7 @@ void MenuBarWindow::updateGeometry()
+ void MenuBarWindow::updateStatusItemLimits()
+ {
+     wm::StatusItems *items = m_shell->windowManager() ? m_shell->windowManager()->statusItems() : nullptr;
+-    if (!items || !m_window)
++    if (!items || !m_window || m_primaryBar)
+         return;
+     const base::Rect geometry = m_window->geometry();
+     items->setBarOrigin(geometry.topLeft());
+@@ -328,7 +457,8 @@ void MenuBarWindow::updateLook()
+         m_appMenus->barChanged();
+     m_tray->barChanged();
+     m_statusItems->barChanged();
+-    if (wm::StatusItems *items = m_shell->windowManager() ? m_shell->windowManager()->statusItems() : nullptr) {
++    wm::StatusItems *items = m_shell->windowManager() ? m_shell->windowManager()->statusItems() : nullptr;
++    if (items && !m_primaryBar) {
+         items->setAppearance(light, textColor().argb());
+     }
+     for (StatusIcon *icon : {m_volume, m_bluetooth, m_network, m_battery, m_control})
+@@ -412,6 +542,8 @@ void MenuBarWindow::setIndicators(MenuBarIndicators *indicators)
+     if (m_indicators)
+         m_indicatorsChanged = m_indicators->changed.connect([this] { updateIndicators(); });
+     updateIndicators();
++    for (const std::unique_ptr<MenuBarWindow> &bar : m_otherBars)
++        bar->setIndicators(indicators);
+ }
+ 
+ void MenuBarWindow::updateIndicators()
+@@ -440,28 +572,38 @@ void MenuBarWindow::setDeviceUsage(std::unique_ptr<DeviceUsage> usage)
+     m_deviceUsageChanged.reset();
+     m_deviceUsage = std::move(usage);
+     const auto update = [this] {
+-        const DeviceUsage *usage = m_deviceUsage.get();
+-        m_control->setIndicatorColor(usage && usage->camera()            ? std::optional<ui::Color>(ui::accent::green)
+-                                     : usage && usage->microphone()    ? std::optional<ui::Color>(ui::accent::orange)
+-                                     : usage && usage->systemAudio()   ? std::optional<ui::Color>(ui::accent::purple)
+-                                                                       : std::nullopt);
+-        layoutRow();
++        for (MenuBarWindow *bar : bars())
++            bar->updateDeviceUse();
+     };
+     if (m_deviceUsage)
+         m_deviceUsageChanged = m_deviceUsage->usesChanged.connect(update);
+     update();
+ }
+ 
+-void MenuBarWindow::setRecording(bool recording)
++void MenuBarWindow::updateDeviceUse()
+ {
+-    m_recording->setVisible(recording);
++    const DeviceUsage *usage = primaryBar().m_deviceUsage.get();
++    m_control->setIndicatorColor(usage && usage->camera()            ? std::optional<ui::Color>(ui::accent::green)
++                                 : usage && usage->microphone()    ? std::optional<ui::Color>(ui::accent::orange)
++                                 : usage && usage->systemAudio()   ? std::optional<ui::Color>(ui::accent::purple)
++                                                                   : std::nullopt);
+     layoutRow();
+ }
+ 
++void MenuBarWindow::setRecording(bool recording)
++{
++    for (MenuBarWindow *bar : bars()) {
++        bar->m_recording->setVisible(recording);
++        bar->layoutRow();
++    }
++}
++
+ void MenuBarWindow::setAgentControl(bool active)
+ {
+-    m_agentControl->setVisible(active);
+-    layoutRow();
++    for (MenuBarWindow *bar : bars()) {
++        bar->m_agentControl->setVisible(active);
++        bar->layoutRow();
++    }
+ }
+ 
+ void MenuBarWindow::layoutRow()
+@@ -515,6 +657,8 @@ void MenuBarWindow::addPanels(MenuBarPanels *panels)
+     m_panels.push_back(panels);
+     m_panelSubscriptions.push_back(panels->panelsChanged.connect([this] { updateChecked(); }));
+     updateChecked();
++    for (const std::unique_ptr<MenuBarWindow> &bar : m_otherBars)
++        bar->addPanels(panels);
+ }
+ 
+ void MenuBarWindow::removePanels(MenuBarPanels *panels)
+@@ -525,6 +669,8 @@ void MenuBarWindow::removePanels(MenuBarPanels *panels)
+     m_panelSubscriptions.erase(m_panelSubscriptions.begin() + (it - m_panels.begin()));
+     m_panels.erase(it);
+     updateChecked();
++    for (const std::unique_ptr<MenuBarWindow> &bar : m_otherBars)
++        bar->removePanels(panels);
+ }
+ 
+ MenuBarPanels *MenuBarWindow::panelsFor(Panel panel) const
+@@ -557,12 +703,14 @@ BarItem *MenuBarWindow::itemFor(Panel panel) const
+ 
+ void MenuBarWindow::updateChecked()
+ {
++    const std::optional<Item> levelItem = activeBar() == this ? primaryBar().m_levelItem : std::nullopt;
++    const bool panelsHere = primaryBar().m_panelBar == this;
+     for (Panel panel : {Panel::ControlCenter, Panel::Network, Panel::Bluetooth, Panel::Volume, Panel::Battery,
+                         Panel::NotificationCenter}) {
+         MenuBarPanels *panels = panelsFor(panel);
+-        const bool level = (panel == Panel::Volume && m_levelItem == Item::Sound)
+-                || (panel == Panel::ControlCenter && m_levelItem == Item::ControlCenter);
+-        itemFor(panel)->setChecked(level || (panels && panels->isOpen(panel)));
++        const bool level = (panel == Panel::Volume && levelItem == Item::Sound)
++                || (panel == Panel::ControlCenter && levelItem == Item::ControlCenter);
++        itemFor(panel)->setChecked(level || (panelsHere && panels && panels->isOpen(panel)));
+     }
+ }
+ 
+@@ -579,7 +727,8 @@ void MenuBarWindow::setLevelPopup(MenuBarLevelPopup *popup)
+ 
+ std::optional<base::Rect> MenuBarWindow::levelAnchor(Item item) const
+ {
+-    const StatusIcon *icon = item == Item::Sound ? m_volume : m_control;
++    const MenuBarWindow *bar = activeBar();
++    const StatusIcon *icon = item == Item::Sound ? bar->m_volume : bar->m_control;
+     if (!icon || !icon->isVisible() || icon->geometry().width <= 0)
+         return std::nullopt;
+     const ui::PointF origin = icon->mapToWindow({0, 0});
+@@ -601,7 +750,8 @@ void MenuBarWindow::showLevel(std::optional<Item> item)
+     if (item == m_levelItem)
+         return;
+     m_levelItem = item;
+-    updateChecked();
++    for (MenuBarWindow *bar : bars())
++        bar->updateChecked();
+ }
+ 
+ void MenuBarWindow::togglePanel(Panel panel)
+@@ -609,10 +759,11 @@ void MenuBarWindow::togglePanel(Panel panel)
+     MenuBarPanels *panels = panelsFor(panel);
+     if (!panels)
+         return;
+-    const bool wasOpen = panels->isOpen(panel);
++    const bool wasOpen = panels->isOpen(panel) && primaryBar().m_panelBar == this;
+     closePopups();
+     if (wasOpen)
+         return;
++    primaryBar().m_panelBar = this;
+     BarItem *item = itemFor(panel);
+     const ui::PointF origin = item->mapToWindow({0, 0});
+     const base::Rect anchor(int(std::lround(origin.x)), int(std::lround(origin.y)),
+@@ -667,9 +818,23 @@ void MenuBarWindow::closeControlMenu()
+ 
+ void MenuBarWindow::closePopups()
+ {
+-    if (m_levelPopup)
+-        m_levelPopup->dismiss();
++    if (primaryBar().m_levelPopup)
++        primaryBar().m_levelPopup->dismiss();
+     closePanels();
++    closeOtherBarsMenus();
++    closeMenus();
++}
++
++void MenuBarWindow::closeOtherBarsMenus()
++{
++    for (MenuBarWindow *bar : bars()) {
++        if (bar != this)
++            bar->closeMenus();
++    }
++}
++
++void MenuBarWindow::closeMenus()
++{
+     closeControlMenu();
+     if (m_appMenus)
+         m_appMenus->closeMenu();
+@@ -682,11 +847,13 @@ MenuBarAppMenusHost MenuBarWindow::appMenusHost()
+     host.bar = this;
+     host.menuBar = m_menuBar.get();
+     host.closePanels = [this] {
++        closeOtherBarsMenus();
+         closePanels();
+         closeControlMenu();
+     };
+     host.closeTrayMenu = [this] { m_tray->closeMenu(); };
+     host.availableGeometry = [this] { return availableGeometry(); };
++    host.isActive = [this] { return activeBar() == this; };
+     return host;
+ }
+ 
+@@ -699,6 +866,8 @@ void MenuBarWindow::setAppMenus(std::unique_ptr<MenuBarAppMenus> appMenus)
+         core::mainLoop()->post([retired] {});
+         m_appMenus = nullptr;
+     }
++    for (const std::unique_ptr<MenuBarWindow> &bar : m_otherBars)
++        bar->setAppMenus(appMenus ? appMenus->duplicate(bar->appMenusHost()) : nullptr);
+     if (!appMenus)
+         return;
+     m_appMenus = appMenus.get();
+diff --git a/src/shell/menubar/menu_bar_window.h b/src/shell/menubar/menu_bar_window.h
+index 07f8ff7..e0330d8 100644
+--- a/src/shell/menubar/menu_bar_window.h
++++ b/src/shell/menubar/menu_bar_window.h
+@@ -35,10 +35,15 @@ class StopItem;
+ class SystemTrayView;
+ class Wallpaper;
+ 
++// The bar of the primary output, which keeps one more for every other output:
++// they show the same, share its MenuBar and what is set on it, and open their
++// menus and panels on their own output.
+ class MenuBarWindow : public Component, public BarContext, public MenuBarLevelItems
+ {
+ public:
+     static constexpr int kHeight = 32;
++    // The contents of the bars on outputs without the active window.
++    static constexpr double kInactiveOpacity = 0.5;
+ 
+     MenuBarWindow(Shell *shell, std::unique_ptr<MenuBar> menuBar);
+     ~MenuBarWindow() override;
+@@ -51,6 +56,10 @@ public:
+     void setDeviceUsage(std::unique_ptr<DeviceUsage> usage);
+     VpnNotifier &vpnNotifier() { return *m_vpnNotifier; }
+     ShellWindow *window() const { return m_window.get(); }
++    // The bar on `output`, by wl_output name; null when there is none.
++    MenuBarWindow *barOn(const std::string &output);
++    // The bar of the output with the active window.
++    MenuBarWindow *activeBar() const { return primaryBar().m_active; }
+ 
+     // A null setAppMenus() takes the app menus out, before their component
+     // goes.
+@@ -66,7 +75,7 @@ public:
+     // The popup the volume and brightness keys show, which may hang from the
+     // bar's items; null to take it off.
+     void setLevelPopup(MenuBarLevelPopup *popup);
+-    ShellWindow *levelBar() const override { return m_window.get(); }
++    ShellWindow *levelBar() const override { return activeBar()->m_window.get(); }
+     std::optional<base::Rect> levelAnchor(Item item) const override;
+     void showLevel(std::optional<Item> item) override;
+     bool showsLevelControls(Level level) const override;
+@@ -94,6 +103,21 @@ public:
+ private:
+     class Root;
+ 
++    // `primary` is null for the primary output's.
++    MenuBarWindow(Shell *shell, std::unique_ptr<MenuBar> menuBar, MenuBarWindow *primary);
++
++    MenuBarWindow &primaryBar() { return m_primaryBar ? *m_primaryBar : *this; }
++    const MenuBarWindow &primaryBar() const { return m_primaryBar ? *m_primaryBar : *this; }
++    // Every bar, those put away included; the primary output's first.
++    std::vector<MenuBarWindow *> bars();
++    void updateOtherBars();
++    void addOtherBar();
++    void putAway();
++    void updateActiveBar();
++    void updateDeviceUse();
++    void closeMenus();
++    void closeOtherBarsMenus();
++    void placeOn(const Shell::Output &output);
+     void updateGeometry();
+     void updateLook();
+     void updateIndicators();
+@@ -110,8 +134,10 @@ private:
+     ui::RectF availableGeometry() const;
+ 
+     Shell *m_shell;
+-    std::unique_ptr<MenuBar> m_menuBar;
+-    std::unique_ptr<MenuBarBackdrop> m_backdrop;
++    // Null for the primary output's.
++    MenuBarWindow *const m_primaryBar;
++    std::shared_ptr<MenuBar> m_menuBar;
++    std::shared_ptr<MenuBarBackdrop> m_backdrop;
+     Wallpaper *m_wallpaper = nullptr;
+     std::unique_ptr<DeviceUsage> m_deviceUsage;
+     std::unique_ptr<VpnNotifier> m_vpnNotifier;
+@@ -132,6 +158,12 @@ private:
+     ClockItem *m_clock = nullptr;
+     std::unique_ptr<ui::Menu> m_controlMenu;
+     StatusIcon *m_controlMenuIcon = nullptr;
++    // The rest of the primary output's: a bar whose output went is put away for
++    // the next one, as panels still closing refer to it.
++    std::vector<std::unique_ptr<MenuBarWindow>> m_otherBars;
++    MenuBarWindow *m_active = this;
++    // The one a panel was last opened from.
++    MenuBarWindow *m_panelBar = this;
+     std::vector<MenuBarPanels *> m_panels;
+     std::vector<base::Subscription> m_panelSubscriptions;
+     MenuBarIndicators *m_indicators = nullptr;
+diff --git a/src/shell/wallpaper/wallpaper.cpp b/src/shell/wallpaper/wallpaper.cpp
+index b9b7ef2..4d689f3 100644
+--- a/src/shell/wallpaper/wallpaper.cpp
++++ b/src/shell/wallpaper/wallpaper.cpp
+@@ -453,7 +453,7 @@ void Wallpaper::setGradientSuppressed(bool suppressed)
+ void Wallpaper::updateGradient()
+ {
+     for (const std::unique_ptr<Screen> &screen : m_screens) {
+-        const bool shows = screen->output.primary && m_judged && m_style.gradientVisible && !m_gradientSuppressed
++        const bool shows = m_judged && m_style.gradientVisible && !m_gradientSuppressed
+                 && !render::opaqueBackdrop()
+                 && (screen->showingImage || screen->showingColor);
+         screen->node->setGradient(shows ? std::optional<scene::WallpaperNode::Gradient>(
+diff --git a/tests/shell/app_menus_test.cpp b/tests/shell/app_menus_test.cpp
+index 8ccec7f..8aba3a8 100644
+--- a/tests/shell/app_menus_test.cpp
++++ b/tests/shell/app_menus_test.cpp
+@@ -1107,3 +1107,47 @@ TEST_F(AppMenusTest, AnOpenSubmenuStaysOpenWhenOpeningItRenumbersTheMenus)
+     EXPECT_FALSE(exporter.called("Event 10 closed"));
+     EXPECT_EQ(1, toolbarsOpened);
+ }
++
++TEST_F(AppMenusTest, TwoBarsShowOneSetOfMenusAndOneOpenAtATime)
++{
++    auto desktop = showDesktop(desktopMenus());
++    auto *other = shell->addComponent(std::make_unique<TestBar>(shell.get()));
++    other->window->setGeometry({0, 400, kOutput.width(), 32});
++    bool otherActive = false;
++    shell::MenuBarAppMenusHost host = other->host(menuBar.get());
++    host.isActive = [&otherActive] { return otherActive; };
++    host.closePanels = [this] { view->closeMenu(); };
++    std::unique_ptr<shell::MenuBarAppMenus> duplicate = view->duplicate(std::move(host));
++    auto *second = static_cast<shell::AppMenusView *>(duplicate.get());
++    other->setAppMenus(std::move(duplicate));
++    frame();
++    EXPECT_EQ(&view->model(), &second->model());
++    ASSERT_NE(nullptr, second->entry(3));
++
++    view->open(2);
++    frame();
++    ASSERT_EQ(2, view->currentIndex());
++    EXPECT_EQ(-1, second->currentIndex());
++
++    // The same menu, now under the other bar.
++    second->open(2);
++    frame();
++    EXPECT_EQ(-1, view->currentIndex());
++    EXPECT_FALSE(view->entry(2)->isChecked());
++    ASSERT_EQ(2, second->currentIndex());
++    ASSERT_TRUE(second->openMenu()->isOpen());
++    EXPECT_EQ(other->window->window(), second->entry(2)->window());
++    second->step(1);
++    frame();
++    EXPECT_EQ(3, second->currentIndex());
++    EXPECT_EQ(-1, view->currentIndex());
++    second->closeMenu();
++    frame();
++
++    // Asked for by the application, a menu opens on the active bar alone.
++    second->model().activationRequested(2);
++    frame();
++    EXPECT_EQ(2, view->currentIndex());
++    EXPECT_EQ(-1, second->currentIndex());
++    view->closeMenu();
++}
+diff --git a/tests/shell/menubar_view_test.cpp b/tests/shell/menubar_view_test.cpp
+index 4f2ff4d..28fc459 100644
+--- a/tests/shell/menubar_view_test.cpp
++++ b/tests/shell/menubar_view_test.cpp
+@@ -41,10 +41,13 @@
+ #include "shm_test_util.h"
+ #include "menubar_fakes.h"
+ #include "temporary_directory.h"
++#include "test_displays.h"
+ #include "ui/bitmap.h"
+ #include "ui/embedded_window.h"
+ #include "ui/menu.h"
+ #include "ui/theme.h"
++#include "wm/activation.h"
++#include "wm/dock_layout_manager.h"
+ #include "wm/status_items.h"
+ #include "wm/window.h"
+ #include "wm/window_manager.h"
+@@ -832,3 +835,250 @@ TEST(MenuPopupTest, LabelsLoseTheirMnemonics)
+     EXPECT_EQ("Save_As", compositor::plainMenuLabel("Save__As"));
+     EXPECT_EQ("Tom & Jerry", compositor::plainMenuLabel("Tom & Jerry"));
+ }
++
++// The fixture's bar with two more outputs beside its own, the last at 2x.
++class MenuBarOutputsTest : public MenuBarViewTest
++{
++protected:
++    const base::Rect kLeft {0, 0, 1440, 960};
++    const base::Rect kMiddle {1440, 0, 1280, 800};
++    const base::Rect kRight {2720, 0, 1000, 700};
++    std::unique_ptr<test::TestDisplays> displays;
++    std::vector<std::unique_ptr<compositor::Surface>> surfaces;
++    std::shared_ptr<compositor::ShmPool> pool = testsupport::makePool(1 << 22);
++
++    void SetUp() override
++    {
++        MenuBarViewTest::SetUp();
++        displays = std::make_unique<test::TestDisplays>(manager, input);
++        showAll();
++    }
++
++    void TearDown() override
++    {
++        MenuBarViewTest::TearDown();
++        displays.reset();
++    }
++
++    void showAll()
++    {
++        ASSERT_TRUE(displays->apply({{"L", kLeft}, {"M", kMiddle}, {"R", kRight, 240}}));
++        frame();
++    }
++
++    wm::Window *openApplication(const base::Rect &bounds)
++    {
++        surfaces.push_back(compositor.createSurface());
++        compositor::Surface *surface = surfaces.back().get();
++        surface->attach(pool->createBuffer(bounds.size(), 0, bounds.width() * 4, render::PixelFormat::Bgrx8888,
++                                           nullptr),
++                        {});
++        surface->commit();
++        frame();
++        wm::Window *window = manager.createWindow(surface, {.requestedSize = bounds.size(), .applicationId = "app"});
++        window->setBounds(bounds);
++        window->activate();
++        return window;
++    }
++
++    static double opacity(shell::MenuBarWindow *bar) { return bar->clock()->parent()->opacity(); }
++
++    void clickItem(shell::MenuBarWindow *on, const ui::View *item, uint32_t button = BTN_LEFT)
++    {
++        const ui::RectF rect = onScreen(item);
++        const base::Point origin = on->window()->geometry().topLeft();
++        click(origin.x() + rect.x + rect.width / 2, origin.y() + rect.y + rect.height / 2, button);
++    }
++};
++
++TEST_F(MenuBarOutputsTest, EveryOutputHasAWholeBarAndReservesItsStrip)
++{
++    EXPECT_EQ(bar, bar->barOn("L"));
++    shell::MenuBarWindow *middle = bar->barOn("M");
++    shell::MenuBarWindow *right = bar->barOn("R");
++    ASSERT_NE(nullptr, middle);
++    ASSERT_NE(nullptr, right);
++    EXPECT_EQ(base::Rect(0, 0, 1440, 32), bar->window()->wmWindow()->bounds());
++    EXPECT_EQ(base::Rect(1440, 0, 1280, 32), middle->window()->wmWindow()->bounds());
++    EXPECT_EQ(base::Rect(2720, 0, 1000, 32), right->window()->wmWindow()->bounds());
++    EXPECT_EQ(1, middle->window()->scale());
++    EXPECT_EQ(2, right->window()->scale());
++    for (const char *name : {"L", "M", "R"}) {
++        const shell::Shell::Output *output = shell->output(name);
++        EXPECT_EQ(output->bounds.adjusted(0, 32, 0, 0), shell->workArea(*output)) << name;
++    }
++
++    const ui::RectF clock = onScreen(right->clock());
++    EXPECT_NEAR(1000, clock.x + clock.width, 1);
++    EXPECT_EQ(&bar->menuBar(), &right->menuBar());
++
++    FakeIndicators indicators;
++    indicators.m_audio = {true, false, 0.5};
++    bar->setIndicators(&indicators);
++    bar->setRecording(true);
++    int stops = 0;
++    bar->onStopRecording = [&stops] { ++stops; };
++    bar->setDeviceUsage(std::make_unique<shell::DeviceUsage>(nullptr, nullptr, nullptr));
++    bar->deviceUsage()->setUsesForTesting({{shell::DeviceUse::Microphone, 42, {}, "recorder"}});
++    frame();
++    for (shell::MenuBarWindow *each : {bar, middle, right}) {
++        EXPECT_TRUE(each->volumeIcon()->isVisible());
++        EXPECT_DOUBLE_EQ(12 + 16 + 6 + 6 + 12, onScreen(each->controlIcon()).width);
++    }
++    const ui::View *recording = nullptr;
++    for (const auto &child : right->clock()->parent()->children()) {
++        if (child->name() == "recording")
++            recording = child.get();
++    }
++    ASSERT_NE(nullptr, recording);
++    EXPECT_TRUE(recording->isVisible());
++    clickItem(right, recording);
++    EXPECT_EQ(1, stops);
++    bar->setIndicators(nullptr);
++}
++
++TEST_F(MenuBarOutputsTest, APanelOpensOnTheBarItWasClickedOn)
++{
++    FakePanels panels;
++    bar->addPanels(&panels);
++    shell::MenuBarWindow *right = bar->barOn("R");
++    ASSERT_NE(nullptr, right);
++
++    clickItem(right, right->controlIcon());
++    ASSERT_EQ((std::vector<Panel> {Panel::ControlCenter}), panels.opened);
++    EXPECT_EQ(right->window(), panels.lastBar);
++    EXPECT_TRUE(right->controlIcon()->isChecked());
++    EXPECT_FALSE(bar->controlIcon()->isChecked());
++
++    // The same item of another bar moves it there rather than closing it.
++    test::runFor(std::chrono::milliseconds(420));
++    clickItem(bar, bar->controlIcon());
++    ASSERT_EQ(2u, panels.opened.size());
++    EXPECT_EQ(bar->window(), panels.lastBar);
++    EXPECT_TRUE(panels.isOpen(Panel::ControlCenter));
++    EXPECT_TRUE(bar->controlIcon()->isChecked());
++    EXPECT_FALSE(right->controlIcon()->isChecked());
++
++    test::runFor(std::chrono::milliseconds(420));
++    clickItem(bar, bar->controlIcon());
++    EXPECT_FALSE(panels.isOpen(Panel::ControlCenter));
++    EXPECT_FALSE(bar->controlIcon()->isChecked());
++    bar->removePanels(&panels);
++}
++
++TEST_F(MenuBarOutputsTest, AControlsMenuOpensUnderItOnItsOwnOutput)
++{
++    FakeIndicators indicators;
++    indicators.m_audio = {true, false, 0.5};
++    bar->setIndicators(&indicators);
++    frame();
++    shell::MenuBarWindow *middle = bar->barOn("M");
++    clickItem(middle, middle->volumeIcon(), BTN_RIGHT);
++    ASSERT_NE(nullptr, middle->controlMenu());
++    ASSERT_TRUE(middle->controlMenu()->isOpen());
++    EXPECT_EQ(nullptr, bar->controlMenu());
++
++    // A press elsewhere, another bar included, only ends the menu's grab.
++    clickItem(bar, bar->volumeIcon(), BTN_RIGHT);
++    EXPECT_FALSE(middle->controlMenu()->isOpen());
++    test::runFor(std::chrono::milliseconds(420));
++    clickItem(bar, bar->volumeIcon(), BTN_RIGHT);
++    ASSERT_NE(nullptr, bar->controlMenu());
++    EXPECT_TRUE(bar->controlMenu()->isOpen());
++    bar->closePopups();
++    bar->setIndicators(nullptr);
++}
++
++TEST_F(MenuBarOutputsTest, BarsWithoutTheActiveWindowAreDimmed)
++{
++    shell::MenuBarWindow *middle = bar->barOn("M");
++    shell::MenuBarWindow *right = bar->barOn("R");
++    EXPECT_EQ(bar, bar->activeBar());
++    EXPECT_EQ(1, opacity(bar));
++    EXPECT_EQ(shell::MenuBarWindow::kInactiveOpacity, opacity(middle));
++
++    wm::Window *window = openApplication({1600, 200, 300, 200});
++    EXPECT_EQ(middle, bar->activeBar());
++    EXPECT_EQ(1, opacity(middle));
++    EXPECT_EQ(shell::MenuBarWindow::kInactiveOpacity, opacity(bar));
++
++    // With nothing active it stays.
++    manager.activation()->activate(nullptr);
++    EXPECT_EQ(middle, bar->activeBar());
++
++    window->setBounds({2800, 200, 300, 200});
++    window->activate();
++    EXPECT_EQ(right, bar->activeBar());
++    ASSERT_TRUE(displays->apply({{"L", kLeft}}));
++    EXPECT_EQ(bar, bar->activeBar());
++    EXPECT_EQ(1, opacity(bar));
++}
++
++TEST_F(MenuBarOutputsTest, OutputsComeAndGoAndThePrimaryOneChanges)
++{
++    FakePanels panels;
++    bar->addPanels(&panels);
++    shell::MenuBarWindow *middle = bar->barOn("M");
++    shell::MenuBarWindow *right = bar->barOn("R");
++    clickItem(right, right->controlIcon());
++    ASSERT_TRUE(panels.isOpen(Panel::ControlCenter));
++
++    // It takes the panel with it.
++    ASSERT_TRUE(displays->apply({{"L", kLeft}, {"M", kMiddle}}));
++    frame();
++    EXPECT_FALSE(panels.isOpen(Panel::ControlCenter));
++    EXPECT_EQ(nullptr, bar->barOn("R"));
++    EXPECT_EQ(nullptr, right->window()->wmWindow());
++    EXPECT_EQ(middle, bar->barOn("M"));
++
++    // Put away, not gone: the next output gets the same one.
++    showAll();
++    EXPECT_EQ(right, bar->barOn("R"));
++    EXPECT_EQ(kRight.adjusted(0, 32, 0, 0), shell->workArea(*shell->output("R")));
++
++    // The primary output's follows it, and its old output gets another.
++    ASSERT_TRUE(displays->apply({{"M", kMiddle}, {"L", kLeft}, {"R", kRight, 240}}));
++    frame();
++    EXPECT_EQ(bar, bar->barOn("M"));
++    EXPECT_EQ(middle, bar->barOn("L"));
++    EXPECT_EQ(right, bar->barOn("R"));
++    EXPECT_EQ(kMiddle.topLeft(), bar->window()->wmWindow()->bounds().topLeft());
++    EXPECT_EQ(base::Rect(0, 0, 1440, 32), middle->window()->wmWindow()->bounds());
++    for (const char *name : {"L", "M", "R"}) {
++        const shell::Shell::Output *output = shell->output(name);
++        EXPECT_EQ(output->bounds.adjusted(0, 32, 0, 0), shell->workArea(*output)) << name;
++    }
++    bar->removePanels(&panels);
++}
++
++TEST_F(MenuBarOutputsTest, AFullscreenWindowCoversOnlyItsOwnOutputsBar)
++{
++    wm::DockLayoutManager layout(&manager);
++    wm::Window *window = openApplication({1600, 200, 300, 200});
++    window->setFullscreen(true);
++    ASSERT_EQ(kMiddle, window->bounds());
++    layout.update();
++    EXPECT_EQ(wm::DockAutoHideState::Hidden, layout.autoHideState(bar->barOn("M")->window()->wmWindow()));
++    EXPECT_EQ(wm::DockAutoHideState::Shown, layout.autoHideState(bar->window()->wmWindow()));
++    EXPECT_EQ(wm::DockAutoHideState::Shown, layout.autoHideState(bar->barOn("R")->window()->wmWindow()));
++}
++
++TEST_F(MenuBarOutputsTest, ALevelPopupHangsFromTheActiveBar)
++{
++    FakeIndicators indicators;
++    indicators.m_audio = {true, false, 0.5};
++    bar->setIndicators(&indicators);
++    frame();
++    using Item = shell::MenuBarLevelItems::Item;
++    openApplication({1600, 200, 300, 200});
++    shell::MenuBarWindow *middle = bar->barOn("M");
++    EXPECT_EQ(middle->window(), bar->levelBar());
++    ASSERT_TRUE(bar->levelAnchor(Item::Sound));
++    EXPECT_EQ(int(std::lround(onScreen(middle->volumeIcon()).x)), bar->levelAnchor(Item::Sound)->x());
++    bar->showLevel(Item::Sound);
++    EXPECT_TRUE(middle->volumeIcon()->isChecked());
++    EXPECT_FALSE(bar->volumeIcon()->isChecked());
++    bar->showLevel(std::nullopt);
++    EXPECT_FALSE(middle->volumeIcon()->isChecked());
++    bar->setIndicators(nullptr);
++}
+diff --git a/tests/shell/test_displays.h b/tests/shell/test_displays.h
+new file mode 100644
+index 0000000..d02c0c1
+--- /dev/null
++++ b/tests/shell/test_displays.h
+@@ -0,0 +1,81 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CUTEFISH_TESTS_SHELL_TEST_DISPLAYS_H_
++#define CUTEFISH_TESTS_SHELL_TEST_DISPLAYS_H_
++
++#include <cmath>
++#include <string>
++#include <vector>
++
++#include "base/geometry.h"
++#include "compositor/output_scale.h"
++#include "display/display_manager.h"
++#include "input/input_manager.h"
++#include "wm/window_manager.h"
++
++namespace cutefish::test {
++
++// Displays for a shell test to plug in and out; the first is the primary one.
++class TestDisplays
++{
++public:
++    struct Display {
++        std::string name;
++        base::Rect bounds;
++        // In 120ths.
++        uint32_t scale = 120;
++    };
++
++    TestDisplays(wm::WindowManager &manager, input::InputManager &input)
++        : m_manager(manager)
++        , m_input(input)
++    {
++    }
++
++    ~TestDisplays() { m_manager.setDisplayManager(nullptr); }
++
++    bool apply(const std::vector<Display> &shown)
++    {
++        std::vector<display::DisplaySnapshot> physical;
++        std::vector<display::LogicalDisplay> logical;
++        std::vector<base::Rect> topology;
++        for (const Display &display : shown) {
++            const display::DisplayId id(display.name);
++            const compositor::OutputScale scale = *compositor::OutputScale::fromNumerator(display.scale);
++            const base::Size pixels(int(std::lround(display.bounds.width() * scale.value())),
++                                    int(std::lround(display.bounds.height() * scale.value())));
++            display::DisplaySnapshot snapshot;
++            snapshot.sessionId = id;
++            snapshot.persistentKey = "edid-" + display.name;
++            snapshot.portKey = "port-" + display.name;
++            snapshot.connectorName = display.name;
++            snapshot.devicePath = "/dev/dri/card0";
++            snapshot.physicalSizeMm = {600, 340};
++            snapshot.modes = {{pixels, 60000, 148500, pixels.width() + 100, pixels.height() + 50, 0, "mode", true}};
++            snapshot.currentMode = snapshot.modes.front();
++            physical.push_back(snapshot);
++            logical.push_back({id, {id}, display.name, display.bounds, display.bounds, scale,
++                               display::DisplayRotation::Normal, logical.empty()});
++            topology.push_back(display.bounds);
++        }
++        ++m_generation;
++        if (!m_displays.installHardware({"instance", "seat0", m_generation, physical})
++            || !m_displays.installApplied({"instance", m_generation, m_generation, physical, logical, {}}))
++            return false;
++        m_manager.setDisplayManager(&m_displays);
++        m_input.setTopology(topology, topology.front());
++        return true;
++    }
++
++private:
++    wm::WindowManager &m_manager;
++    input::InputManager &m_input;
++    display::DisplayManager m_displays;
++    uint64_t m_generation = 0;
++};
++
++} // namespace cutefish::test
++
++#endif // CUTEFISH_TESTS_SHELL_TEST_DISPLAYS_H_
+diff --git a/tests/shell/wallpaper_test.cpp b/tests/shell/wallpaper_test.cpp
+index 7e86b8c..02f6866 100644
+--- a/tests/shell/wallpaper_test.cpp
++++ b/tests/shell/wallpaper_test.cpp
+@@ -39,6 +39,7 @@
+ #include "shell/wallpaper/wallpaper_cache.h"
+ #include "shm_test_util.h"
+ #include "temporary_directory.h"
++#include "test_displays.h"
+ #include "ui/bitmap.h"
+ #include "ui/theme.h"
+ #include "wm/window.h"
+@@ -520,6 +521,21 @@ TEST_F(WallpaperTest, ANewPictureReplacesTheOldOnceDecodedAndJudged)
+     EXPECT_TRUE(node()->gradient());
+ }
+ 
++TEST_F(WallpaperTest, EveryOutputHasTheGradientForItsBar)
++{
++    test::TestDisplays displays(manager, input);
++    ASSERT_TRUE(displays.apply({{"A", {0, 0, 1440, 960}}, {"B", {1440, 0, 1000, 700}, 240}}));
++    showPicture(writePicture(directory, "mid.png", 64, 64, 0xffaaaaaau));
++    ASSERT_TRUE(test::runUntil([&] { return wallpaper->isReady() && wallpaper->isJudged(); },
++                               std::chrono::seconds(10)));
++    for (const char *name : {"A", "B"}) {
++        ASSERT_NE(nullptr, wallpaper->node(name)) << name;
++        EXPECT_TRUE(test::runUntil([&] { return wallpaper->node(name)->gradient().has_value(); })) << name;
++    }
++    wallpaper->setGradientSuppressed(true);
++    EXPECT_FALSE(wallpaper->node("B")->gradient());
++}
++
+ TEST_F(WallpaperTest, AnUnreadablePictureKeepsWhatIsUp)
+ {
+     showPicture(writePicture(directory, "dark.png", 64, 64, 0xff202020u));

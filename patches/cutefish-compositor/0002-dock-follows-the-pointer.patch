@@ -1,0 +1,439 @@
+The dock comes to the screen whose edge the pointer pushes
+
+Keeping the pointer moving against the bottom edge of another screen for a
+quarter of a second brings the dock there, as on macOS; a dock on the left or
+right takes the same push at that side. An edge with another screen behind it
+does not count. The dock goes back to the primary screen when its own goes.
+
+Launchpad opens on the screen with the pointer, so next to the dock icon that
+was clicked.
+
+diff --git a/src/shell/dock/dock_tooltip.cpp b/src/shell/dock/dock_tooltip.cpp
+index 7320a4e..848ccde 100644
+--- a/src/shell/dock/dock_tooltip.cpp
++++ b/src/shell/dock/dock_tooltip.cpp
+@@ -81,7 +81,7 @@ void DockTooltip::place(const std::string &text, const base::PointF &target, dou
+     const double height = std::ceil(textSize.height + theme.largeSpacing + (across ? 0 : bubble.arrowLength));
+ 
+     const base::Rect window = m_dock->window()->geometry();
+-    const Shell::Output *output = m_shell->output({});
++    const Shell::Output *output = m_dock->currentOutput();
+     base::Rect available = output ? m_shell->workArea(*output) : base::Rect();
+     available.translate(-window.x(), -window.y());
+     const double gap = theme.smallSpacing + (across ? bubble.arrowLength : 0);
+diff --git a/src/shell/dock/dock_window.cpp b/src/shell/dock/dock_window.cpp
+index 9795684..5041e37 100644
+--- a/src/shell/dock/dock_window.cpp
++++ b/src/shell/dock/dock_window.cpp
+@@ -13,6 +13,7 @@
+ #include "base/i18n.h"
+ #include "core/main_loop.h"
+ #include "input/drag.h"
++#include "input/pointer_constraint_delegate.h"
+ #include "input/seat.h"
+ #include "render/renderer.h"
+ #include "shell/common/application_badges.h"
+@@ -356,7 +357,14 @@ DockWindow::DockWindow(Shell *shell, std::unique_ptr<Dock> dock)
+     }));
+     m_subscriptions.push_back(m_dock->trash().emptyChanged.connect([this] { rebuild(); }));
+     m_subscriptions.push_back(ui::Application::instance()->languageChanged.connect([this] { retranslate(); }));
+-    m_subscriptions.push_back(m_shell->outputsChanged.connect([this] { resize(false); }));
++    m_subscriptions.push_back(m_shell->outputsChanged.connect([this] {
++        // Not back by itself once its output is.
++        if (const Shell::Output *shown = currentOutput(); shown && shown->name != m_outputName)
++            m_outputName.clear();
++        resize(false);
++    }));
++    m_subscriptions.push_back(m_shell->windowManager()->pointerMoved.connect(
++            [this](const base::PointF &pointer) { followPush(pointer); }));
+     m_subscriptions.push_back(m_shell->windowManager()->exclusiveZonesChanged.connect([this] {
+         if (windowRect(windowThickness()) != m_windowRect)
+             resize(false);
+@@ -435,9 +443,75 @@ double DockWindow::cornerRadius() const
+     return across * baseRadius / 86.0;
+ }
+ 
++const Shell::Output *DockWindow::currentOutput() const
++{
++    return m_shell->output(m_outputName);
++}
++
++// Null unless `pointer` is against the dock's edge of an output, with no other
++// output to go on to.
++const Shell::Output *DockWindow::pushedOutput(const base::Point &pointer) const
++{
++    const std::vector<Shell::Output> &outputs = m_shell->outputs();
++    const auto at = [&outputs](const base::Point &point) {
++        return std::find_if(outputs.begin(), outputs.end(),
++                            [&point](const Shell::Output &output) { return output.bounds.contains(point); });
++    };
++    const auto it = at(pointer);
++    if (it == outputs.end())
++        return nullptr;
++    base::Point beyond = pointer;
++    switch (m_dock->settings().direction()) {
++    case DockSettings::Left:
++        beyond.setX(pointer.x() - 1);
++        break;
++    case DockSettings::Right:
++        beyond.setX(pointer.x() + 1);
++        break;
++    case DockSettings::Bottom:
++        beyond.setY(pointer.y() + 1);
++        break;
++    }
++    return at(beyond) == outputs.end() ? &*it : nullptr;
++}
++
++void DockWindow::followPush(const base::PointF &pointer)
++{
++    if (m_shell->outputs().size() < 2)
++        return;
++    const Shell::Output *pushed =
++            pushedOutput(base::Point(int(std::floor(pointer.x())), int(std::floor(pointer.y()))));
++    // Not from under an icon being dragged or a menu, nor out of a game.
++    if (!pushed || pushed == currentOutput() || m_drag || m_menuOpen || m_shell->seat()->pointerConstraints()->active()) {
++        m_pushed.clear();
++        return;
++    }
++    const auto now = std::chrono::steady_clock::now();
++    if (pushed->name != m_pushed || now - m_lastPush > kPushPause) {
++        m_pushed = pushed->name;
++        m_pushStarted = now;
++    }
++    m_lastPush = now;
++    if (now - m_pushStarted < kPushTime)
++        return;
++    m_pushed.clear();
++    moveTo(*pushed);
++}
++
++void DockWindow::moveTo(const Shell::Output &output)
++{
++    hideTooltip();
++    m_outputName = output.primary ? std::string() : output.name;
++    // Shown anew, it slides in from the edge there.
++    m_window->hide();
++    // They went with the window.
++    m_sentTargets.clear();
++    resize(false);
++}
++
+ base::Rect DockWindow::windowRect(int thickness) const
+ {
+-    const Shell::Output *output = m_shell->output({});
++    const Shell::Output *output = currentOutput();
+     if (!output)
+         return {};
+     const base::Rect screen = output->bounds;
+@@ -499,7 +573,7 @@ int DockWindow::magnifiedReach() const
+ 
+ int DockWindow::windowAcross(int thickness) const
+ {
+-    const Shell::Output *output = m_shell->output({});
++    const Shell::Output *output = currentOutput();
+     const int step = output ? deviceStep(output->scale) : 1;
+     return (thickness + edgeGap() + step - 1) / step * step;
+ }
+@@ -750,7 +824,7 @@ void DockWindow::updateGlass()
+ void DockWindow::updateStrut()
+ {
+     const DockSettings &settings = m_dock->settings();
+-    const Shell::Output *output = m_shell->output({});
++    const Shell::Output *output = currentOutput();
+     if (!output)
+         return;
+     const int thickness = m_metrics.thickness() + edgeGap() + 1;
+diff --git a/src/shell/dock/dock_window.h b/src/shell/dock/dock_window.h
+index a2dfbf3..155b5f7 100644
+--- a/src/shell/dock/dock_window.h
++++ b/src/shell/dock/dock_window.h
+@@ -90,6 +90,13 @@ public:
+     static constexpr const char *kWindowMime = "application/x-cutefish-dock-window-id";
+     static constexpr const char *kDesktopMime = "application/x-cutefish-desktop-id";
+ 
++    // The pointer kept against the dock's edge of another output for this long
++    // brings the dock there; a pause this long starts anew.
++    static constexpr std::chrono::milliseconds kPushTime {250};
++    static constexpr std::chrono::milliseconds kPushPause {150};
++    // The one the dock is on; null when there is none.
++    const Shell::Output *currentOutput() const;
++
+     DockPresentation *applicationPresentation() const { return m_applications.get(); }
+     DockPresentation *minimizedPresentation() const { return m_minimized.get(); }
+     bool isDraggingIcon() const { return m_drag.has_value(); }
+@@ -145,6 +152,9 @@ private:
+         DockIcon *hovered = nullptr;
+     };
+ 
++    const Shell::Output *pushedOutput(const base::Point &pointer) const;
++    void followPush(const base::PointF &pointer);
++    void moveTo(const Shell::Output &output);
+     void rebuild();
+     void retranslate();
+     void updateMetrics(bool animate);
+@@ -211,6 +221,11 @@ private:
+     std::unique_ptr<Dock> m_dock;
+     std::unique_ptr<ShellWindow> m_window;
+     ui::View *m_panel = nullptr;
++    // Empty for the primary one.
++    std::string m_outputName;
++    std::string m_pushed;
++    std::chrono::steady_clock::time_point m_pushStarted;
++    std::chrono::steady_clock::time_point m_lastPush;
+     std::unique_ptr<DockPresentation> m_applications;
+     std::unique_ptr<DockPresentation> m_minimized;
+     bool m_initialItemsReady = false;
+diff --git a/src/shell/dock/dock_window_interaction.cpp b/src/shell/dock/dock_window_interaction.cpp
+index 7156e2c..b3a989e 100644
+--- a/src/shell/dock/dock_window_interaction.cpp
++++ b/src/shell/dock/dock_window_interaction.cpp
+@@ -269,7 +269,7 @@ void DockWindow::popupMenu(DockIcon *icon, std::unique_ptr<ui::Menu> menu)
+                      centre);
+     m_menu->setArrowSize(kMenuArrowWidth, kMenuArrowLength);
+     m_menu->setContinuousCorners(true);
+-    if (const Shell::Output *output = m_shell->output({})) {
++    if (const Shell::Output *output = currentOutput()) {
+         base::Rect area = m_shell->workArea(*output);
+         area.translate(-m_windowRect.x(), -m_windowRect.y());
+         m_menu->setAvailableGeometry(
+diff --git a/src/shell/dock/dock_window_layout.cpp b/src/shell/dock/dock_window_layout.cpp
+index 9c71952..b9a9317 100644
+--- a/src/shell/dock/dock_window_layout.cpp
++++ b/src/shell/dock/dock_window_layout.cpp
+@@ -114,7 +114,7 @@ void DockWindow::updateMetrics(bool animate)
+ {
+     const DockSettings &settings = m_dock->settings();
+     const DockModel &applications = m_dock->applications();
+-    const Shell::Output *output = m_shell->output({});
++    const Shell::Output *output = currentOutput();
+     const bool bottom = settings.direction() == DockSettings::Bottom;
+     const int itemCount = applications.count() + (m_drop.gap ? 1 : 0) + 1 + m_dock->minimizedWindows().count();
+     const int bound = output ? (bottom ? output->bounds.width() : m_shell->workArea(*output).height()) : 0;
+@@ -151,7 +151,7 @@ void DockWindow::resize(bool animate)
+     if (!settings.isReady())
+         return;
+ 
+-    const Shell::Output *output = m_shell->output({});
++    const Shell::Output *output = currentOutput();
+     if (!output || m_shell->workArea(*output).isEmpty()) {
+         // A reprobe can restore the same outputs without emitting Shell::outputsChanged.
+         if (auto *displays = m_shell->displayManager()) {
+diff --git a/src/shell/launchpad/launchpad_window.cpp b/src/shell/launchpad/launchpad_window.cpp
+index 05604cd..dbfdbb2 100644
+--- a/src/shell/launchpad/launchpad_window.cpp
++++ b/src/shell/launchpad/launchpad_window.cpp
+@@ -8,6 +8,7 @@
+ #include <cmath>
+ 
+ #include "core/main_loop.h"
++#include "input/seat.h"
+ #include "shell/dock/dock.h"
+ #include "shell/launchpad/launchpad.h"
+ #include "shell/launchpad/launchpad_view.h"
+@@ -60,7 +61,7 @@ LaunchpadWindow::~LaunchpadWindow()
+ 
+ void LaunchpadWindow::updateGeometry()
+ {
+-    const Shell::Output *output = m_shell->output({});
++    const Shell::Output *output = m_shell->output(m_outputName);
+     if (!output)
+         return;
+     m_window->setOutput(output->name);
+@@ -69,7 +70,7 @@ void LaunchpadWindow::updateGeometry()
+ 
+     LaunchpadMetrics::Margins margins;
+     const base::Rect dock = m_dock && m_dock->primaryGeometry ? m_dock->primaryGeometry() : base::Rect();
+-    if (!dock.isEmpty()) {
++    if (!dock.isEmpty() && output->bounds.intersects(dock)) {
+         switch (m_dock->settings().direction()) {
+         case DockSettings::Left:
+             margins.left = dock.width();
+@@ -93,6 +94,11 @@ void LaunchpadWindow::updateGeometry()
+ 
+ void LaunchpadWindow::showWindow()
+ {
++    // Where it was asked for.
++    const base::PointF pointer = m_shell->seat()->pointerLocation();
++    const Shell::Output *output =
++            m_shell->outputAt(base::Point(int(std::floor(pointer.x())), int(std::floor(pointer.y()))));
++    m_outputName = output ? output->name : std::string();
+     updateGeometry();
+     m_view->setShown(true);
+     m_window->show();
+diff --git a/src/shell/launchpad/launchpad_window.h b/src/shell/launchpad/launchpad_window.h
+index f8f4d91..3f982bb 100644
+--- a/src/shell/launchpad/launchpad_window.h
++++ b/src/shell/launchpad/launchpad_window.h
+@@ -46,6 +46,8 @@ private:
+     std::unique_ptr<LaunchpadWallpaper> m_wallpaper;
+     std::unique_ptr<ShellWindow> m_window;
+     LaunchpadView *m_view = nullptr;
++    // The one it was last shown on; empty for the primary one.
++    std::string m_outputName;
+     std::vector<base::Subscription> m_subscriptions;
+     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+ };
+diff --git a/tests/shell/launchpad_window_test.cpp b/tests/shell/launchpad_window_test.cpp
+index 9d9eeb6..e7015be 100644
+--- a/tests/shell/launchpad_window_test.cpp
++++ b/tests/shell/launchpad_window_test.cpp
+@@ -38,6 +38,7 @@
+ #include "shell/shell_window.h"
+ #include "shell_test_util.h"
+ #include "temporary_directory.h"
++#include "test_displays.h"
+ #include "ui/bitmap.h"
+ #include "ui/embedded_window.h"
+ #include "ui/menu.h"
+@@ -1047,3 +1048,23 @@ TEST_F(LaunchpadWindowTest, AReorderInAFolderSlidesTheDisplacedCellsAsTheGridDoe
+     settle();
+     EXPECT_EQ((std::vector<std::string>{"app01", "app03", "app02", "app00"}), order());
+ }
++
++TEST_F(LaunchpadWindowTest, ItOpensOnTheOutputWithThePointer)
++{
++    const base::Rect side(1440, 0, 1000, 700);
++    test::TestDisplays displays(manager, input);
++    ASSERT_TRUE(displays.apply({{"A", kOutput}, {"B", side, 240}}));
++    open();
++    input.onPointerMotionAbsolute(at(clock += 20), {1900, 300});
++    launchpad().show();
++    wm::Window *window = launchpadWindow->window()->wmWindow();
++    ASSERT_NE(nullptr, window);
++    EXPECT_EQ(side, window->bounds());
++    EXPECT_EQ(2, launchpadWindow->window()->scale());
++    launchpad().hide();
++
++    input.onPointerMotionAbsolute(at(clock += 20), {300, 300});
++    launchpad().show();
++    ASSERT_NE(nullptr, launchpadWindow->window()->wmWindow());
++    EXPECT_EQ(kOutput, launchpadWindow->window()->wmWindow()->bounds());
++}
+diff --git a/tests/shell/shell_components_test.cpp b/tests/shell/shell_components_test.cpp
+index a36c26b..a8672b7 100644
+--- a/tests/shell/shell_components_test.cpp
++++ b/tests/shell/shell_components_test.cpp
+@@ -39,6 +39,7 @@
+ #include "shell/shell_window.h"
+ #include "shell_test_util.h"
+ #include "temporary_directory.h"
++#include "test_displays.h"
+ #include "ui/drag.h"
+ #include "ui/embedded_window.h"
+ #include "ui/menu.h"
+@@ -1862,3 +1863,114 @@ TEST_F(ShellComponentsTest, AClosedShellWindowLeavesTheSceneWithTheNextFrame)
+     scene.render(renderer);
+     EXPECT_EQ(before, surfaceContainer->children().size());
+ }
++
++class DockOutputsTest : public ShellComponentsTest
++{
++protected:
++    const base::Rect kSide {1440, 0, 1000, 700};
++    std::unique_ptr<test::TestDisplays> displays;
++    int clock = 1000;
++
++    void SetUp() override
++    {
++        ShellComponentsTest::SetUp();
++        displays = std::make_unique<test::TestDisplays>(manager, input);
++        ASSERT_TRUE(displays->apply({{"A", kOutput}, {"B", kSide, 240}}));
++    }
++
++    void TearDown() override
++    {
++        ShellComponentsTest::TearDown();
++        displays.reset();
++    }
++
++    void push(double x, double y, std::chrono::milliseconds duration)
++    {
++        const auto end = std::chrono::steady_clock::now() + duration;
++        while (std::chrono::steady_clock::now() < end) {
++            move(clock += 20, x, y);
++            test::runFor(std::chrono::milliseconds(20));
++        }
++        frame();
++    }
++
++    int bottomZone(const char *name) const
++    {
++        const shell::Shell::Output *output = shell->output(name);
++        return output->bounds.bottom() - shell->workArea(*output).bottom();
++    }
++};
++
++TEST_F(DockOutputsTest, TheDockComesToTheOutputWhoseEdgeIsPushed)
++{
++    auto *dock = openDock("[Dock]\nPinned=files, terminal\n");
++    ASSERT_NE(nullptr, dock->window()->wmWindow());
++    EXPECT_EQ("A", dock->window()->outputName());
++    EXPECT_GT(bottomZone("A"), 0);
++    EXPECT_EQ(0, bottomZone("B"));
++
++    // Passing by, or resting off the edge, is no push.
++    push(1900, 699, std::chrono::milliseconds(60));
++    push(1900, 650, std::chrono::milliseconds(300));
++    EXPECT_EQ("A", dock->window()->outputName());
++    // Nor is a touch of the edge again after a pause.
++    push(1900, 699, std::chrono::milliseconds(60));
++    test::runFor(std::chrono::milliseconds(300));
++    push(1900, 699, std::chrono::milliseconds(60));
++    EXPECT_EQ("A", dock->window()->outputName());
++
++    push(1900, 699, std::chrono::milliseconds(400));
++    ASSERT_EQ("B", dock->window()->outputName());
++    ASSERT_NE(nullptr, dock->window()->wmWindow());
++    const base::Rect panel = dock->primaryGeometry();
++    EXPECT_TRUE(kSide.contains(panel));
++    EXPECT_NEAR(kSide.x() + kSide.width() / 2.0, panel.x() + panel.width() / 2.0, 1);
++    EXPECT_EQ(2, dock->window()->scale());
++    EXPECT_EQ(0, bottomZone("A"));
++    EXPECT_GT(bottomZone("B"), 0);
++
++    push(700, 959, std::chrono::milliseconds(400));
++    EXPECT_EQ("A", dock->window()->outputName());
++    EXPECT_GT(bottomZone("A"), 0);
++    EXPECT_EQ(0, bottomZone("B"));
++}
++
++TEST_F(DockOutputsTest, TheDockGoesBackToThePrimaryOutputWhenItsOwnGoes)
++{
++    auto *dock = openDock("[Dock]\nPinned=files\n");
++    push(1900, 699, std::chrono::milliseconds(400));
++    ASSERT_EQ("B", dock->window()->outputName());
++
++    ASSERT_TRUE(displays->apply({{"A", kOutput}}));
++    frame();
++    EXPECT_EQ("A", dock->window()->outputName());
++    EXPECT_TRUE(kOutput.contains(dock->primaryGeometry()));
++    EXPECT_GT(bottomZone("A"), 0);
++
++    ASSERT_TRUE(displays->apply({{"A", kOutput}, {"B", kSide, 240}}));
++    frame();
++    EXPECT_EQ("A", dock->window()->outputName());
++    EXPECT_EQ(0, bottomZone("B"));
++}
++
++TEST_F(DockOutputsTest, AnEdgeWithAnOutputBeyondItCannotBePushed)
++{
++    // B now sits above C, so its bottom edge leads on.
++    ASSERT_TRUE(displays->apply({{"A", kOutput}, {"B", kSide}, {"C", {1440, 700, 1000, 600}}}));
++    auto *dock = openDock("[Dock]\nPinned=files\n");
++    push(1900, 699, std::chrono::milliseconds(400));
++    EXPECT_EQ("A", dock->window()->outputName());
++    push(1900, 1299, std::chrono::milliseconds(400));
++    EXPECT_EQ("C", dock->window()->outputName());
++}
++
++TEST_F(DockOutputsTest, ADockOnTheSideTakesAPushAtThatSide)
++{
++    auto *dock = openDock("[Dock]\nPinned=files\nDirection=2\n");
++    ASSERT_EQ(shell::DockSettings::Right, dock->dock().settings().direction());
++    push(1900, 699, std::chrono::milliseconds(400));
++    EXPECT_EQ("A", dock->window()->outputName());
++    push(2439, 300, std::chrono::milliseconds(400));
++    ASSERT_EQ("B", dock->window()->outputName());
++    EXPECT_EQ(kSide.right(), dock->window()->geometry().right());
++}
