@@ -1,0 +1,2881 @@
+Quick Look shows PDFs
+
+The space bar preview shows a PDF's pages in one column, scrolled, with the
+page in sight and their number, in a window that suits the first page. A
+protected or damaged PDF stays the card of any other file, with the reason.
+
+The file is read by cutefish-quicklook-pdf, a helper process of its own that
+draws the pages with the framework's PDFium into memory the file manager
+hands it. The file manager, which also draws the desktop, never parses the
+file and does not load PDFium; a helper that crashes or stalls leaves the
+card. The helper is killed when the preview closes or moves to another file.
+
+The helper is not trusted and never waited for: it is killed without
+waiting for its end, its own memory is limited and it is the first to go
+when memory runs out, its lines are short and few a turn, and a page it
+takes too long over is left empty while a new helper draws the others.
+Pages are kept within a budget of memory, and a very long page is drawn
+narrower. A file whose helper takes long is shown as the card of any other
+file meanwhile, and holding an arrow key starts no helper for the files
+passed by.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 54a9d0d..71ebd84 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -13,6 +13,7 @@ include(CTest)
+ 
+ find_package(CutefishToolkit REQUIRED)
+ find_package(CutefishFiles REQUIRED)
++find_package(CutefishPdf REQUIRED)
+ find_package(PkgConfig REQUIRED)
+ pkg_check_modules(ICU REQUIRED IMPORTED_TARGET icu-uc icu-i18n)
+ pkg_check_modules(LibCurl REQUIRED IMPORTED_TARGET libcurl>=7.85)
+@@ -163,10 +164,23 @@ add_library(fm-ui STATIC
+     src/desktop/desktopwindow.cpp
+     src/chooser/filechooser.cpp
+     src/preview/fontpreview.cpp
++    src/preview/helperprocess.cpp
++    src/preview/pdfdocument.cpp
++    src/preview/pdfview.cpp
+     src/preview/previewcontroller.cpp
+     src/preview/previewwindow.cpp
+ )
+ target_link_libraries(fm-ui PUBLIC fm-core PkgConfig::ICU PRIVATE PkgConfig::LibCurl)
++target_compile_definitions(fm-ui PRIVATE FM_QUICKLOOK_DIR="${CMAKE_INSTALL_FULL_LIBEXECDIR}")
++
++# ---------------------------------------------------------------------------
++# Quick Look's helpers: each reads one file for the preview in a process of
++# its own, so a file that crashes the code reading it does not take the file
++# manager and the desktop with it, and that code is loaded only when needed.
++# ---------------------------------------------------------------------------
++add_executable(cutefish-quicklook-pdf quicklook/pdf.cpp)
++target_link_libraries(cutefish-quicklook-pdf PRIVATE Cutefish::Pdf Cutefish::ToolkitBase)
++install(TARGETS cutefish-quicklook-pdf RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
+ 
+ add_executable(cutefish-filemanager
+     src/app/application.cpp
+diff --git a/po/de.po b/po/de.po
+index d0dbec9..b14c934 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1356,3 +1356,21 @@ msgstr "Dateimanager"
+ #: data/cutefish-filemanager.desktop
+ msgid "Browse and manage your files"
+ msgstr "Dateien durchsuchen und verwalten"
++
++#. TRANSLATORS: over a previewed PDF: the page in sight and how many the document has, such as "Page 3 of 12".
++#: src/preview/pdfview.cpp
++#, python-brace-format
++msgid "Page {page} of {count}"
++msgstr "Seite {page} von {count}"
++
++#: src/preview/previewcontroller.cpp
++msgid "This PDF is protected by a password."
++msgstr "Dieses PDF ist durch ein Passwort geschützt."
++
++#: src/preview/previewcontroller.cpp
++msgid "This PDF could not be read."
++msgstr "Dieses PDF konnte nicht gelesen werden."
++
++#: src/preview/previewcontroller.cpp
++msgid "This file could not be previewed."
++msgstr "Für diese Datei kann keine Vorschau angezeigt werden."
+diff --git a/quicklook/channel.h b/quicklook/channel.h
+new file mode 100644
+index 0000000..a0ae981
+--- /dev/null
++++ b/quicklook/channel.h
+@@ -0,0 +1,222 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "base/json.h"
++
++#include <cerrno>
++#include <cstdint>
++#include <cstring>
++#include <deque>
++#include <fcntl.h>
++#include <optional>
++#include <string>
++#include <sys/mman.h>
++#include <sys/prctl.h>
++#include <sys/resource.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <csignal>
++#include <utility>
++
++// A Quick Look helper's side of the socket to the file manager, which it
++// inherits as descriptor 3. Messages are JSON objects, one a line. The file
++// manager sends the memory a helper draws into as a descriptor with the
++// message that names its size.
++namespace quicklook {
++
++inline constexpr int kSocket = 3;
++// Pixels a side: more is a mistake of the caller's, not a picture.
++inline constexpr int kMaximumExtent = 16384;
++inline constexpr int64_t kMaximumPixels = 64 * 1024 * 1024;
++
++// The helper reads a file nobody checked. It ends with the file manager, gains
++// no rights, leaves no core file, and a file that makes it take memory
++// without end costs the helper, not the session: its own memory, which is
++// the heap and the stacks and not what it shares with the file manager or
++// the graphics card, is limited to `memory` bytes, and when the machine runs
++// out it is the first to go.
++inline void confine(rlim_t memory)
++{
++    ::prctl(PR_SET_PDEATHSIG, SIGKILL);
++    ::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
++    const rlimit none {0, 0};
++    ::setrlimit(RLIMIT_CORE, &none);
++    const rlimit most {memory, memory};
++    ::setrlimit(RLIMIT_DATA, &most);
++    const int score = ::open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
++    if (score >= 0) {
++        [[maybe_unused]] const ssize_t written = ::write(score, "1000", 4);
++        ::close(score);
++    }
++    ::signal(SIGPIPE, SIG_IGN);
++    // The file manager went between its fork and the first line above: the
++    // parent now is whoever collects orphans, which under systemd is not
++    // process 1. The socket names the process that made it.
++    ucred maker {};
++    socklen_t size = sizeof(maker);
++    if (::getsockopt(kSocket, SOL_SOCKET, SO_PEERCRED, &maker, &size) == 0 && maker.pid > 0
++        && maker.pid != ::getppid())
++        ::_exit(0);
++}
++
++struct Message
++{
++    cutefish::base::json::Value value;
++    // The descriptor that came with it, the receiver's to close; -1 for none.
++    int fd = -1;
++};
++
++class Channel
++{
++public:
++    explicit Channel(int fd = kSocket) : m_fd(fd) {}
++
++    int fd() const { return m_fd; }
++
++    // Blocks until the line is written; false when the file manager is gone.
++    bool send(const cutefish::base::json::Value& message)
++    {
++        const std::string line = message.serialize() + '\n';
++        size_t written = 0;
++        while (written < line.size()) {
++            const ssize_t count = ::send(m_fd, line.data() + written, line.size() - written, MSG_NOSIGNAL);
++            if (count < 0 && errno == EINTR)
++                continue;
++            if (count <= 0)
++                return false;
++            written += size_t(count);
++        }
++        return true;
++    }
++
++    // Reads what the socket has, waiting for some when `wait`; false when the
++    // file manager closed it or sent what is no message.
++    bool receive(bool wait)
++    {
++        for (;;) {
++            char data[4096];
++            alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int) * 4)];
++            iovec part {data, sizeof(data)};
++            msghdr header {};
++            header.msg_iov = &part;
++            header.msg_iovlen = 1;
++            header.msg_control = control;
++            header.msg_controllen = sizeof(control);
++            const ssize_t count = ::recvmsg(m_fd, &header, MSG_CMSG_CLOEXEC | (wait ? 0 : MSG_DONTWAIT));
++            if (count < 0 && errno == EINTR)
++                continue;
++            if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
++                return true;
++            if (count <= 0)
++                return false;
++            for (cmsghdr* entry = CMSG_FIRSTHDR(&header); entry; entry = CMSG_NXTHDR(&header, entry)) {
++                if (entry->cmsg_level != SOL_SOCKET || entry->cmsg_type != SCM_RIGHTS)
++                    continue;
++                const size_t descriptors = (entry->cmsg_len - CMSG_LEN(0)) / sizeof(int);
++                for (size_t i = 0; i < descriptors; ++i) {
++                    int fd = -1;
++                    std::memcpy(&fd, CMSG_DATA(entry) + i * sizeof(int), sizeof(int));
++                    m_descriptors.push_back(fd);
++                }
++            }
++            m_input.append(data, size_t(count));
++            return m_input.size() <= kMaximumLine;
++        }
++    }
++
++    // The next whole message received. One whose "fd" member is true takes
++    // the descriptor sent with it.
++    std::optional<Message> next()
++    {
++        const size_t end = m_input.find('\n');
++        if (end == std::string::npos)
++            return std::nullopt;
++        std::optional<cutefish::base::json::Value> value =
++                cutefish::base::json::Value::parse(std::string_view(m_input).substr(0, end));
++        m_input.erase(0, end + 1);
++        Message message;
++        if (value && value->isObject())
++            message.value = std::move(*value);
++        if (message.value["fd"].toBool() && !m_descriptors.empty()) {
++            message.fd = m_descriptors.front();
++            m_descriptors.pop_front();
++        }
++        return message;
++    }
++
++private:
++    static constexpr size_t kMaximumLine = 64 * 1024;
++
++    int m_fd;
++    std::string m_input;
++    std::deque<int> m_descriptors;
++};
++
++// The file manager's memory for width x height pixels of 32 bits, mapped to
++// write; null when the descriptor is not that. Closes the descriptor.
++class Pixels
++{
++public:
++    Pixels() = default;
++    Pixels(int fd, int width, int height)
++    {
++        struct stat st {};
++        const bool sane = fd >= 0 && width > 0 && height > 0 && width <= kMaximumExtent && height <= kMaximumExtent
++                && int64_t(width) * height <= kMaximumPixels && ::fstat(fd, &st) == 0
++                && st.st_size >= off_t(int64_t(width) * height * 4);
++        if (sane) {
++            const size_t size = size_t(width) * size_t(height) * 4;
++            void* memory = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++            if (memory != MAP_FAILED) {
++                m_pixels = static_cast<uint32_t*>(memory);
++                m_size = size;
++                m_width = width;
++                m_height = height;
++            }
++        }
++        if (fd >= 0)
++            ::close(fd);
++    }
++    ~Pixels() { reset(); }
++
++    Pixels(const Pixels&) = delete;
++    Pixels& operator=(const Pixels&) = delete;
++    Pixels(Pixels&& other) noexcept { *this = std::move(other); }
++    Pixels& operator=(Pixels&& other) noexcept
++    {
++        if (this != &other) {
++            reset();
++            m_pixels = std::exchange(other.m_pixels, nullptr);
++            m_size = std::exchange(other.m_size, 0);
++            m_width = std::exchange(other.m_width, 0);
++            m_height = std::exchange(other.m_height, 0);
++        }
++        return *this;
++    }
++
++    bool isNull() const { return !m_pixels; }
++    int width() const { return m_width; }
++    int height() const { return m_height; }
++    uint32_t* data() const { return m_pixels; }
++
++    void reset()
++    {
++        if (m_pixels)
++            ::munmap(m_pixels, m_size);
++        m_pixels = nullptr;
++        m_size = 0;
++        m_width = m_height = 0;
++    }
++
++private:
++    uint32_t* m_pixels = nullptr;
++    size_t m_size = 0;
++    int m_width = 0;
++    int m_height = 0;
++};
++
++} // namespace quicklook
+diff --git a/quicklook/pdf.cpp b/quicklook/pdf.cpp
+new file mode 100644
+index 0000000..1d6ca2b
+--- /dev/null
++++ b/quicklook/pdf.cpp
+@@ -0,0 +1,126 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++// cutefish-quicklook-pdf <file>: reads a PDF for the file manager's Quick
++// Look and draws the pages it asks for into the memory it hands over.
++//
++//   to the file manager   {"event":"pages","sizes":[[width,height,count],...]}  as often as needed
++//                         {"event":"opened"}
++//                         {"event":"failed","reason":"protected"|"unreadable"}
++//                         {"event":"rendered","page":n,"ok":true}
++//   from it               {"op":"render","page":n,"width":w,"height":h,"fd":true}
++//
++// Page sizes are in points, runs of equal pages as one entry.
++
++#include "channel.h"
++
++#include "cutefish/pdf/document.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++#include <vector>
++
++using namespace cutefish;
++using base::json::Value;
++
++namespace {
++
++// Three numbers of up to some twenty characters each: well under a line's length.
++constexpr size_t kRunsALine = 48;
++
++bool usable(const base::SizeF& size)
++{
++    return std::isfinite(size.width()) && std::isfinite(size.height()) && size.width() >= 1 && size.height() >= 1
++            && size.width() <= 100000 && size.height() <= 100000;
++}
++
++bool render(const pdf::Document& document, const std::vector<base::SizeF>& sizes, int page, quicklook::Pixels& pixels)
++{
++    if (pixels.isNull() || page < 0 || size_t(page) >= sizes.size())
++        return false;
++    const int width = pixels.width();
++    const int height = pixels.height();
++    const double scale = width / sizes[size_t(page)].width();
++    const pdf::Bitmap bitmap = document.render(page, scale, {0, 0, width, height});
++    if (bitmap.isNull() || bitmap.width <= 0 || bitmap.height <= 0)
++        return false;
++    // Rounded here and there, the page may be a row or column off: white past it.
++    std::fill(pixels.data(), pixels.data() + size_t(width) * size_t(height), 0xffffffffu);
++    const int columns = std::min(width, bitmap.width);
++    const int rows = std::min(height, bitmap.height);
++    for (int y = 0; y < rows; ++y) {
++        std::memcpy(pixels.data() + size_t(y) * size_t(width), bitmap.pixels.data() + size_t(y) * size_t(bitmap.width),
++                    size_t(columns) * 4);
++    }
++    return true;
++}
++
++} // namespace
++
++int main(int argc, char** argv)
++{
++    // Far more than a document's pages take, the largest drawn among them.
++    quicklook::confine(rlim_t(2) << 30);
++    if (argc != 2)
++        return 2;
++    quicklook::Channel channel;
++
++    pdf::Document::Opening opening = pdf::Document::open(argv[1]);
++    std::vector<base::SizeF> sizes;
++    if (opening.document)
++        sizes = opening.document->pageSizes();
++    if (!sizes.empty() && !usable(sizes.front()))
++        sizes.clear();
++    if (sizes.empty()) {
++        const bool locked = opening.status == pdf::Document::Status::PasswordRequired
++                || opening.status == pdf::Document::Status::PasswordWrong;
++        channel.send(Value::object({{"event", "failed"}, {"reason", locked ? "protected" : "unreadable"}}));
++        return 0;
++    }
++    // More than a person scrolls through, and than the file manager takes.
++    if (sizes.size() > 100000)
++        sizes.resize(100000);
++    // A page without a size is shown as large as the one before it.
++    for (size_t i = 1; i < sizes.size(); ++i) {
++        if (!usable(sizes[i]))
++            sizes[i] = sizes[i - 1];
++    }
++
++    // The sizes as runs of equal pages, a few to a line: a line stays short
++    // however many pages of however many sizes there are.
++    Value::Array runs;
++    const auto sendRuns = [&] {
++        const bool sent = channel.send(Value::object({{"event", "pages"}, {"sizes", Value(std::move(runs))}}));
++        runs = {};
++        return sent;
++    };
++    for (size_t i = 0; i < sizes.size();) {
++        size_t end = i + 1;
++        while (end < sizes.size() && sizes[end] == sizes[i])
++            ++end;
++        runs.push_back(Value(Value::Array {Value(sizes[i].width()), Value(sizes[i].height()), Value(int64_t(end - i))}));
++        i = end;
++        if (runs.size() == kRunsALine && !sendRuns())
++            return 0;
++    }
++    if (!runs.empty() && !sendRuns())
++        return 0;
++    if (!channel.send(Value::object({{"event", "opened"}})))
++        return 0;
++
++    while (channel.receive(true)) {
++        while (std::optional<quicklook::Message> message = channel.next()) {
++            const Value& value = message->value;
++            const int page = int(value["page"].toInt(-1));
++            quicklook::Pixels pixels(message->fd, int(value["width"].toInt()), int(value["height"].toInt()));
++            if (value["op"].toString() != "render")
++                continue;
++            const bool ok = render(*opening.document, sizes, page, pixels);
++            pixels.reset();
++            if (!channel.send(Value::object({{"event", "rendered"}, {"page", page}, {"ok", ok}})))
++                return 0;
++        }
++    }
++    return 0;
++}
+diff --git a/src/preview/helperprocess.cpp b/src/preview/helperprocess.cpp
+new file mode 100644
+index 0000000..b76ae06
+--- /dev/null
++++ b/src/preview/helperprocess.cpp
+@@ -0,0 +1,400 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "preview/helperprocess.h"
++
++#include "base/event_loop.h"
++#include "base/process.h"
++
++#include <cerrno>
++#include <fcntl.h>
++#include <sys/epoll.h>
++#include <sys/mman.h>
++#include <sys/socket.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <cstring>
++#include <optional>
++#include <utility>
++
++namespace fm {
++
++using cutefish::base::json::Value;
++
++#ifndef FM_QUICKLOOK_DIR
++#define FM_QUICKLOOK_DIR "/usr/libexec"
++#endif
++
++// A helper has no reason to leave this much unread.
++static constexpr size_t kMaximumQueued = 1024 * 1024;
++
++// Helpers killed and not gone yet. A process that sleeps in the kernel, on a
++// mount whose server is gone or a stick that fails, dies only when that call
++// returns, and ~Process waits for it: so each stays here until the loop
++// reports its end. The list is never destroyed. When the file manager quits,
++// what is left on it was killed already and is collected by the system.
++static std::vector<std::unique_ptr<cutefish::base::Process>>& killedHelpers()
++{
++    static auto* const helpers = new std::vector<std::unique_ptr<cutefish::base::Process>>;
++    return *helpers;
++}
++
++size_t killedHelperCount()
++{
++    return killedHelpers().size();
++}
++
++static std::string& helperDirectory()
++{
++    static std::string directory = FM_QUICKLOOK_DIR;
++    return directory;
++}
++
++std::string previewHelperDirectory()
++{
++    return helperDirectory();
++}
++
++void setPreviewHelperDirectory(std::string directory)
++{
++    helperDirectory() = std::move(directory);
++}
++
++SharedPixels::SharedPixels(int width, int height)
++{
++    if (width <= 0 || height <= 0 || width > kMaximumExtent || height > kMaximumExtent
++        || int64_t(width) * height > kMaximumPixels)
++        return;
++    const size_t size = size_t(width) * size_t(height) * 4;
++    const int fd = ::memfd_create("quick-look", MFD_CLOEXEC | MFD_ALLOW_SEALING);
++    if (fd < 0)
++        return;
++    // Sealed: a helper can write the pixels, and neither shrink nor grow the memory.
++    if (::ftruncate(fd, off_t(size)) != 0 || ::fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) != 0) {
++        ::close(fd);
++        return;
++    }
++    void* memory = ::mmap(nullptr, size, PROT_READ, MAP_SHARED, fd, 0);
++    if (memory == MAP_FAILED) {
++        ::close(fd);
++        return;
++    }
++    m_fd = fd;
++    m_width = width;
++    m_height = height;
++    m_pixels = static_cast<const uint32_t*>(memory);
++}
++
++SharedPixels::~SharedPixels()
++{
++    reset();
++}
++
++SharedPixels::SharedPixels(SharedPixels&& other) noexcept
++{
++    *this = std::move(other);
++}
++
++SharedPixels& SharedPixels::operator=(SharedPixels&& other) noexcept
++{
++    if (this != &other) {
++        reset();
++        m_fd = std::exchange(other.m_fd, -1);
++        m_width = std::exchange(other.m_width, 0);
++        m_height = std::exchange(other.m_height, 0);
++        m_pixels = std::exchange(other.m_pixels, nullptr);
++    }
++    return *this;
++}
++
++void SharedPixels::reset()
++{
++    if (m_pixels)
++        ::munmap(const_cast<uint32_t*>(m_pixels), size_t(m_width) * size_t(m_height) * 4);
++    if (m_fd >= 0)
++        ::close(m_fd);
++    m_pixels = nullptr;
++    m_fd = -1;
++    m_width = m_height = 0;
++}
++
++std::vector<uint32_t> SharedPixels::opaqueCopy() const
++{
++    const size_t count = size_t(m_width) * size_t(m_height);
++    std::vector<uint32_t> copy(count);
++    for (size_t i = 0; i < count; ++i)
++        copy[i] = m_pixels[i] | 0xff000000u;
++    return copy;
++}
++
++HelperProcess::HelperProcess()
++    : m_loop(cutefish::base::EventLoop::current())
++{
++}
++
++HelperProcess::~HelperProcess()
++{
++    *m_alive = false;
++    stop();
++}
++
++bool HelperProcess::start(const std::string& name, const std::vector<std::string>& arguments)
++{
++    stop();
++    if (!m_loop)
++        return false;
++    int sockets[2];
++    if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, sockets) != 0)
++        return false;
++    // The helper's end blocks: it has nothing else to wait for.
++    ::fcntl(sockets[1], F_SETFL, ::fcntl(sockets[1], F_GETFL) & ~O_NONBLOCK);
++
++    m_process = std::make_unique<cutefish::base::Process>(m_loop);
++    m_process->setInheritedFd(sockets[1]);
++    m_process->setOutputForwarded(true);
++    m_process->setOomProtectionDropped(true);
++    // Not from inside the process's own callback: fail() destroys it.
++    m_process->onFinished = [this, alive = m_alive](int, bool) {
++        m_loop->post([this, alive] {
++            if (*alive && m_process && !m_process->isRunning())
++                fail();
++        });
++    };
++    const bool started = m_process->start(helperDirectory() + '/' + name, arguments);
++    ::close(sockets[1]);
++    if (!started) {
++        ::close(sockets[0]);
++        m_process.reset();
++        return false;
++    }
++    m_socket = sockets[0];
++    m_watch = m_loop->watch(m_socket, EPOLLIN, [this](uint32_t events) { socketReady(events); });
++    return true;
++}
++
++bool HelperProcess::isRunning() const
++{
++    return m_process && m_process->isRunning() && m_socket >= 0;
++}
++
++pid_t HelperProcess::pid() const
++{
++    return m_process ? m_process->pid() : -1;
++}
++
++void HelperProcess::closeSocket()
++{
++    if (m_watch)
++        m_loop->unwatch(m_watch);
++    m_watch = 0;
++    m_watchesOutput = false;
++    if (m_socket >= 0)
++        ::close(m_socket);
++    m_socket = -1;
++    for (Output& output : m_output) {
++        if (output.fd >= 0)
++            ::close(output.fd);
++    }
++    m_output.clear();
++    m_outputSize = 0;
++    m_input.clear();
++    m_closed = false;
++    m_handlingLater = false;
++    m_counted = 0;
++    ++m_run;
++}
++
++void HelperProcess::stop()
++{
++    closeSocket();
++    std::unique_ptr<cutefish::base::Process> process = std::move(m_process);
++    if (!process)
++        return;
++    process->onFinished = nullptr;
++    if (!process->isRunning())
++        return;
++    // Killed now, collected when it is gone; see killedHelpers().
++    cutefish::base::Process* const helper = process.get();
++    cutefish::base::EventLoop* const loop = m_loop;
++    process->onFinished = [helper, loop](int, bool) {
++        // Not from inside the process's own callback.
++        loop->post([helper] {
++            std::erase_if(killedHelpers(), [helper](const auto& entry) { return entry.get() == helper; });
++        });
++    };
++    process->kill();
++    killedHelpers().push_back(std::move(process));
++}
++
++void HelperProcess::fail()
++{
++    if (!m_process && m_socket < 0)
++        return;
++    stop();
++    if (onStopped) {
++        // A copy: the handler may destroy this object.
++        const std::function<void()> stopped = onStopped;
++        stopped();
++    }
++}
++
++void HelperProcess::send(Value message, int fd)
++{
++    if (m_socket < 0)
++        return;
++    Output output;
++    if (fd >= 0) {
++        output.fd = ::fcntl(fd, F_DUPFD_CLOEXEC, 0);
++        if (output.fd < 0) {
++            failLater();
++            return;
++        }
++        message.insert("fd", true);
++    }
++    output.bytes = message.serialize() + '\n';
++    m_outputSize += output.bytes.size();
++    m_output.push_back(std::move(output));
++    // A helper that stopped reading is of no use.
++    if (!flush() || m_outputSize > kMaximumQueued)
++        failLater();
++}
++
++// From send(): its callers are in the middle of their own work, and
++// onStopped is free to take the views they belong to apart.
++void HelperProcess::failLater()
++{
++    m_loop->post([this, alive = m_alive] {
++        if (*alive)
++            fail();
++    });
++}
++
++// False when the socket is broken.
++bool HelperProcess::flush()
++{
++    while (!m_output.empty()) {
++        Output& output = m_output.front();
++        iovec part {output.bytes.data() + output.written, output.bytes.size() - output.written};
++        msghdr header {};
++        header.msg_iov = &part;
++        header.msg_iovlen = 1;
++        alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))] = {};
++        if (output.fd >= 0) {
++            header.msg_control = control;
++            header.msg_controllen = sizeof(control);
++            cmsghdr* entry = CMSG_FIRSTHDR(&header);
++            entry->cmsg_level = SOL_SOCKET;
++            entry->cmsg_type = SCM_RIGHTS;
++            entry->cmsg_len = CMSG_LEN(sizeof(int));
++            std::memcpy(CMSG_DATA(entry), &output.fd, sizeof(int));
++        }
++        const ssize_t count = ::sendmsg(m_socket, &header, MSG_NOSIGNAL | MSG_DONTWAIT);
++        if (count < 0 && errno == EINTR)
++            continue;
++        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
++            break;
++        if (count < 0)
++            return false;
++        if (output.fd >= 0) {
++            ::close(output.fd);
++            output.fd = -1;
++        }
++        output.written += size_t(count);
++        m_outputSize -= size_t(count);
++        if (output.written == output.bytes.size())
++            m_output.pop_front();
++    }
++    const bool pending = !m_output.empty();
++    if (pending != m_watchesOutput && m_watch) {
++        m_watchesOutput = pending;
++        m_loop->setWatchEvents(m_watch, pending ? EPOLLIN | EPOLLOUT : EPOLLIN);
++    }
++    return true;
++}
++
++void HelperProcess::socketReady(uint32_t events)
++{
++    if ((events & EPOLLOUT) && !flush()) {
++        fail();
++        return;
++    }
++    if (!(events & (EPOLLIN | EPOLLHUP | EPOLLERR)))
++        return;
++    // What was read is handled first: no more is taken in than is worked off.
++    if (m_input.find('\n') == std::string::npos)
++        readInput();
++    handleInput();
++}
++
++// One read a turn; the loop comes back while the socket has more.
++void HelperProcess::readInput()
++{
++    // read(), not recvmsg(): descriptors a helper sends are dropped by the kernel.
++    char data[kMaximumLine];
++    ssize_t count;
++    do {
++        count = ::read(m_socket, data, sizeof(data));
++    } while (count < 0 && errno == EINTR);
++    if (count > 0) {
++        m_input.append(data, size_t(count));
++    } else if (count == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
++        // Nothing more comes, and the loop need not say so again and again.
++        m_closed = true;
++        if (m_watch)
++            m_loop->unwatch(m_watch);
++        m_watch = 0;
++        m_watchesOutput = false;
++    }
++}
++
++// A few lines a turn: a helper that floods them slows nothing but itself.
++void HelperProcess::handleInput()
++{
++    const std::shared_ptr<bool> alive = m_alive;
++    size_t start = 0;
++    for (int handled = 0; handled < kMessagesATurn; ++handled) {
++        const size_t end = m_input.find('\n', start);
++        if (end == std::string::npos)
++            break;
++        const auto now = std::chrono::steady_clock::now();
++        if (m_counted == 0 || now - m_countedFrom > std::chrono::seconds(1)) {
++            m_countedFrom = now;
++            m_counted = 0;
++        }
++        std::optional<Value> message;
++        if (end - start <= kMaximumLine && ++m_counted <= kMaximumMessagesASecond)
++            message = Value::parse(std::string_view(m_input).substr(start, end - start));
++        start = end + 1;
++        if (!message || !message->isObject()) {
++            fail();
++            return;
++        }
++        if (onMessage) {
++            const std::function<void(const Value&)> handler = onMessage;
++            const uint64_t run = m_run;
++            handler(*message);
++            // The handler stopped the helper, or destroyed this object.
++            if (!*alive || m_socket < 0 || run != m_run)
++                return;
++        }
++    }
++    m_input.erase(0, start);
++    if (m_input.find('\n') != std::string::npos) {
++        // The rest after the loop has seen to everything else.
++        if (!m_handlingLater) {
++            m_handlingLater = true;
++            m_loop->post([this, alive, run = m_run] {
++                if (!*alive || run != m_run || m_socket < 0)
++                    return;
++                m_handlingLater = false;
++                handleInput();
++            });
++        }
++        return;
++    }
++    if (m_closed || m_input.size() > kMaximumLine)
++        fail();
++}
++
++} // namespace fm
+diff --git a/src/preview/helperprocess.h b/src/preview/helperprocess.h
+new file mode 100644
+index 0000000..6332b83
+--- /dev/null
++++ b/src/preview/helperprocess.h
+@@ -0,0 +1,146 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "core/common.h"
++
++#include "base/json.h"
++
++#include <chrono>
++#include <cstdint>
++#include <deque>
++#include <functional>
++#include <memory>
++#include <string>
++#include <sys/types.h>
++#include <vector>
++
++namespace cutefish::base {
++class EventLoop;
++class Process;
++}
++
++namespace fm {
++
++// Where Quick Look's helper programs are installed; tests name the build tree.
++std::string previewHelperDirectory();
++void setPreviewHelperDirectory(std::string directory);
++// Helpers that were killed and are not gone yet; for the tests.
++size_t killedHelperCount();
++
++// Memory for width x height pixels of 32 bits that a helper draws into and
++// this process reads. It is made, sized and sealed here, so that nothing a
++// helper does to its descriptor can take the pages away under a read.
++class SharedPixels
++{
++public:
++    // Pixels a side and in all: what is larger is not asked of a helper.
++    static constexpr int kMaximumExtent = 16384;
++    static constexpr int64_t kMaximumPixels = 64 * 1024 * 1024;
++
++    SharedPixels() = default;
++    // Null when the size is out of bounds or there is no memory.
++    SharedPixels(int width, int height);
++    ~SharedPixels();
++
++    SharedPixels(const SharedPixels&) = delete;
++    SharedPixels& operator=(const SharedPixels&) = delete;
++    SharedPixels(SharedPixels&& other) noexcept;
++    SharedPixels& operator=(SharedPixels&& other) noexcept;
++
++    bool isNull() const { return !m_pixels; }
++    int width() const { return m_width; }
++    int height() const { return m_height; }
++    // For HelperProcess::send().
++    int fd() const { return m_fd; }
++    const uint32_t* pixels() const { return m_pixels; }
++    // A copy of the pixels as they are now, every one opaque.
++    std::vector<uint32_t> opaqueCopy() const;
++
++private:
++    void reset();
++
++    int m_fd = -1;
++    int m_width = 0;
++    int m_height = 0;
++    const uint32_t* m_pixels = nullptr;
++};
++
++// A program that reads a file for Quick Look in a process of its own: a file
++// that crashes or stalls the code reading it takes the helper down, not the
++// file manager and the desktop it draws. The two talk in JSON objects, one a
++// short line, over a socket pair. Nothing here waits for the helper, not even
++// for its end: a helper that hangs in the kernel on a dead mount is killed
++// and collected whenever it goes.
++class HelperProcess
++{
++public:
++    // A line a helper sends is no longer than this, and it sends no more
++    // lines a second: what goes past either is not a helper's voice.
++    static constexpr size_t kMaximumLine = 4096;
++    static constexpr int kMaximumMessagesASecond = 4000;
++    // Lines handled before the loop sees to the windows again.
++    static constexpr int kMessagesATurn = 32;
++
++    HelperProcess();
++    // Kills the helper.
++    ~HelperProcess();
++
++    HelperProcess(const HelperProcess&) = delete;
++    HelperProcess& operator=(const HelperProcess&) = delete;
++
++    // `name` is a program of previewHelperDirectory(). False when it cannot be started.
++    bool start(const std::string& name, const std::vector<std::string>& arguments);
++    bool isRunning() const;
++    pid_t pid() const;
++
++    // Queued. With a descriptor the message gets the member "fd": true, and
++    // the helper the descriptor, which stays the caller's. A helper that is
++    // gone is reported by onStopped later, never from inside this call.
++    void send(cutefish::base::json::Value message, int fd = -1);
++    // Kills the helper and returns without waiting for it to be gone;
++    // nothing of it is heard after, and onStopped does not follow.
++    void stop();
++
++    // Each may destroy the object.
++    std::function<void(const cutefish::base::json::Value& message)> onMessage;
++    // The helper ended, crashed, or sent or took what the protocol does not have.
++    std::function<void()> onStopped;
++
++private:
++    struct Output
++    {
++        std::string bytes;
++        size_t written = 0;
++        // A duplicate, sent with the first byte.
++        int fd = -1;
++    };
++
++    void socketReady(uint32_t events);
++    void readInput();
++    void handleInput();
++    bool flush();
++    void fail();
++    void failLater();
++    void closeSocket();
++
++    cutefish::base::EventLoop* m_loop;
++    std::unique_ptr<cutefish::base::Process> m_process;
++    int m_socket = -1;
++    int m_watch = 0;
++    bool m_watchesOutput = false;
++    std::string m_input;
++    // The helper's end is closed: what was read is all there is.
++    bool m_closed = false;
++    bool m_handlingLater = false;
++    // Counts the helpers this object ran, for what was posted for an earlier one.
++    uint64_t m_run = 0;
++    std::chrono::steady_clock::time_point m_countedFrom;
++    int m_counted = 0;
++    std::deque<Output> m_output;
++    size_t m_outputSize = 0;
++    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
++};
++
++} // namespace fm
+diff --git a/src/preview/pdfdocument.cpp b/src/preview/pdfdocument.cpp
+new file mode 100644
+index 0000000..b0534af
+--- /dev/null
++++ b/src/preview/pdfdocument.cpp
+@@ -0,0 +1,213 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "preview/pdfdocument.h"
++
++#include "base/event_loop.h"
++
++#include <algorithm>
++#include <chrono>
++#include <cmath>
++#include <utility>
++
++namespace fm {
++
++using base::json::Value;
++
++// More pages than a person scrolls through; the helper shows no more of a document.
++static constexpr size_t kMaximumPages = 100000;
++// A helper that says nothing for this long has stalled on the file.
++static std::chrono::milliseconds s_patience = std::chrono::seconds(15);
++// So often a page that takes too long costs only itself: the helper is
++// started again for the others. After that the document is given up.
++static constexpr int kMaximumRestarts = 2;
++
++void PdfDocument::setPatience(std::chrono::milliseconds patience)
++{
++    s_patience = patience;
++}
++
++PdfDocument::PdfDocument(const std::string& path)
++    : m_path(path)
++{
++    m_helper.onMessage = [this](const Value& message) { handle(message); };
++    m_helper.onStopped = [this] { fail(Failure::Stopped); };
++    m_patience.setSingleShot(true);
++    m_patience.setInterval(s_patience);
++    m_patience.onTimeout = [this] { timedOut(); };
++    if (!launch()) {
++        if (base::EventLoop* loop = base::EventLoop::current()) {
++            // Not from the constructor: nobody listens yet.
++            loop->post([weak = weakPtr()] {
++                if (weak)
++                    weak->fail(Failure::Stopped);
++            });
++        }
++    }
++}
++
++bool PdfDocument::launch()
++{
++    m_incoming.clear();
++    if (!m_helper.start("cutefish-quicklook-pdf", {m_path}))
++        return false;
++    m_patience.start();
++    return true;
++}
++
++// The helper said nothing for too long. While it opens the file that is the
++// end of the preview. Over one page it is the end of that page: the pages
++// drawn stay, and a new helper draws the others.
++void PdfDocument::timedOut()
++{
++    if (m_state != State::Opened || m_rendering < 0 || m_restarts >= kMaximumRestarts) {
++        fail(Failure::Stopped);
++        return;
++    }
++    ++m_restarts;
++    const int page = std::exchange(m_rendering, -1);
++    const int width = m_pixels.width();
++    m_pixels = {};
++    m_helper.stop();
++    m_reopening = true;
++    if (!launch()) {
++        fail(Failure::Stopped);
++        return;
++    }
++    rendered.emit(page, width, ui::RasterImage());
++}
++
++PdfDocument::~PdfDocument() = default;
++
++void PdfDocument::stop()
++{
++    m_patience.stop();
++    m_helper.stop();
++    m_rendering = -1;
++    m_reopening = false;
++    m_incoming = {};
++    m_pixels = {};
++}
++
++void PdfDocument::fail(Failure failure)
++{
++    if (m_state == State::Failed)
++        return;
++    stop();
++    m_state = State::Failed;
++    m_failure = failure;
++    failed.emit();
++}
++
++int PdfDocument::heightFor(int page, int width) const
++{
++    if (page < 0 || page >= pageCount() || width <= 0)
++        return 0;
++    const ui::SizeF size = m_pages[size_t(page)];
++    // Sizes are between 1 and 100000: this is far from overflowing.
++    return std::max(1, int(std::lround(width * size.height / size.width)));
++}
++
++int PdfDocument::fittingWidth(int page, int width, int64_t maximumPixels) const
++{
++    if (page < 0 || page >= pageCount() || width <= 0)
++        return 0;
++    maximumPixels = std::clamp<int64_t>(maximumPixels, 1, SharedPixels::kMaximumPixels);
++    const ui::SizeF size = m_pages[size_t(page)];
++    const double tall = size.height / size.width;
++    const double extent = SharedPixels::kMaximumExtent;
++    const double most = std::min({double(width), extent, extent / tall, std::sqrt(double(maximumPixels) / tall)});
++    int fitting = int(std::floor(most));
++    // Rounding the height may take it a pixel over.
++    while (fitting > 0 && (heightFor(page, fitting) > SharedPixels::kMaximumExtent
++                           || int64_t(fitting) * heightFor(page, fitting) > maximumPixels))
++        --fitting;
++    return std::max(0, fitting);
++}
++
++bool PdfDocument::render(int page, int width)
++{
++    if (m_state != State::Opened || isRendering())
++        return false;
++    const int height = heightFor(page, width);
++    if (height <= 0)
++        return false;
++    SharedPixels pixels(width, height);
++    if (pixels.isNull())
++        return false;
++    m_pixels = std::move(pixels);
++    m_rendering = page;
++    m_patience.start();
++    m_helper.send(Value::object({{"op", "render"}, {"page", page}, {"width", width}, {"height", height}}),
++                  m_pixels.fd());
++    return true;
++}
++
++// Sizes the helper sends, added to those it sent before. False for what is
++// no page: the helper leaves such out, so this is not its voice.
++bool PdfDocument::takePages(const Value& sizes)
++{
++    for (const Value& run : sizes.toArray()) {
++        const double width = run[0].toDouble();
++        const double height = run[1].toDouble();
++        const int64_t count = run[2].toInt();
++        const bool sane = std::isfinite(width) && std::isfinite(height) && width >= 1 && height >= 1
++                && width <= 100000 && height <= 100000 && count >= 1
++                && count <= int64_t(kMaximumPages - m_incoming.size());
++        if (!sane)
++            return false;
++        m_incoming.insert(m_incoming.end(), size_t(count), ui::SizeF {width, height});
++    }
++    return true;
++}
++
++void PdfDocument::handle(const Value& message)
++{
++    const std::string event = message["event"].toString();
++    const bool opening = m_state == State::Opening || m_reopening;
++    if (opening && event == "pages") {
++        if (!takePages(message["sizes"]))
++            fail(Failure::Stopped);
++    } else if (m_state == State::Opening && event == "opened") {
++        if (m_incoming.empty()) {
++            fail(Failure::Stopped);
++            return;
++        }
++        m_patience.stop();
++        m_pages = std::move(m_incoming);
++        m_incoming = {};
++        m_state = State::Opened;
++        opened.emit();
++    } else if (m_reopening && event == "opened") {
++        // The same file, read again: anything else and the pages shown are of another.
++        const bool same = m_incoming.size() == m_pages.size()
++                && std::equal(m_incoming.begin(), m_incoming.end(), m_pages.begin(),
++                              [](const ui::SizeF& a, const ui::SizeF& b) {
++                                  return a.width == b.width && a.height == b.height;
++                              });
++        m_incoming = {};
++        if (!same) {
++            fail(Failure::Stopped);
++            return;
++        }
++        m_patience.stop();
++        m_reopening = false;
++        resumed.emit();
++    } else if (m_state == State::Opening && event == "failed") {
++        fail(message["reason"].toString() == "protected" ? Failure::Protected : Failure::Unreadable);
++    } else if (m_state == State::Opened && !m_reopening && event == "rendered" && m_rendering >= 0
++               && message["page"].toInt(-1) == m_rendering) {
++        m_patience.stop();
++        const int page = std::exchange(m_rendering, -1);
++        const SharedPixels pixels = std::move(m_pixels);
++        ui::RasterImage image;
++        if (message["ok"].toBool())
++            image = ui::RasterImage(pixels.width(), pixels.height(), pixels.opaqueCopy(), true);
++        rendered.emit(page, pixels.width(), image);
++    } else {
++        // Nothing the helper has reason to say now.
++        fail(Failure::Stopped);
++    }
++}
++
++} // namespace fm
+diff --git a/src/preview/pdfdocument.h b/src/preview/pdfdocument.h
+new file mode 100644
+index 0000000..84fef07
+--- /dev/null
++++ b/src/preview/pdfdocument.h
+@@ -0,0 +1,106 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "core/common.h"
++#include "preview/helperprocess.h"
++
++#include "base/signal.h"
++#include "base/timer.h"
++#include "base/weak_ptr.h"
++#include "ui/geometry.h"
++#include "ui/raster_image.h"
++
++#include <chrono>
++#include <cstdint>
++#include <string>
++#include <vector>
++
++namespace fm {
++
++// A PDF shown by Quick Look. cutefish-quicklook-pdf reads the file and draws
++// its pages, one request at a time.
++class PdfDocument
++{
++public:
++    enum class State {
++        Opening,
++        Opened,
++        Failed,
++    };
++    enum class Failure {
++        None,
++        // It asks for a password.
++        Protected,
++        // Not a PDF, or damaged beyond reading.
++        Unreadable,
++        // The helper could not be started, crashed or took too long to open the file.
++        Stopped,
++    };
++
++    // How long a helper may say nothing; the tests do not wait that long.
++    static void setPatience(std::chrono::milliseconds patience);
++
++    explicit PdfDocument(const std::string& path);
++    ~PdfDocument();
++
++    State state() const { return m_state; }
++    Failure failure() const { return m_failure; }
++    // In points, 1/72 inch; empty until opened.
++    const std::vector<ui::SizeF>& pageSizes() const { return m_pages; }
++    int pageCount() const { return int(m_pages.size()); }
++
++    // A page is being drawn, or the helper is started again after one it
++    // did not finish.
++    bool isRendering() const { return m_rendering >= 0 || m_reopening; }
++    // Asks for the page `width` pixels wide. False while another page is
++    // drawn, and for what is no page or too large.
++    bool render(int page, int width);
++    // The height in pixels of the page drawn that wide.
++    int heightFor(int page, int width) const;
++    // The width, `width` at most, at which the page is no taller than a
++    // helper draws and has no more than `maximumPixels`: a very long page
++    // is drawn narrower and scaled up. 0 when no width does.
++    int fittingWidth(int page, int width, int64_t maximumPixels = SharedPixels::kMaximumPixels) const;
++
++    // Kills the helper now; nothing is emitted for it.
++    void stop();
++    // The helper's process id, or -1.
++    pid_t helper() const { return m_helper.pid(); }
++
++    base::WeakPtr<PdfDocument> weakPtr() { return m_weakFactory.getWeakPtr(); }
++
++    base::Signal<> opened;
++    // For good: failure() says why.
++    base::Signal<> failed;
++    // The page asked for and the width it was asked at; the image is null
++    // when it could not be drawn, or took the helper too long.
++    base::Signal<int, int, ui::RasterImage> rendered;
++    // Pages can be asked for again, after a helper that was started anew.
++    base::Signal<> resumed;
++
++private:
++    bool launch();
++    void timedOut();
++    bool takePages(const base::json::Value& sizes);
++    void handle(const base::json::Value& message);
++    void fail(Failure failure);
++
++    std::string m_path;
++
++    HelperProcess m_helper;
++    State m_state = State::Opening;
++    Failure m_failure = Failure::None;
++    std::vector<ui::SizeF> m_pages;
++    // The sizes as they come in, until the helper says they are all.
++    std::vector<ui::SizeF> m_incoming;
++    int m_rendering = -1;
++    bool m_reopening = false;
++    int m_restarts = 0;
++    SharedPixels m_pixels;
++    base::Timer m_patience;
++    base::WeakPtrFactory<PdfDocument> m_weakFactory {this};
++};
++
++} // namespace fm
+diff --git a/src/preview/pdfview.cpp b/src/preview/pdfview.cpp
+new file mode 100644
+index 0000000..659ff80
+--- /dev/null
++++ b/src/preview/pdfview.cpp
+@@ -0,0 +1,370 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "preview/pdfview.h"
++
++#include "base/i18n.h"
++#include "ui/cell_layout.h"
++#include "ui/keys.h"
++#include "ui/label.h"
++#include "ui/painter.h"
++#include "ui/scroll_view.h"
++#include "ui/theme.h"
++#include "ui/window.h"
++
++#include <algorithm>
++#include <cmath>
++
++using cutefish::i18n::format;
++using cutefish::i18n::tr;
++
++namespace fm {
++
++using ui::rounding::centeredStart;
++
++// A page is drawn at most this wide; a wider view scales it up.
++static constexpr int kMaximumPageWidth = 4096;
++static size_t s_maximumKept = size_t(256) * 1024 * 1024;
++
++size_t PreviewPdfView::maximumKept()
++{
++    return s_maximumKept;
++}
++
++void PreviewPdfView::setMaximumKept(size_t bytes)
++{
++    s_maximumKept = bytes;
++}
++
++// The pages, as tall as all of them: the scroll view's content.
++class PreviewPdfView::Column : public ui::View
++{
++public:
++    explicit Column(PreviewPdfView* view) : m_view(view) {}
++
++    double heightForWidth(double width) const override
++    {
++        m_view->updateTops(width);
++        return m_view->m_height;
++    }
++
++protected:
++    void paint(ui::Painter& painter) override { m_view->paintPages(painter); }
++
++private:
++    PreviewPdfView* m_view;
++};
++
++// "Page 3 of 12" on a dark plate over the pages.
++class PreviewPdfView::Badge : public ui::View
++{
++public:
++    Badge()
++    {
++        label = addChild<ui::Label>();
++        label->setColor(ui::Color::rgb(0xFFFFFF));
++        label->setTextAlignment(ui::Label::TextAlignment::Center);
++    }
++
++    ui::SizeF sizeHint() const override
++    {
++        const ui::SizeF hint = label->sizeHint();
++        return {hint.width + 24, hint.height + 10};
++    }
++
++    ui::Label* label;
++
++protected:
++    void layout() override
++    {
++        const ui::SizeF hint = label->sizeHint();
++        label->setGeometry({0, centeredStart(geometry().height, hint.height), geometry().width, hint.height});
++    }
++
++    void paint(ui::Painter& painter) override
++    {
++        painter.fillRoundedRect(localRect(), geometry().height / 2, ui::Color::rgb(0x000000).withAlpha(0.6));
++    }
++};
++
++PreviewPdfView::PreviewPdfView()
++{
++    m_scroll = addChild<ui::ScrollView>();
++    m_column = m_scroll->setContent<Column>(this);
++    m_scrolled = m_scroll->scrolled.connect([this] { scrolled(); });
++    m_badge = addChild<Badge>();
++    m_badge->setVisible(false);
++}
++
++PreviewPdfView::~PreviewPdfView() = default;
++
++void PreviewPdfView::setBottomCornerRadius(double radius)
++{
++    m_scroll->setBottomCornerRadius(radius);
++}
++
++void PreviewPdfView::setDocument(PdfDocument* document, double ratio)
++{
++    m_sourceRatio = ratio > 0 ? ratio : 1;
++    if (document == m_document.get() && (document || m_pages.empty()))
++        return;
++    m_rendered = {};
++    m_resumed = {};
++    m_drawn.clear();
++    m_pages.clear();
++    m_tops.clear();
++    m_width = m_height = 0;
++    m_document = document ? document->weakPtr() : base::WeakPtr<PdfDocument>();
++    if (document) {
++        m_pages = document->pageSizes();
++        m_rendered = document->rendered.connect([this](int page, int width, ui::RasterImage image) {
++            if (page >= 0 && page < pageCount())
++                m_drawn[page] = {std::move(image), width};
++            m_column->requestPaint();
++            request();
++        });
++        m_resumed = document->resumed.connect([this] { request(); });
++    }
++    m_scroll->setScrollPosition({0, 0});
++    m_badge->setVisible(!m_pages.empty());
++    updateBadge();
++    m_column->requestLayout();
++    m_scroll->requestLayout();
++    requestLayout();
++}
++
++void PreviewPdfView::retranslate()
++{
++    updateBadge();
++}
++
++double PreviewPdfView::ratio() const
++{
++    const ui::Window* window = this->window();
++    return window && window->scale() > 0 ? window->scale() : m_sourceRatio;
++}
++
++int PreviewPdfView::wantedWidth() const
++{
++    return std::clamp(int(std::lround(m_width * ratio())), 1, kMaximumPageWidth);
++}
++
++void PreviewPdfView::updateTops(double width)
++{
++    if (width == m_width && m_tops.size() == m_pages.size())
++        return;
++    m_width = width;
++    m_tops.clear();
++    double y = 0;
++    for (const ui::SizeF& page : m_pages) {
++        m_tops.push_back(y);
++        y += std::round(width * page.height / page.width) + kPageGap;
++    }
++    m_height = m_pages.empty() ? 0 : y - kPageGap;
++}
++
++ui::RectF PreviewPdfView::pageRect(int page) const
++{
++    const ui::SizeF size = m_pages[size_t(page)];
++    return {0, m_tops[size_t(page)], m_width, std::round(m_width * size.height / size.width)};
++}
++
++std::pair<int, int> PreviewPdfView::visiblePages() const
++{
++    if (m_tops.empty() || m_tops.size() != m_pages.size())
++        return {-1, -1};
++    const double top = m_scroll->scrollPosition().y;
++    const double bottom = top + m_scroll->geometry().height;
++    // The last page that starts at or above the top edge.
++    auto first = std::upper_bound(m_tops.begin(), m_tops.end(), top);
++    if (first != m_tops.begin())
++        --first;
++    auto last = std::lower_bound(m_tops.begin(), m_tops.end(), bottom);
++    if (last != m_tops.begin())
++        --last;
++    return {int(first - m_tops.begin()), std::max(int(first - m_tops.begin()), int(last - m_tops.begin()))};
++}
++
++int PreviewPdfView::currentPage() const
++{
++    if (m_tops.empty() || m_tops.size() != m_pages.size())
++        return 0;
++    // A page counts once it fills the upper third.
++    const double line = m_scroll->scrollPosition().y + m_scroll->geometry().height / 3;
++    auto page = std::upper_bound(m_tops.begin(), m_tops.end(), line);
++    if (page != m_tops.begin())
++        --page;
++    return int(page - m_tops.begin());
++}
++
++size_t PreviewPdfView::drawnPages() const
++{
++    return size_t(std::count_if(m_drawn.begin(), m_drawn.end(),
++                                [](const auto& entry) { return !entry.second.image.isNull(); }));
++}
++
++size_t PreviewPdfView::drawnBytes() const
++{
++    size_t bytes = 0;
++    for (const auto& entry : m_drawn) {
++        if (!entry.second.image.isNull())
++            bytes += entry.second.image.sizeInBytes();
++    }
++    return bytes;
++}
++
++ui::RectF PreviewPdfView::pageRectInView(int page) const
++{
++    if (page < 0 || page >= pageCount() || m_tops.size() != m_pages.size())
++        return {};
++    ui::RectF rect = pageRect(page);
++    rect.y -= m_scroll->scrollPosition().y;
++    return rect;
++}
++
++const std::string& PreviewPdfView::badgeText() const
++{
++    return m_badge->label->text();
++}
++
++void PreviewPdfView::updateBadge()
++{
++    if (m_pages.empty())
++        return;
++    // TRANSLATORS: over a previewed PDF: the page in sight and how many the document has, such as "Page 3 of 12".
++    std::string text = format(tr("Page {page} of {count}"),
++                              {{"page", std::to_string(currentPage() + 1)}, {"count", std::to_string(pageCount())}});
++    if (text == m_badge->label->text())
++        return;
++    m_badge->label->setText(std::move(text));
++    const ui::SizeF hint = m_badge->sizeHint();
++    m_badge->setGeometry({centeredStart(geometry().width, hint.width), geometry().height - hint.height - 14, hint.width,
++                          hint.height});
++}
++
++void PreviewPdfView::scrolled()
++{
++    updateBadge();
++    request();
++    m_column->requestPaint();
++}
++
++// Asks for the next page worth drawing: those in sight from the top, then the
++// one after and the one before.
++void PreviewPdfView::request()
++{
++    PdfDocument* document = m_document.get();
++    const std::pair<int, int> visible = visiblePages();
++    const int first = visible.first;
++    const int last = visible.second;
++    if (first < 0 || m_width <= 0)
++        return;
++    const int width = wantedWidth();
++    // How many pages from sight; 0 in it.
++    const auto away = [first, last](int page) { return page < first ? first - page : page > last ? page - last : 0; };
++    const auto bytesOf = [](const Drawn& drawn) {
++        return drawn.image.isNull() ? size_t(0) : drawn.image.sizeInBytes();
++    };
++    // What is far from sight makes room,
++    std::erase_if(m_drawn, [&](const auto& entry) { return away(entry.first) > kKeptAround; });
++    // and when the rest is more than is set aside, the farthest first.
++    size_t kept = drawnBytes();
++    while (kept > s_maximumKept) {
++        auto farthest = m_drawn.end();
++        for (auto entry = m_drawn.begin(); entry != m_drawn.end(); ++entry) {
++            if (away(entry->first) > 0 && (farthest == m_drawn.end() || away(entry->first) > away(farthest->first)))
++                farthest = entry;
++        }
++        if (farthest == m_drawn.end())
++            break;
++        kept -= bytesOf(farthest->second);
++        m_drawn.erase(farthest);
++    }
++    if (!document || document->state() != PdfDocument::State::Opened || document->isRendering())
++        return;
++    std::vector<int> order;
++    for (int page = first; page <= last; ++page)
++        order.push_back(page);
++    if (last + 1 < pageCount())
++        order.push_back(last + 1);
++    if (first > 0)
++        order.push_back(first - 1);
++    for (int page : order) {
++        // A page too long for the memory is drawn narrower; one that was
++        // drawn, or could not be, at this width is not asked for again.
++        const int fitting = document->fittingWidth(page, width, kMaximumPagePixels);
++        const auto drawn = m_drawn.find(page);
++        if (drawn != m_drawn.end() && drawn->second.width == fitting)
++            continue;
++        if (fitting <= 0) {
++            m_drawn[page] = {ui::RasterImage(), 0};
++            continue;
++        }
++        // Ahead of sight only what the memory has room for: a page drawn
++        // and dropped at once would be asked for without end.
++        if (away(page) > 0) {
++            const size_t others = kept - (drawn != m_drawn.end() ? bytesOf(drawn->second) : 0);
++            const size_t needed = size_t(fitting) * size_t(document->heightFor(page, fitting)) * 4;
++            if (others + needed > s_maximumKept)
++                continue;
++        }
++        if (document->render(page, fitting))
++            return;
++    }
++}
++
++void PreviewPdfView::paintPages(ui::Painter& painter)
++{
++    const ui::Theme& theme = ui::Theme::current();
++    const auto [first, last] = visiblePages();
++    if (first < 0)
++        return;
++    const double top = m_scroll->scrollPosition().y;
++    // The gaps between the pages.
++    painter.fillRect({0, top, m_width, m_scroll->geometry().height},
++                     theme.darkMode ? ui::Color::rgb(0x2A2A2C) : ui::Color::rgb(0xD6D6D8));
++    for (int page = first; page <= last; ++page) {
++        const ui::RectF rect = pageRect(page);
++        const auto drawn = m_drawn.find(page);
++        if (drawn != m_drawn.end() && !drawn->second.image.isNull())
++            painter.drawImage(drawn->second.image.skImage(), rect);
++        else
++            painter.fillRect(rect, ui::Color::rgb(0xFFFFFF));
++    }
++}
++
++bool PreviewPdfView::handleKey(const ui::KeyEvent& event)
++{
++    if (m_pages.empty() || event.modifiers != ui::NoModifier)
++        return false;
++    const double viewport = m_scroll->geometry().height;
++    const ui::PointF position = m_scroll->scrollPosition();
++    double y = position.y;
++    if (event.key == ui::key::PageDown)
++        y += viewport * 0.9;
++    else if (event.key == ui::key::PageUp)
++        y -= viewport * 0.9;
++    else if (event.key == ui::key::Home)
++        y = 0;
++    else if (event.key == ui::key::End)
++        y = m_height;
++    else
++        return false;
++    m_scroll->setScrollPosition({position.x, y});
++    return true;
++}
++
++void PreviewPdfView::layout()
++{
++    const ui::RectF rect = localRect();
++    m_scroll->setGeometry(rect);
++    const ui::SizeF hint = m_badge->sizeHint();
++    m_badge->setGeometry({centeredStart(rect.width, hint.width), rect.height - hint.height - 14, hint.width,
++                          hint.height});
++    // The column is laid out with the scroll view, after this.
++    updateTops(rect.width);
++    updateBadge();
++    request();
++}
++
++} // namespace fm
+diff --git a/src/preview/pdfview.h b/src/preview/pdfview.h
+new file mode 100644
+index 0000000..e786735
+--- /dev/null
++++ b/src/preview/pdfview.h
+@@ -0,0 +1,110 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "core/common.h"
++#include "preview/pdfdocument.h"
++
++#include "base/signal.h"
++#include "base/weak_ptr.h"
++#include "ui/raster_image.h"
++#include "ui/view.h"
++
++#include <cstddef>
++#include <cstdint>
++#include <map>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace cutefish::ui {
++class Label;
++class ScrollView;
++}
++
++namespace fm {
++
++// Quick Look's PDF page: every page of the document in one column as wide as
++// the window, scrolled, with the page shown and their number in a badge at
++// the bottom. Pages are drawn by the document's helper as they come into
++// sight, one ahead; those far from sight are dropped, and the farthest first
++// when the pages kept take more memory than is set aside for them.
++class PreviewPdfView : public ui::View
++{
++public:
++    static constexpr double kPageGap = 8;
++    // Pages kept drawn before and after those in sight.
++    static constexpr int kKeptAround = 3;
++    // A page is drawn with no more pixels than this, a long one narrower for it.
++    static constexpr int64_t kMaximumPagePixels = 16 * 1024 * 1024;
++    // The memory of the pages kept, 256 MiB unless the tests say less;
++    // those in sight stay whatever they take.
++    static size_t maximumKept();
++    static void setMaximumKept(size_t bytes);
++
++    PreviewPdfView();
++    ~PreviewPdfView() override;
++
++    // The document may go while its pages are still shown; null shows none.
++    // `ratio` is the device pixels per logical pixel to draw at until the
++    // window knows its own.
++    void setDocument(PdfDocument* document, double ratio);
++    void setBottomCornerRadius(double radius);
++    void retranslate();
++
++    int pageCount() const { return int(m_pages.size()); }
++    // The page at the top of what is in sight, from 0.
++    int currentPage() const;
++    // Page Up, Page Down, Home and End.
++    bool handleKey(const ui::KeyEvent& event);
++    // Pages drawn and kept, and the memory they take.
++    size_t drawnPages() const;
++    size_t drawnBytes() const;
++    // The page as it is on screen, in this view's coordinates.
++    ui::RectF pageRectInView(int page) const;
++    const std::string& badgeText() const;
++
++protected:
++    void layout() override;
++
++private:
++    class Column;
++    class Badge;
++    friend class Column;
++
++    struct Drawn
++    {
++        ui::RasterImage image;
++        // Device pixels it was asked at; the image is null when drawing failed.
++        int width = 0;
++    };
++
++    double ratio() const;
++    int wantedWidth() const;
++    void updateTops(double width);
++    // The pages that intersect the viewport: first and last, or -1.
++    std::pair<int, int> visiblePages() const;
++    ui::RectF pageRect(int page) const;
++    void scrolled();
++    void request();
++    void updateBadge();
++    void paintPages(ui::Painter& painter);
++
++    ui::ScrollView* m_scroll;
++    Column* m_column;
++    Badge* m_badge;
++    base::WeakPtr<PdfDocument> m_document;
++    base::Subscription m_rendered;
++    base::Subscription m_resumed;
++    base::Subscription m_scrolled;
++    std::vector<ui::SizeF> m_pages;
++    // Each page's top in the column at m_width, and the column's height.
++    std::vector<double> m_tops;
++    double m_width = 0;
++    double m_height = 0;
++    double m_sourceRatio = 1;
++    std::map<int, Drawn> m_drawn;
++};
++
++} // namespace fm
+diff --git a/src/preview/previewcontroller.cpp b/src/preview/previewcontroller.cpp
+index c429d37..18ee578 100644
+--- a/src/preview/previewcontroller.cpp
++++ b/src/preview/previewcontroller.cpp
+@@ -4,8 +4,10 @@
+ #include "preview/previewcontroller.h"
+ #include "core/fileitem.h"
+ #include "core/standardfolders.h"
++#include "preview/pdfdocument.h"
+ 
+ #include "base/application_registry.h"
++#include "base/event_loop.h"
+ #include "base/i18n.h"
+ #include "base/locale.h"
+ #include "base/mime_database.h"
+@@ -221,6 +223,9 @@ PreviewFile describeFile(const std::string& url)
+             result.kind = PreviewFile::Kind::Font;
+             result.font = std::move(font);
+         }
++    } else if (mime == "application/pdf" || base::mime::inherits(mime, "application/pdf")) {
++        // Whether it can be read is for its helper to find out.
++        result.kind = PreviewFile::Kind::Pdf;
+     } else if (base::mime::inherits(mime, "text/plain")) {
+         bool truncated = false;
+         if (auto text = readText(path, &truncated)) {
+@@ -271,11 +276,29 @@ PreviewController::PreviewController()
+             showRequested.emit();
+         }
+     };
++
++    m_cardTimer.setSingleShot(true);
++    // Most helpers answer sooner, and the window goes from one file straight
++    // to the next; past this the file before has been in it long enough.
++    m_cardTimer.setInterval(std::chrono::milliseconds(500));
++    m_cardTimer.onTimeout = [this] {
++        if (m_visible && m_loading) {
++            m_card = true;
++            fileChanged.emit();
++        }
++    };
++    m_helperTimer.setSingleShot(true);
++    m_helperTimer.setInterval(std::chrono::milliseconds(200));
++    m_helperTimer.onTimeout = [this] {
++        if (m_visible && m_loading)
++            startHelper();
++    };
+ }
+ 
+ PreviewController::~PreviewController()
+ {
+     stopFolderSize();
++    dropPdf();
+ }
+ 
+ void PreviewController::close()
+@@ -285,9 +308,13 @@ void PreviewController::close()
+     m_visible = false;
+     m_showPending = false;
+     m_showTimer.stop();
++    m_cardTimer.stop();
++    m_helperTimer.stop();
++    m_card = false;
+     ++m_generation;
+     m_describe = {};
+     stopFolderSize();
++    dropPdf();
+     m_loading = false;
+     changed.emit();
+     fileChanged.emit();
+@@ -392,6 +419,14 @@ void PreviewController::removeFont()
+ void PreviewController::load()
+ {
+     stopFolderSize();
++    dropPdf();
++    m_cardTimer.stop();
++    m_helperTimer.stop();
++    m_card = false;
++    // One file after the other faster than anyone looks at them.
++    const auto now = std::chrono::steady_clock::now();
++    m_hurried = now - m_loadedAt < std::chrono::milliseconds(400);
++    m_loadedAt = now;
+     const PreviewItem& item = m_items[size_t(m_index)];
+     const std::string url = item.url;
+     const uint64_t generation = ++m_generation;
+@@ -408,20 +443,95 @@ void PreviewController::load()
+                                                         return;
+                                                     m_file = std::move(file);
+                                                     updateApplication();
+-                                                    m_loading = false;
+-                                                    fileChanged.emit();
+-                                                    if (m_showPending) {
+-                                                        m_showPending = false;
+-                                                        m_showTimer.stop();
+-                                                        showRequested.emit();
+-                                                    }
+-                                                    if (m_file.folder) {
+-                                                        if (const auto path = base::url::toLocalFile(m_file.url))
+-                                                            loadFolderSize(*path);
+-                                                    }
++                                                    if (m_file.kind == PreviewFile::Kind::Pdf)
++                                                        awaitHelper();
++                                                    else
++                                                        described();
+                                                 });
+ }
+ 
++// The item shown is known as far as the window needs it.
++void PreviewController::described()
++{
++    m_loading = false;
++    m_cardTimer.stop();
++    m_card = false;
++    fileChanged.emit();
++    if (m_showPending) {
++        m_showPending = false;
++        m_showTimer.stop();
++        showRequested.emit();
++    }
++    if (m_file.folder) {
++        if (const auto path = base::url::toLocalFile(m_file.url))
++            loadFolderSize(*path);
++    }
++}
++
++// The item is read by a helper, and stays loading until that has opened it
++// or given up. Until then it is a file like any other: so a window that
++// opens before the helper has answered shows it, and so does one that showed
++// another file when the helper takes long.
++void PreviewController::awaitHelper()
++{
++    m_helperKind = m_file.kind;
++    m_file.kind = PreviewFile::Kind::Generic;
++    m_cardTimer.start();
++    // Someone holding an arrow key passes this file by: no helper for what
++    // is gone in a moment. A single step starts it at once.
++    if (m_hurried)
++        m_helperTimer.start();
++    else
++        startHelper();
++}
++
++void PreviewController::startHelper()
++{
++    if (m_helperKind == PreviewFile::Kind::Pdf)
++        openPdf();
++}
++
++// A PDF is read by a helper; one it cannot open becomes a file like any
++// other with the reason below it.
++void PreviewController::openPdf()
++{
++    m_pdf = std::make_unique<PdfDocument>(base::url::toLocalFile(m_file.url).value_or(std::string()));
++    m_pdfOpened = m_pdf->opened.connect([this] {
++        const ui::SizeF first = m_pdf->pageSizes().front();
++        m_file.kind = PreviewFile::Kind::Pdf;
++        m_file.pageCount = m_pdf->pageCount();
++        m_file.pageWidth = first.width;
++        m_file.pageHeight = first.height;
++        described();
++    });
++    m_pdfFailed = m_pdf->failed.connect([this] {
++        const PdfDocument::Failure failure = m_pdf->failure();
++        m_file.kind = PreviewFile::Kind::Generic;
++        m_file.pageCount = 0;
++        m_file.message = failure == PdfDocument::Failure::Protected    ? tr("This PDF is protected by a password.")
++                         : failure == PdfDocument::Failure::Unreadable ? tr("This PDF could not be read.")
++                                                                       : tr("This file could not be previewed.");
++        dropPdf();
++        if (m_loading)
++            described();
++        else
++            fileChanged.emit();
++    });
++}
++
++// Stops the helper now. The document itself may be the caller, so it goes later.
++void PreviewController::dropPdf()
++{
++    m_pdfOpened = {};
++    m_pdfFailed = {};
++    if (!m_pdf)
++        return;
++    m_pdf->stop();
++    std::shared_ptr<PdfDocument> gone(std::move(m_pdf));
++    if (base::EventLoop* loop = base::EventLoop::current())
++        loop->post([gone] {});
++}
++
+ // The application registry belongs to this thread, not the describing one.
+ bool PreviewController::updateApplication()
+ {
+diff --git a/src/preview/previewcontroller.h b/src/preview/previewcontroller.h
+index 4b78c79..695deaf 100644
+--- a/src/preview/previewcontroller.h
++++ b/src/preview/previewcontroller.h
+@@ -13,6 +13,7 @@
+ #include "base/timer.h"
+ 
+ #include <atomic>
++#include <chrono>
+ #include <cstdint>
+ #include <memory>
+ #include <optional>
+@@ -21,6 +22,8 @@
+ 
+ namespace fm {
+ 
++class PdfDocument;
++
+ // One item a source asked to preview, as its snapshot lists them.
+ struct PreviewItem
+ {
+@@ -40,6 +43,7 @@ struct PreviewFile
+         Image,
+         Text,
+         Font,
++        Pdf,
+     };
+ 
+     std::string url;
+@@ -62,6 +66,10 @@ struct PreviewFile
+     std::string text;
+     bool truncated = false;
+     FontPreview font;
++    // PDF: how many pages, and the first one's size in points.
++    int pageCount = 0;
++    double pageWidth = 0;
++    double pageHeight = 0;
+     // The "Open with" button's application; a font has Install in its place.
+     std::optional<launcher::Application> application;
+ 
+@@ -80,7 +88,13 @@ public:
+     const std::vector<PreviewItem>& items() const { return m_items; }
+     int currentIndex() const { return m_index; }
+     const PreviewFile& file() const { return m_file; }
++    // True until the item is described and, for a PDF, its helper has opened it.
+     bool isLoading() const { return m_loading; }
++    // While loading: the helper takes long, and file() is to be shown as it
++    // is meanwhile, a file like any other, in place of the one before it.
++    bool showsCard() const { return m_card; }
++    // The PDF shown, while its helper runs; null otherwise.
++    PdfDocument* pdf() const { return m_pdf.get(); }
+     // The requesting window's device pixel ratio; 0 when it gave none.
+     double sourceRatio() const { return m_sourceRatio; }
+ 
+@@ -106,6 +120,11 @@ public:
+ 
+ private:
+     void load();
++    void described();
++    void awaitHelper();
++    void startHelper();
++    void openPdf();
++    void dropPdf();
+     bool updateApplication();
+     void stopFolderSize();
+     void loadFolderSize(const std::string& path);
+@@ -119,6 +138,13 @@ private:
+     bool m_showPending = false;
+     double m_sourceRatio = 0;
+     base::Timer m_showTimer;
++    base::Timer m_cardTimer;
++    base::Timer m_helperTimer;
++    bool m_card = false;
++    bool m_hurried = false;
++    std::chrono::steady_clock::time_point m_loadedAt;
++    // What the helper is asked to open.
++    PreviewFile::Kind m_helperKind = PreviewFile::Kind::Generic;
+     base::Job m_describe;
+     base::Job m_sizeJob;
+     base::Job m_fontJob;
+@@ -126,6 +152,9 @@ private:
+     base::Subscription m_fontTaskFinished;
+     std::shared_ptr<std::atomic_bool> m_sizeCancelled;
+     base::Subscription m_registryChanged;
++    std::unique_ptr<PdfDocument> m_pdf;
++    base::Subscription m_pdfOpened;
++    base::Subscription m_pdfFailed;
+ };
+ 
+ // The description of a file, read now; any thread.
+diff --git a/src/preview/previewwindow.cpp b/src/preview/previewwindow.cpp
+index 4fe4627..f5f6652 100644
+--- a/src/preview/previewwindow.cpp
++++ b/src/preview/previewwindow.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
+ #include "preview/previewwindow.h"
++#include "preview/pdfview.h"
+ 
+ #include "base/event_loop.h"
+ #include "base/i18n.h"
+@@ -51,6 +52,8 @@ static constexpr double kSampleSize = 36;
+ static constexpr double kSampleGap = 6;
+ // A line of the sample at its full size, with the gap to the next.
+ static constexpr double kSampleLineHeight = 56;
++// A PDF's first page is shown whole, from its own size to this much larger.
++static constexpr double kMaximumPdfZoom = 1.5;
+ 
+ // The theme's fixed-width font, else "monospace".
+ static std::string fixedFamily()
+@@ -643,6 +646,8 @@ public:
+             return isWindowKey(event.key, event.modifiers, m_preview->multiple());
+         };
+         font = addChild<PreviewFontPage>();
++        pdf = addChild<PreviewPdfView>();
++        pdf->setBottomCornerRadius(ui::Theme::current().windowRadius);
+         message = addChild<ui::Label>();
+         message->setWrap(true);
+         message->setTextAlignment(ui::Label::TextAlignment::Center);
+@@ -663,11 +668,14 @@ public:
+         const bool imageMode = file.kind == PreviewFile::Kind::Image;
+         const bool textMode = file.kind == PreviewFile::Kind::Text;
+         const bool fontMode = file.kind == PreviewFile::Kind::Font;
+-        m_pageMode = imageMode || textMode || fontMode;
++        const bool pdfMode = file.kind == PreviewFile::Kind::Pdf;
++        m_pageMode = imageMode || textMode || fontMode || pdfMode;
+         card->setVisible(!m_pageMode);
+         image->setVisible(imageMode);
+         text->setVisible(textMode);
+         font->setVisible(fontMode);
++        pdf->setVisible(pdfMode);
++        pdf->setDocument(pdfMode ? m_preview->m_controller.pdf() : nullptr, m_preview->displayRatio());
+         if (fontMode)
+             font->setFile(file);
+         else
+@@ -695,6 +703,7 @@ public:
+     {
+         image->failed->setText(tr("This image could not be displayed."));
+         text->retranslate();
++        pdf->retranslate();
+         updateHeader();
+         requestLayout();
+     }
+@@ -706,6 +715,7 @@ public:
+     PreviewImagePage* image;
+     PreviewTextPage* text;
+     PreviewFontPage* font;
++    PreviewPdfView* pdf;
+     ui::Label* message;
+     ui::WindowHeader* header;
+     PreviewHeaderRow* row;
+@@ -730,6 +740,7 @@ protected:
+         image->setGeometry(content);
+         text->setGeometry(content);
+         font->setGeometry(content);
++        pdf->setGeometry(content);
+         header->setGeometry({0, 0, rect.width, kHeaderHeight});
+         preloader->setGeometry({0, 0, 1, 1});
+         if (window())
+@@ -761,6 +772,8 @@ protected:
+                 return true;
+             }
+         }
++        if (pdf->isVisible() && pdf->handleKey(event))
++            return true;
+         if (text->isVisible() && event.modifiers == ui::ControlModifier && event.key == ui::key::letter('c')) {
+             text->textArea()->copy();
+             return true;
+@@ -800,7 +813,7 @@ PreviewWindow::PreviewWindow(PreviewController& controller)
+         }
+     }));
+     m_subscriptions.push_back(m_controller.fileChanged.connect([this] {
+-        if (m_window && !m_controller.isLoading())
++        if (m_window && (!m_controller.isLoading() || m_controller.showsCard()))
+             stage(m_controller.file());
+     }));
+     m_subscriptions.push_back(ui::Application::instance()->languageChanged.connect([this] { retranslate(); }));
+@@ -867,6 +880,18 @@ ui::SizeF PreviewWindow::sizeFor(const PreviewFile& file) const
+         return {kFontPageWidth, kHeaderHeight + kTextMargin + kFontRowHeight + kTextMargin
+                                         + kSampleLineHeight * double(std::clamp<size_t>(lines, 3, 6)) + kTextMargin};
+     }
++    if (file.kind == PreviewFile::Kind::Pdf && file.pageWidth > 0 && file.pageHeight > 0) {
++        // The first page whole where the screen has the room, never smaller
++        // than it is on paper: a page taller than that scrolls.
++        const double maximumWidth = std::floor(screen.width * 0.75);
++        const double maximumHeight = std::floor(screen.height * 0.8) - kHeaderHeight;
++        const double zoom = std::min(std::clamp(maximumHeight / file.pageHeight, 1.0, kMaximumPdfZoom),
++                                     maximumWidth / file.pageWidth);
++        const double width = std::max(kMinimumImageWidth, std::round(file.pageWidth * zoom));
++        const double height = std::round(width * file.pageHeight / file.pageWidth);
++        return {width, std::clamp(height, kMinimumImageHeight, std::max(kMinimumImageHeight, maximumHeight))
++                               + kHeaderHeight};
++    }
+     if (file.kind != PreviewFile::Kind::Image)
+         return {480, multiple() ? 168.0 : 144.0};
+     if (!file.isImage())
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 70b4e45..0f2cd4d 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -32,12 +32,14 @@ gtest_discover_tests(permissions-tests)
+ add_executable(filemanager-tests testmain.cpp chooser_test.cpp foldermodel_test.cpp places_test.cpp preview_test.cpp
+     launcher_test.cpp positioner_test.cpp shortcut_test.cpp header_test.cpp gridcolumns_test.cpp
+     previewclient_test.cpp drop_test.cpp dsstore_test.cpp diskimagewindow_test.cpp properties_test.cpp
+-    openwith_test.cpp ${PROJECT_SOURCE_DIR}/src/app/chooserservice.cpp)
++    openwith_test.cpp quicklook_test.cpp ${PROJECT_SOURCE_DIR}/src/app/chooserservice.cpp)
+ pkg_check_modules(FilemanagerTestSystemd REQUIRED IMPORTED_TARGET libsystemd)
+ target_link_libraries(filemanager-tests PRIVATE fm-ui GTest::gtest PkgConfig::FilemanagerTestSystemd PkgConfig::LibArchive)
+ target_compile_definitions(filemanager-tests PRIVATE
+-    FILEMANAGER_DAEMON="$<TARGET_FILE:cutefish-filemanager-daemon>")
+-add_dependencies(filemanager-tests cutefish-filemanager-daemon)
++    FILEMANAGER_DAEMON="$<TARGET_FILE:cutefish-filemanager-daemon>"
++    FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
++    QUICKLOOK_HELPER_DIR="$<TARGET_FILE_DIR:cutefish-quicklook-pdf>")
++add_dependencies(filemanager-tests cutefish-filemanager-daemon cutefish-quicklook-pdf)
+ add_test(NAME filemanager
+          COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/dbus-session.conf
+                  -- $<TARGET_FILE:filemanager-tests>)
+diff --git a/tests/data/protected.pdf b/tests/data/protected.pdf
+new file mode 100644
+index 0000000000000000000000000000000000000000..888edae3d2d612a2e4a4338184b66636c5ad08b9
+GIT binary patch
+literal 3076
+zcmcIme{d969gmGe>86xlV}{a>c@2#V%H6x&`;oij?qayhB^h#;%O!-=BTe>p-(8mM
+z-ClS1xJyd4m7!)bR9etP0jW~P8Yx0cA&ymAD%DY#PC$lHD&q8qh0zu(tqOwiyL*=(
+z6sDy!_3ody?|pxMzCWuXfuM;oS5sBL{@bRVR8>`DdacZJnkc8;D5)aT1E>c6CN)sk
+z-srFMW`sme5j6rg&ABvDBAlw`WJU1mG%M9>FNC@@uk>YfVNtIYnS>RjuZg6ST921u
+zow{Jkjx0!yuc161TzEkaxQXJRC}~7NI4E%%2@qZuh|fo<nnJh~^{tV>=8pC2>(34>
+z+w!Nky!XcY*4=ea{^0icuP29x{w^FC-qHWWn<viQW}9KV^2eWhV*NW``Ruv}M@KKG
+z80UiFTTl3B*<ZW*_3(R<%!XFqz|%}ONee~MaMI1OO_|l!mmxU9B?%4@LFAUpc@(q2
+zv)yG!P8-`v;i#;Ek;np63Q23os(S#}M3u7&PgL+NqR4zJ(P9|jM!1dSHQ)=%K<qMz
+z!8h!OPheM(j!Be)tD-TwyaGnR3f3UQ92MaeqM)LfVQiG@L?9sx5}9eN%p_}()6Z#~
+zBqt|C6ip2gjT7JnF*?I^-Hh&PF+hcwOb^LK%vi?m^A!<XwQ-kwPAC^Eiv(U+R&nt8
+zp}pBN1N@J_JM*dc@7%Pnr}p=!U%&I2L;o7JwB+_2ShD8)L&sL^K6-fU8`OfYRB=+{
+z)rMHv^N${D+E91*m8v6a!j|7WyRW&WCw6JUFSc!}Sg8iz4_t|D?NTq6zvlbS;FIU8
+zx78lMzhv#RCp+m~d*=14ExVWQtuG5c))5|f=hUlfhlS4l_q;K?<gE6ygR=C}&ddAj
+z|9cee8}W7=%^kXUD)K>lRXqMydHaQ59z51lJG1QjqYF<oRNT=ud)9AH{oo4^-*M^E
+z@6@a1gZ=O7!MHX@46KUK7)dgLB86MCaZOK~j!@GCM2yXDoy5pflh1H`FVRq(B*nCs
+zzVO0}G!g|by~-Z4gff28BR2Faq_scX#`pK~E`hG`QJxwOl9QP7T*j0z>O)0D<-L{u
+zXj8CKC&;_=sZ0ujiSj8at-AAG+F)_RS--|KGDx&uFWnJ}AWfE~UQt7=*=1%-jCCnW
+zC|rs_LH8oY?4UuUA|%{VNZNux`0~;{nwD{6oXh3RIjdP#l9+M1T-d^5mNfx|N$pE(
+zT;7yc7lA&*5V2#DEv=djo6NkN!eR$z%oaSMC;;v#qR}vru9%C<S<PEnS(F0J=f+~-
+z0pwW0Jvh0c*n})k6fa#LX+rfqvZ@utBF192*v$-$i;jJaJ^=H^`XB;DyFEbT4#|R;
+z=nFs-@Ua%wVPbSF+Ze0cR_$h8U$Qve7K;aeh!Ua&tbS-{(BN)@bsA-Xbt2tvhWQ%W
+zX_{rF4N}0jGTob&bLrYlMiL9nzhJJRvq<B?dPJrncGDP!LLZG{Dy8RTDiaF112UgY
+zK@)5Yc<F3b6x=o|8|PWZVq&UoEC8DjOcwZ=91e>;PONd4z}r7TI6r|YQ7Cv(A6<S4
+zW}KH6NP^2s+W$vcJ5f|nrMrF8*(vaoux7G~WE7&nV<Hh9K@}2|0bB*%osg9jr$H;2
+z3NMB_p?w~B)I?1pKBLTQC9QCfM7`kL5|>VT>AY#eb4U||S}3G~B>D;mgAY&1x<R5C
+zSI|ZvXYgc`@=@qh`h9wWraCi(-%IE8zI$EgcYf4Nq>M?6o8xO*wG@TJ$Oe;MR8$zu
+z&dFima7@mEll=I2<#UeA*|F5DFaDI-eC8iYcE{#hc54gQ`bV6;uQhC3+&+70jt<1$
+zEeU_`;)8b|zi)K?VA<RX=a#Y1$)k^BX4t*DhCKJq_}HGh{~WiqeEFZfFTL7)@4l9f
+zzu3x`9hvpj`Ad`C=ZL%fbNsi1ryp|IKFIHV=ESnQp6;4+p!?jsms4#=tRttXk-zRf
+z+4acQmxp#>$KhR%9%6<cYjjjJe4fH@pIP^->p@`H52Ju^tHz}TP7x4pM=YB37Ir-x
+zg|!GrkjaK{Gg`b_Ik2JY6_$u^lgFjK!kf#tHlb7Jhpt{2@@<PeeCf~Ymr!^mTHHL|
+z`OV<q{$uzjKYFTh)LFZF@r&X6!`Z=Fp(NZse)%&qmrQL*%+#7x2m!(!QIddREcO$`
+zKop{~3_;Kr9E2Ow2^mZ@7PZCzig~Oy#>P5a%k2SMwbdH*vrd~o;0XGijCFafoelUt
+zo&r|7;=+pza11p9G4@5qhTwS>iZP&7Um9<);7;J>u;?3HaoNak=exWAJ^thq@A*ng
+z=a=4EYF+fkycsis!3WUcv68u^^P4tq|KXhSMT@rF5*hl#!iLO!j|{ZletXH>@QmB8
+X51OiRik4RZ7Pi{K!n$AA9HjmSX95Pj
+
+literal 0
+HcmV?d00001
+
+diff --git a/tests/quicklook_test.cpp b/tests/quicklook_test.cpp
+new file mode 100644
+index 0000000..9ee4482
+--- /dev/null
++++ b/tests/quicklook_test.cpp
+@@ -0,0 +1,596 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "testutil.h"
++
++#include "preview/helperprocess.h"
++#include "preview/pdfdocument.h"
++#include "preview/pdfview.h"
++#include "preview/previewcontroller.h"
++#include "preview/previewwindow.h"
++
++#include "base/url.h"
++#include "ui/application.h"
++#include "ui/image.h"
++#include "ui/keys.h"
++#include "ui/window.h"
++
++#include <algorithm>
++#include <chrono>
++#include <cmath>
++#include <csignal>
++#include <cstdio>
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++#include <gtest/gtest.h>
++#include <iterator>
++#include <string>
++#include <unistd.h>
++#include <vector>
++
++using fm::PreviewFile;
++using fmtest::TemporaryDir;
++using namespace cutefish;
++
++extern ui::Application* s_app;
++
++namespace {
++
++std::string stream(const std::string& contents)
++{
++    return "<< /Length " + std::to_string(contents.size()) + " >>\nstream\n" + contents + "\nendstream";
++}
++
++// A PDF of these objects, numbered from 1, the first the catalog.
++std::string pdfOf(const std::vector<std::string>& objects)
++{
++    std::string out = "%PDF-1.7\n";
++    std::vector<size_t> offsets;
++    for (size_t i = 0; i < objects.size(); ++i) {
++        offsets.push_back(out.size());
++        out += std::to_string(i + 1) + " 0 obj\n" + objects[i] + "\nendobj\n";
++    }
++    const size_t xref = out.size();
++    out += "xref\n0 " + std::to_string(objects.size() + 1) + "\n0000000000 65535 f \n";
++    for (const size_t offset : offsets) {
++        char line[21];
++        std::snprintf(line, sizeof(line), "%010zu 00000 n \n", offset);
++        out += line;
++    }
++    out += "trailer\n<< /Size " + std::to_string(objects.size() + 1) + " /Root 1 0 R >>\nstartxref\n"
++            + std::to_string(xref) + "\n%%EOF\n";
++    return out;
++}
++
++// `pages` pages of width x height points, each with a red square at its top left.
++std::string pdfWithPages(int pages, int width, int height)
++{
++    std::string kids;
++    for (int i = 0; i < pages; ++i)
++        kids += std::to_string(4 + i) + " 0 R ";
++    std::vector<std::string> objects = {
++        "<< /Type /Catalog /Pages 2 0 R >>",
++        "<< /Type /Pages /Kids [" + kids + "] /Count " + std::to_string(pages) + " >>",
++        stream("1 0 0 rg 0 " + std::to_string(height - 20) + " 20 20 re f"),
++    };
++    for (int i = 0; i < pages; ++i) {
++        objects.push_back("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + std::to_string(width) + ' '
++                          + std::to_string(height) + "] /Contents 3 0 R >>");
++    }
++    return pdfOf(objects);
++}
++
++fm::PreviewItem item(const std::string& path)
++{
++    return {base::url::fromLocalFile(path), std::filesystem::path(path).filename().string(), {}, {}};
++}
++
++// Alive: neither gone nor killed and waiting to be collected.
++bool running(pid_t pid)
++{
++    if (pid <= 0)
++        return false;
++    std::ifstream file("/proc/" + std::to_string(pid) + "/stat");
++    std::string stat((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
++    // "pid (name) state ...", and the name may hold anything.
++    const size_t name = stat.rfind(')');
++    if (name == std::string::npos || name + 2 >= stat.size())
++        return false;
++    const char state = stat[name + 2];
++    return state != 'Z' && state != 'X';
++}
++
++// A process killed is dead a moment later. The loop does not run meanwhile:
++// nothing here has to collect it for that.
++bool gone(pid_t pid)
++{
++    for (int i = 0; i < 400 && running(pid); ++i)
++        ::usleep(5000);
++    return !running(pid);
++}
++
++// The colour on screen at a point of the view.
++ui::Color colourAt(ui::Window* window, const ui::View* view, ui::PointF point)
++{
++    const ui::Image image = window->grab();
++    if (image.isNull())
++        return {};
++    const ui::PointF at = view->mapToWindow(point);
++    const double scale = image.width() / window->size().width;
++    return image.pixel(std::clamp(int(at.x * scale), 0, image.width() - 1),
++                       std::clamp(int(at.y * scale), 0, image.height() - 1));
++}
++
++bool red(ui::Color colour)
++{
++    return colour.r > 200 && colour.g < 60 && colour.b < 60;
++}
++
++bool white(ui::Color colour)
++{
++    return colour.r > 240 && colour.g > 240 && colour.b > 240;
++}
++
++// A helper of the given name that is a shell script, in a directory of its own.
++void writeHelper(const TemporaryDir& directory, const std::string& name, const std::string& script)
++{
++    const std::string path = directory.filePath(name);
++    fmtest::writeFile(path, "#!/bin/sh\n" + script);
++    std::filesystem::permissions(path, std::filesystem::perms::owner_all);
++}
++
++template<typename T>
++T* find(ui::View* view)
++{
++    if (!view->isVisible())
++        return nullptr;
++    if (T* match = dynamic_cast<T*>(view))
++        return match;
++    for (const auto& child : view->children()) {
++        if (T* match = find<T>(child.get()))
++            return match;
++    }
++    return nullptr;
++}
++
++class QuickLookTest : public ::testing::Test
++{
++protected:
++    void SetUp() override { fm::setPreviewHelperDirectory(QUICKLOOK_HELPER_DIR); }
++    void TearDown() override
++    {
++        fm::setPreviewHelperDirectory(QUICKLOOK_HELPER_DIR);
++        fm::PdfDocument::setPatience(std::chrono::seconds(15));
++        fm::PreviewPdfView::setMaximumKept(kept);
++    }
++
++    // Presents the files and waits until the first is described.
++    bool present(fm::PreviewController& controller, const std::vector<std::string>& paths)
++    {
++        std::vector<fm::PreviewItem> items;
++        for (const std::string& path : paths)
++            items.push_back(item(path));
++        controller.present(std::move(items), 0, true, 0);
++        return loaded(controller);
++    }
++
++    bool loaded(fm::PreviewController& controller)
++    {
++        return fmtest::runUntil(s_app->loop(), [&] { return !controller.isLoading(); }, 20000);
++    }
++
++    std::string write(const std::string& name, const std::string& contents)
++    {
++        const std::string path = directory.filePath(name);
++        fmtest::writeFile(path, contents);
++        return path;
++    }
++
++    TemporaryDir directory;
++    const size_t kept = fm::PreviewPdfView::maximumKept();
++};
++
++} // namespace
++
++TEST_F(QuickLookTest, KindsAreToldFromTheType)
++{
++    EXPECT_EQ(fm::describeFile(base::url::fromLocalFile(write("a.pdf", pdfWithPages(1, 200, 100)))).kind,
++              PreviewFile::Kind::Pdf);
++    // What the file holds is for the helper to find out.
++    EXPECT_EQ(fm::describeFile(base::url::fromLocalFile(write("broken.pdf", "%PDF-1.7\nnothing\n"))).kind,
++              PreviewFile::Kind::Pdf);
++    EXPECT_EQ(fm::describeFile(base::url::fromLocalFile(write("notes.txt", "Words.\n"))).kind,
++              PreviewFile::Kind::Text);
++}
++
++TEST_F(QuickLookTest, APdfOpensWithItsPagesAndDrawsThem)
++{
++    fm::PreviewController controller;
++    ASSERT_TRUE(present(controller, {write("three.pdf", pdfWithPages(3, 200, 100))}));
++    const PreviewFile& file = controller.file();
++    ASSERT_EQ(file.kind, PreviewFile::Kind::Pdf);
++    EXPECT_TRUE(file.message.empty());
++    EXPECT_EQ(file.pageCount, 3);
++    EXPECT_DOUBLE_EQ(file.pageWidth, 200);
++    EXPECT_DOUBLE_EQ(file.pageHeight, 100);
++
++    fm::PdfDocument* document = controller.pdf();
++    ASSERT_NE(document, nullptr);
++    EXPECT_TRUE(running(document->helper()));
++    int drawnPage = -1;
++    ui::RasterImage drawn;
++    const base::Subscription subscription = document->rendered.connect([&](int page, int, ui::RasterImage image) {
++        drawnPage = page;
++        drawn = std::move(image);
++    });
++    ASSERT_TRUE(document->render(2, 300));
++    // One page at a time.
++    EXPECT_FALSE(document->render(1, 300));
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return drawnPage >= 0; }, 20000));
++    EXPECT_EQ(drawnPage, 2);
++    ASSERT_FALSE(drawn.isNull());
++    EXPECT_EQ(drawn.width(), 300);
++    EXPECT_EQ(drawn.height(), 150);
++    EXPECT_EQ(document->fittingWidth(2, 300), 300);
++    // No page, and no size a page is drawn at.
++    EXPECT_FALSE(document->render(3, 300));
++    EXPECT_FALSE(document->render(0, 0));
++    EXPECT_FALSE(document->render(0, 1000000));
++    controller.close();
++}
++
++TEST_F(QuickLookTest, BrokenAndProtectedPdfsShowTheGenericViewWithTheReason)
++{
++    const std::string locked = directory.filePath("locked.pdf");
++    std::filesystem::copy_file(std::string(FIXTURE_DIR) + "/protected.pdf", locked);
++    const struct
++    {
++        std::string path;
++        const char* message;
++    } cases[] = {
++        {write("broken.pdf", "%PDF-1.7\nnothing that follows is a document\n"), "This PDF could not be read."},
++        {write("cut.pdf", pdfWithPages(2, 200, 100).substr(0, 60)), "This PDF could not be read."},
++        {locked, "This PDF is protected by a password."},
++    };
++    for (const auto& entry : cases) {
++        fm::PreviewController controller;
++        ASSERT_TRUE(present(controller, {entry.path})) << entry.path;
++        EXPECT_EQ(controller.file().kind, PreviewFile::Kind::Generic) << entry.path;
++        EXPECT_EQ(controller.file().message, entry.message) << entry.path;
++        EXPECT_EQ(controller.file().pageCount, 0);
++        // The card still names the file.
++        EXPECT_EQ(controller.file().name, std::filesystem::path(entry.path).filename().string());
++        EXPECT_EQ(controller.pdf(), nullptr);
++        controller.close();
++    }
++}
++
++TEST_F(QuickLookTest, AHelperThatFailsLeavesTheGenericView)
++{
++    const std::string path = write("fine.pdf", pdfWithPages(1, 200, 100));
++    const char* scripts[] = {
++        // Crashes on the file.
++        "kill -SEGV $$\n",
++        // Ends without a word.
++        "exit 0\n",
++        // Says what the protocol does not have.
++        "echo 'this is no message' >&3\nexec sleep 30\n",
++        "echo '{\"event\":\"pages\",\"sizes\":[[200,-5,1]]}' >&3\nexec sleep 30\n",
++        "echo '{\"event\":\"pages\",\"sizes\":[[200,100,99999999999]]}' >&3\nexec sleep 30\n",
++        // A document without a page.
++        "echo '{\"event\":\"opened\"}' >&3\nexec sleep 30\n",
++        "echo '{\"event\":\"rendered\",\"page\":0,\"ok\":true}' >&3\nexec sleep 30\n",
++        // Floods the socket with one endless line,
++        "while :; do printf '%4096s' x; done >&3\n",
++        // with a line of thousands of members, which would take long to read,
++        "{ printf '{'; i=0; while [ $i -lt 20000 ]; do printf '\"k%d\":1,' $i; i=$((i+1)); done;"
++        " echo '\"event\":\"opened\"}'; } >&3\nexec sleep 30\n",
++        // and with short lines without end.
++        "while :; do echo '{\"event\":\"pages\",\"sizes\":[]}'; done >&3\n",
++    };
++    for (const char* script : scripts) {
++        TemporaryDir helpers;
++        writeHelper(helpers, "cutefish-quicklook-pdf", script);
++        fm::setPreviewHelperDirectory(helpers.path());
++        fm::PreviewController controller;
++        ASSERT_TRUE(present(controller, {path})) << script;
++        EXPECT_EQ(controller.file().kind, PreviewFile::Kind::Generic) << script;
++        EXPECT_EQ(controller.file().message, "This file could not be previewed.") << script;
++        EXPECT_EQ(controller.pdf(), nullptr);
++        controller.close();
++    }
++
++    // No helper at all.
++    TemporaryDir none;
++    fm::setPreviewHelperDirectory(none.path());
++    fm::PreviewController controller;
++    ASSERT_TRUE(present(controller, {path}));
++    EXPECT_EQ(controller.file().kind, PreviewFile::Kind::Generic);
++    EXPECT_EQ(controller.file().message, "This file could not be previewed.");
++}
++
++TEST_F(QuickLookTest, AHelperThatCrashesWhileDrawingTurnsThePageIntoTheGenericView)
++{
++    TemporaryDir helpers;
++    // Opens as a document would, and dies of the first page it is asked for.
++    writeHelper(helpers, "cutefish-quicklook-pdf",
++                "echo '{\"event\":\"pages\",\"sizes\":[[200,100,2]]}' >&3\necho '{\"event\":\"opened\"}' >&3\n"
++                "read request <&3\nkill -SEGV $$\n");
++    fm::setPreviewHelperDirectory(helpers.path());
++    fm::PreviewController controller;
++    fm::PreviewWindow preview(controller);
++    ASSERT_TRUE(present(controller, {write("fine.pdf", pdfWithPages(2, 200, 100))}));
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return preview.isShown(); }));
++    preview.window()->grab();
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(),
++                                 [&] { return controller.file().kind == PreviewFile::Kind::Generic; }, 20000));
++    EXPECT_EQ(controller.file().message, "This file could not be previewed.");
++    EXPECT_EQ(controller.pdf(), nullptr);
++    preview.window()->grab();
++    EXPECT_EQ(find<fm::PreviewPdfView>(preview.window()->contentView()), nullptr);
++    controller.close();
++}
++
++TEST_F(QuickLookTest, MovingOnAndClosingStopThePdfHelperAtOnce)
++{
++    fm::PreviewController controller;
++    ASSERT_TRUE(present(controller, {write("one.pdf", pdfWithPages(1, 200, 100)),
++                                     write("two.pdf", pdfWithPages(2, 300, 400)), write("notes.txt", "Words.\n")}));
++    ASSERT_NE(controller.pdf(), nullptr);
++    const pid_t first = controller.pdf()->helper();
++    ASSERT_TRUE(running(first));
++
++    controller.step(1);
++    EXPECT_TRUE(gone(first));
++    ASSERT_TRUE(loaded(controller));
++    ASSERT_EQ(controller.file().kind, PreviewFile::Kind::Pdf);
++    EXPECT_EQ(controller.file().pageCount, 2);
++    const pid_t second = controller.pdf()->helper();
++    ASSERT_TRUE(running(second));
++
++    controller.step(1);
++    EXPECT_TRUE(gone(second));
++    EXPECT_EQ(controller.pdf(), nullptr);
++    ASSERT_TRUE(loaded(controller));
++    EXPECT_EQ(controller.file().kind, PreviewFile::Kind::Text);
++
++    controller.step(-1);
++    ASSERT_TRUE(loaded(controller));
++    ASSERT_NE(controller.pdf(), nullptr);
++    const pid_t third = controller.pdf()->helper();
++    ASSERT_TRUE(running(third));
++    controller.close();
++    EXPECT_TRUE(gone(third));
++    EXPECT_EQ(controller.pdf(), nullptr);
++}
++
++TEST_F(QuickLookTest, ThePdfWindowSuitsThePageAndScrollsThroughThePages)
++{
++    fm::PreviewController controller;
++    fm::PreviewWindow preview(controller);
++    ASSERT_TRUE(present(controller, {write("slides.pdf", pdfWithPages(12, 400, 200)), write("notes.txt", "Words.\n")}));
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return preview.isShown(); }));
++    preview.window()->grab();
++
++    fm::PreviewPdfView* view = find<fm::PreviewPdfView>(preview.window()->contentView());
++    ASSERT_NE(view, nullptr);
++    // As wide and tall as the page, under the header.
++    const ui::SizeF window = preview.window()->size();
++    EXPECT_GE(window.width, 400);
++    EXPECT_NEAR(view->geometry().width / view->geometry().height, 2.0, 0.02);
++    EXPECT_NEAR(window.height - view->geometry().height, 40, 0.5);
++    EXPECT_EQ(view->pageCount(), 12);
++    EXPECT_EQ(view->badgeText(), "Page 1 of 12");
++
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return view->drawnPages() >= 2; }, 20000));
++    // The page itself: its red square at the top left, and white paper.
++    const ui::RectF page = view->pageRectInView(0);
++    EXPECT_TRUE(red(colourAt(preview.window(), view, {page.x + 8, page.y + 8})));
++    EXPECT_TRUE(white(colourAt(preview.window(), view, {page.x + page.width / 2, page.y + page.height / 2})));
++
++    EXPECT_TRUE(view->handleKey(ui::KeyEvent {.key = ui::key::PageDown}));
++    EXPECT_EQ(view->currentPage(), 1);
++    EXPECT_TRUE(view->handleKey(ui::KeyEvent {.key = ui::key::End}));
++    EXPECT_EQ(view->currentPage(), 11);
++    EXPECT_EQ(view->badgeText(), "Page 12 of 12");
++    // The last pages are drawn, and those of the start, far from sight, dropped.
++    ASSERT_TRUE(fmtest::runUntil(
++            s_app->loop(), [&] { return view->drawnPages() >= 2 && !controller.pdf()->isRendering(); }, 20000));
++    preview.window()->grab();
++    EXPECT_LE(view->drawnPages(), size_t(2 + fm::PreviewPdfView::kKeptAround));
++    const ui::RectF last = view->pageRectInView(11);
++    EXPECT_TRUE(red(colourAt(preview.window(), view, {last.x + 8, last.y + 8})));
++    EXPECT_TRUE(view->handleKey(ui::KeyEvent {.key = ui::key::Home}));
++    EXPECT_EQ(view->badgeText(), "Page 1 of 12");
++    // The arrow keys stay the window's.
++    EXPECT_FALSE(view->handleKey(ui::KeyEvent {.key = ui::key::Down}));
++
++    // Space closes the preview, as on a Mac.
++    preview.sendKey(ui::key::Right, ui::NoModifier);
++    ASSERT_TRUE(loaded(controller));
++    EXPECT_EQ(controller.currentIndex(), 1);
++    EXPECT_EQ(controller.pdf(), nullptr);
++    EXPECT_TRUE(preview.isShown());
++    preview.window()->grab();
++    EXPECT_EQ(find<fm::PreviewPdfView>(preview.window()->contentView()), nullptr);
++    preview.sendKey(ui::key::Space, ui::NoModifier);
++    EXPECT_FALSE(controller.isVisible());
++}
++
++TEST_F(QuickLookTest, AVeryLongPageIsDrawnNarrowerAndScaledUp)
++{
++    fm::PreviewController controller;
++    fm::PreviewWindow preview(controller);
++    // Seventy times as tall as wide: at the window's width, taller than any picture.
++    ASSERT_TRUE(present(controller, {write("roll.pdf", pdfWithPages(2, 200, 14000))}));
++    ASSERT_EQ(controller.file().kind, PreviewFile::Kind::Pdf) << controller.file().message;
++    fm::PdfDocument* document = controller.pdf();
++    ASSERT_NE(document, nullptr);
++    EXPECT_EQ(document->heightFor(0, 1000), 70000);
++    const int fitting = document->fittingWidth(0, 1000);
++    EXPECT_GT(fitting, 200);
++    EXPECT_LT(fitting, 1000);
++    EXPECT_LE(document->heightFor(0, fitting), fm::SharedPixels::kMaximumExtent);
++    EXPECT_GT(document->heightFor(0, fitting + 1), fm::SharedPixels::kMaximumExtent);
++    // Narrower still for less memory, and as asked where that fits.
++    const int smaller = document->fittingWidth(0, 1000, 1000000);
++    EXPECT_GT(smaller, 0);
++    EXPECT_LE(int64_t(smaller) * document->heightFor(0, smaller), 1000000);
++    EXPECT_EQ(document->fittingWidth(0, 100), 100);
++
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return preview.isShown(); }));
++    preview.window()->grab();
++    fm::PreviewPdfView* view = find<fm::PreviewPdfView>(preview.window()->contentView());
++    ASSERT_NE(view, nullptr);
++    // Both pages are drawn, the second ahead of sight, and then no more is asked for.
++    ASSERT_TRUE(fmtest::runUntil(
++            s_app->loop(), [&] { return view->drawnPages() == 2 && !document->isRendering(); }, 30000));
++    EXPECT_LE(view->drawnBytes(), size_t(2 * 4 * fm::PreviewPdfView::kMaximumPagePixels));
++    int drawn = 0;
++    const base::Subscription subscription = document->rendered.connect([&](int, int, ui::RasterImage) { ++drawn; });
++    for (int i = 0; i < 10; ++i) {
++        fmtest::runFor(s_app->loop(), 30);
++        preview.window()->grab();
++    }
++    EXPECT_EQ(drawn, 0);
++    // The square is a tenth of the page wide.
++    const ui::RectF page = view->pageRectInView(0);
++    EXPECT_TRUE(red(colourAt(preview.window(), view, {page.x + page.width / 20, page.y + page.width / 20})));
++    EXPECT_TRUE(white(colourAt(preview.window(), view, {page.x + page.width / 2, page.y + page.width / 4})));
++    controller.close();
++}
++
++TEST_F(QuickLookTest, PagesKeptStayWithinTheMemorySetAside)
++{
++    fm::PreviewController controller;
++    fm::PreviewWindow preview(controller);
++    ASSERT_TRUE(present(controller, {write("slides.pdf", pdfWithPages(12, 400, 200))}));
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return preview.isShown(); }));
++    preview.window()->grab();
++    fm::PreviewPdfView* view = find<fm::PreviewPdfView>(preview.window()->contentView());
++    ASSERT_NE(view, nullptr);
++    fm::PdfDocument* document = controller.pdf();
++    ASSERT_NE(document, nullptr);
++    ASSERT_TRUE(fmtest::runUntil(
++            s_app->loop(), [&] { return view->drawnPages() >= 2 && !document->isRendering(); }, 20000));
++    const size_t page = view->drawnBytes() / view->drawnPages();
++    ASSERT_GT(page, 0u);
++
++    // Room for two pages and a half: those in sight, and none ahead that would not fit.
++    fm::PreviewPdfView::setMaximumKept(2 * page + page / 2);
++    for (int i = 0; i < 4; ++i) {
++        EXPECT_TRUE(view->handleKey(ui::KeyEvent {.key = ui::key::PageDown}));
++        ASSERT_TRUE(fmtest::runUntil(
++                s_app->loop(), [&] { return view->drawnPages() >= 1 && !document->isRendering(); }, 20000));
++        preview.window()->grab();
++        fmtest::runFor(s_app->loop(), 100);
++        EXPECT_LE(view->drawnBytes(), fm::PreviewPdfView::maximumKept());
++        EXPECT_GE(view->drawnPages(), 1u);
++    }
++    // Nothing is drawn and dropped in turns.
++    int drawn = 0;
++    const base::Subscription subscription = document->rendered.connect([&](int, int, ui::RasterImage) { ++drawn; });
++    for (int i = 0; i < 10; ++i) {
++        fmtest::runFor(s_app->loop(), 30);
++        preview.window()->grab();
++    }
++    EXPECT_EQ(drawn, 0);
++    controller.close();
++}
++
++TEST_F(QuickLookTest, APageThatTakesTooLongCostsOnlyItself)
++{
++    TemporaryDir helpers;
++    // Opens as a document would, and never answers for a page.
++    writeHelper(helpers, "cutefish-quicklook-pdf",
++                "echo '{\"event\":\"pages\",\"sizes\":[[200,100,3]]}' >&3\necho '{\"event\":\"opened\"}' >&3\n"
++                "read request <&3\nexec sleep 30\n");
++    fm::setPreviewHelperDirectory(helpers.path());
++    fm::PdfDocument::setPatience(std::chrono::milliseconds(1000));
++    fm::PreviewController controller;
++    ASSERT_TRUE(present(controller, {write("fine.pdf", pdfWithPages(3, 200, 100))}));
++    ASSERT_EQ(controller.file().kind, PreviewFile::Kind::Pdf) << controller.file().message;
++    fm::PdfDocument* document = controller.pdf();
++    ASSERT_NE(document, nullptr);
++    int answered = 0;
++    int blank = 0;
++    int resumed = 0;
++    const base::Subscription drawn = document->rendered.connect([&](int, int, ui::RasterImage image) {
++        ++answered;
++        blank += image.isNull() ? 1 : 0;
++    });
++    const base::Subscription again = document->resumed.connect([&] { ++resumed; });
++
++    for (int page = 0; page < 2; ++page) {
++        const pid_t helper = document->helper();
++        ASSERT_TRUE(running(helper));
++        ASSERT_TRUE(document->render(page, 100));
++        ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return answered == page + 1; }, 20000));
++        // That page stays empty; the document stays, with a helper started anew.
++        EXPECT_EQ(blank, page + 1);
++        EXPECT_TRUE(gone(helper));
++        EXPECT_EQ(document->state(), fm::PdfDocument::State::Opened);
++        EXPECT_EQ(controller.file().kind, PreviewFile::Kind::Pdf);
++        ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return resumed == page + 1; }, 20000));
++        EXPECT_FALSE(document->isRendering());
++        EXPECT_NE(document->helper(), helper);
++    }
++    // Not for ever: a document whose pages all stall is given up.
++    ASSERT_TRUE(document->render(2, 100));
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(),
++                                 [&] { return controller.file().kind == PreviewFile::Kind::Generic; }, 20000));
++    EXPECT_EQ(controller.file().message, "This file could not be previewed.");
++    EXPECT_EQ(controller.pdf(), nullptr);
++    controller.close();
++}
++
++TEST_F(QuickLookTest, AHelperThatDoesNotReactIsLeftBehindAtOnce)
++{
++    // Those of the tests before this one are collected.
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [] { return fm::killedHelperCount() == 0; }, 20000));
++    fm::PreviewController controller;
++    ASSERT_TRUE(present(controller, {write("one.pdf", pdfWithPages(1, 200, 100)), write("notes.txt", "Words.\n")}));
++    ASSERT_NE(controller.pdf(), nullptr);
++    const pid_t helper = controller.pdf()->helper();
++    ASSERT_TRUE(running(helper));
++    // It answers nothing any more.
++    ASSERT_EQ(::kill(helper, SIGSTOP), 0);
++
++    const auto before = std::chrono::steady_clock::now();
++    controller.step(1);
++    EXPECT_LT(std::chrono::steady_clock::now() - before, std::chrono::milliseconds(200));
++    // Killed, and not waited for: it is collected when the loop hears of its end.
++    EXPECT_EQ(fm::killedHelperCount(), 1u);
++    EXPECT_TRUE(gone(helper));
++    ASSERT_TRUE(loaded(controller));
++    EXPECT_EQ(controller.file().kind, PreviewFile::Kind::Text);
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [] { return fm::killedHelperCount() == 0; }, 20000));
++    controller.close();
++}
++
++TEST_F(QuickLookTest, AFileWhoseHelperTakesLongDoesNotLeaveTheOneBeforeInTheWindow)
++{
++    fm::PreviewController controller;
++    fm::PreviewWindow preview(controller);
++    ASSERT_TRUE(present(controller, {write("one.pdf", pdfWithPages(2, 400, 200)),
++                                     write("two.pdf", pdfWithPages(1, 400, 200))}));
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return preview.isShown(); }));
++    preview.window()->grab();
++    ASSERT_NE(find<fm::PreviewPdfView>(preview.window()->contentView()), nullptr);
++
++    // The next file's helper says nothing for a long while.
++    TemporaryDir helpers;
++    writeHelper(helpers, "cutefish-quicklook-pdf", "exec sleep 30\n");
++    fm::setPreviewHelperDirectory(helpers.path());
++    preview.sendKey(ui::key::Right, ui::NoModifier);
++    EXPECT_FALSE(controller.showsCard());
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return controller.showsCard(); }, 5000));
++    // Still opening, and shown as a file like any other meanwhile.
++    EXPECT_TRUE(controller.isLoading());
++    EXPECT_EQ(controller.file().name, "two.pdf");
++    EXPECT_EQ(controller.file().kind, PreviewFile::Kind::Generic);
++    preview.window()->grab();
++    EXPECT_EQ(find<fm::PreviewPdfView>(preview.window()->contentView()), nullptr);
++    controller.close();
++}
