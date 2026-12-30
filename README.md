@@ -1,11 +1,16 @@
 # Cutefish for KintsugiOS
 
-Builds two programs of [CutefishOS](https://github.com/cutefishos) for KintsugiOS
+Builds programs of [CutefishOS](https://github.com/cutefishos) for KintsugiOS
 (Linux Mint 27, Ubuntu 26.04), with the toolkit and framework they need:
 
 - the **file manager**, which the installer offers as an alternative to Nemo
 - the **Disk Utility** ("Festplattendienstprogramm"), for erasing, partitioning
   and checking disks, also from the live system
+- the **system monitor** ("Aktivitätsanzeige")
+- **Preview** ("Vorschau"), the viewer for images and PDF documents. In the Cutefish
+  session it opens them by default, once installed: `cutefish-core` already names
+  it in its `cutefish-mimeapps.list`. A list in `/etc/xdg` or a user's own choice
+  comes first.
 
 This branch, `desktop`, is a trial: it also builds the whole Cutefish desktop
 (session, compositor, login screen, settings, portal) for the branch
@@ -111,9 +116,10 @@ disk, is cut out; the window talks to the one in `iso-builder`, which keeps all
 data. The window also has pages of our own: Wi-Fi, region, keyboard, where to
 install, programs.
 
-Not built: Cutefish's web browser, boot screen, terminal and small
-programs, and the packages `cutefish-desktop` and `cutefish-release`. Those two
-would rename the system and add Cutefish's own package source for Debian.
+Not built: Cutefish's web browser, boot screen, terminal, text editor, video
+player, calendar, calculator, clock and computer use, and the packages
+`cutefish-desktop` and `cutefish-release`. Those two would rename the system and
+add Cutefish's own package source for Debian.
 
 ## License
 
