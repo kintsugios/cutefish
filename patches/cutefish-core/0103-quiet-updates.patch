@@ -1,0 +1,235 @@
+diff --git a/cutefish-services/CMakeLists.txt b/cutefish-services/CMakeLists.txt
+index 2df8f2a..1a52463 100644
+--- a/cutefish-services/CMakeLists.txt
++++ b/cutefish-services/CMakeLists.txt
+@@ -109,3 +109,5 @@ install(FILES appearance/gtk/gtk-3.0.css appearance/gtk/gtk-4.0.css
+ install(FILES appearance/56-cutefish-sans.conf DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/fonts/conf.d)
+ install(FILES brightness/60-cutefish-ddc.rules DESTINATION lib/udev/rules.d)
+ install(FILES brightness/cutefish-ddc.conf DESTINATION lib/modules-load.d)
++# Updates are in Settings. Linux Mint hides its own update manager by this list.
++install(FILES softwareupdate/90-cutefish-updates.menu DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/linuxmint/adjustments)
+diff --git a/cutefish-services/softwareupdate/90-cutefish-updates.menu b/cutefish-services/softwareupdate/90-cutefish-updates.menu
+new file mode 100644
+index 0000000..5421dad
+--- /dev/null
++++ b/cutefish-services/softwareupdate/90-cutefish-updates.menu
+@@ -0,0 +1 @@
++hide /usr/share/applications/mintupdate.desktop
+diff --git a/cutefish-services/softwareupdate/softwareupdate.cpp b/cutefish-services/softwareupdate/softwareupdate.cpp
+index 011d485..a2f0941 100644
+--- a/cutefish-services/softwareupdate/softwareupdate.cpp
++++ b/cutefish-services/softwareupdate/softwareupdate.cpp
+@@ -39,10 +39,8 @@ SoftwareUpdate::SoftwareUpdate(dbus::Connection *system, dbus::Connection *sessi
+     , m_system(system)
+     , m_session(session)
+     , m_settings(settings)
+-    , m_updatesNotification(session)
+     , m_installedNotification(session)
+ {
+-    setupNotification(m_updatesNotification);
+     setupNotification(m_installedNotification);
+ 
+     m_timer.setSingleShot(true);
+@@ -51,6 +49,8 @@ SoftwareUpdate::SoftwareUpdate(dbus::Connection *system, dbus::Connection *sessi
+             checkIfDue();
+         else
+             findPackageKit();
++        // Again for a dock that started later.
++        showCount();
+         m_timer.start(kCheckInterval);
+     };
+ 
+@@ -146,6 +146,7 @@ void SoftwareUpdate::updatesChanged()
+     // Available precedes checkFinished, which starts the install immediately.
+     if (m_check == Check::BeforeUpdate && m_updates->state() == Updates::State::Available)
+         return;
++    showCount();
+     const std::string state = stateName();
+     if (state != m_announcedState || state == "available") {
+         m_announcedState = state;
+@@ -166,8 +167,6 @@ void SoftwareUpdate::checkFinished(bool success)
+         return;
+     if (check == Check::BeforeUpdate)
+         m_updates->update(true);
+-    else if (check == Check::Background)
+-        notifyUpdates();
+ }
+ 
+ void SoftwareUpdate::installed()
+@@ -182,13 +181,16 @@ void SoftwareUpdate::installed()
+     m_installedNotification.show();
+ }
+ 
+-void SoftwareUpdate::notifyUpdates()
++// Nothing pops up for updates: the dock shows their number on Settings.
++void SoftwareUpdate::showCount() const
+ {
+-    const uint64_t count = m_updates->packages().size();
+-    m_updatesNotification.setSummary(tr("Software Updates Available"));
+-    m_updatesNotification.setBody(trn("{n} update is available for this computer.",
+-                                      "{n} updates are available for this computer.", count));
+-    m_updatesNotification.show();
++    if (!m_session)
++        return;
++    const int64_t count = m_updates && m_updates->state() == Updates::State::Available
++            ? int64_t(m_updates->packages().size()) : 0;
++    const dbus::VariantMap properties {{"count", dbus::Variant(count)}, {"count-visible", dbus::Variant(count > 0)}};
++    m_session->emitSignal(kPath, "com.canonical.Unity.LauncherEntry", "Update",
++                          std::string("application://cutefish-settings.desktop"), properties);
+ }
+ 
+ void SoftwareUpdate::setupNotification(Notification &notification)
+diff --git a/cutefish-services/softwareupdate/softwareupdate.h b/cutefish-services/softwareupdate/softwareupdate.h
+index 6104685..7e4373d 100644
+--- a/cutefish-services/softwareupdate/softwareupdate.h
++++ b/cutefish-services/softwareupdate/softwareupdate.h
+@@ -19,8 +19,8 @@
+ #include "notification.h"
+ 
+ // System updates through PackageKit, installed while the session runs:
+-// checked once a day and announced when there are some, installed from
+-// Settings, which reads and drives them through
++// checked once a day, their number shown on the icon of Settings in the
++// dock, installed from Settings, which reads and drives them through
+ // org.cutefish.Services.SoftwareUpdate. After an install it suggests a
+ // restart until the next boot. Without PackageKit it does nothing.
+ class SoftwareUpdate
+@@ -59,7 +59,7 @@ private:
+     void updatesChanged();
+     void checkFinished(bool success);
+     void installed();
+-    void notifyUpdates();
++    void showCount() const;
+     void setupNotification(Notification &notification);
+     bool restartSuggested() const;
+     std::vector<std::tuple<std::string, std::string, std::string>> updateList() const;
+@@ -71,7 +71,6 @@ private:
+     std::unique_ptr<cutefish::packagekit::Availability> m_availability;
+     std::unique_ptr<cutefish::packagekit::Updates> m_updates;
+     std::unique_ptr<cutefish::base::dbus::Object> m_object;
+-    Notification m_updatesNotification;
+     Notification m_installedNotification;
+     std::vector<cutefish::base::Subscription> m_subscriptions;
+     cutefish::base::Timer m_timer;
+diff --git a/session/autostartentries.cpp b/session/autostartentries.cpp
+index 92e0f74..55a25de 100644
+--- a/session/autostartentries.cpp
++++ b/session/autostartentries.cpp
+@@ -38,7 +38,9 @@ static bool isExecutableFile(const std::string& path)
+ bool isStartedBySession(const std::string& executable)
+ {
+     static const char* const programs[] = {"cutefish-services", "cutefish-appruntime", "cutefish-filemanager",
+-                                           "cutefish-compositor", "cutefish-polkit-agent", "xdg-user-dirs-update"};
++                                           "cutefish-compositor", "cutefish-polkit-agent", "xdg-user-dirs-update",
++                                           // cutefish-services looks for updates
++                                           "mintupdate-launcher"};
+     return std::find(std::begin(programs), std::end(programs), executable) != std::end(programs);
+ }
+ 
+diff --git a/session/tests/autostart_test.cpp b/session/tests/autostart_test.cpp
+index 9e8d4c3..6520b79 100644
+--- a/session/tests/autostart_test.cpp
++++ b/session/tests/autostart_test.cpp
+@@ -73,5 +73,6 @@ TEST(Autostart, sessionPrograms)
+ {
+     EXPECT_TRUE(isStartedBySession("cutefish-polkit-agent"));
+     EXPECT_TRUE(isStartedBySession("cutefish-services"));
++    EXPECT_TRUE(isStartedBySession("mintupdate-launcher"));
+     EXPECT_FALSE(isStartedBySession("cutefish-calendar-reminders"));
+ }
+diff --git a/tests/softwareupdate/softwareupdate_test.cpp b/tests/softwareupdate/softwareupdate_test.cpp
+index c7851da..89d6281 100644
+--- a/tests/softwareupdate/softwareupdate_test.cpp
++++ b/tests/softwareupdate/softwareupdate_test.cpp
+@@ -77,6 +77,17 @@ public:
+         m_notifications->addSignal("ActionInvoked", "us");
+         EXPECT_TRUE(m_notifications->publish());
+ 
++        dbus::MatchRule badge;
++        badge.interface = "com.canonical.Unity.LauncherEntry";
++        badge.member = "Update";
++        m_badge = m_bus->subscribe(badge, [this](const dbus::Message &message) {
++            std::string uri;
++            dbus::VariantMap properties;
++            ASSERT_TRUE(message.read(uri, properties));
++            EXPECT_EQ(uri, "application://cutefish-settings.desktop");
++            count = properties.at("count-visible").value<bool>() ? properties.at("count").value<int64_t>() : 0;
++        });
++
+         m_session = std::make_unique<dbus::Object>(m_bus.get(), "/Session", "org.cutefish.Session");
+         m_session->addMethod("reboot", [this] { calls.push_back("reboot"); });
+         EXPECT_TRUE(m_session->publish());
+@@ -109,6 +120,8 @@ public:
+     // PackageKit's methods and the session's reboot, in order.
+     std::vector<std::string> calls;
+     std::vector<Notice> notices;
++    // On the icon of Settings; -1 before the first signal.
++    int64_t count = -1;
+ 
+ private:
+     dbus::ObjectPath createTransaction()
+@@ -159,6 +172,7 @@ private:
+     dbus::Object *heldObject() { return m_objects[m_held].get(); }
+ 
+     std::unique_ptr<dbus::Connection> m_bus;
++    dbus::Match m_badge;
+     std::unique_ptr<dbus::Object> m_daemon;
+     std::unique_ptr<dbus::Object> m_notifications;
+     std::unique_ptr<dbus::Object> m_session;
+@@ -289,18 +303,20 @@ TEST_F(SoftwareUpdateTest, ASessionStartsFromTheKnownLists)
+     EXPECT_FALSE(settings->contains("SoftwareUpdate/LastCheck"));
+ }
+ 
+-TEST_F(SoftwareUpdateTest, ADueCheckAnnouncesTheUpdates)
++TEST_F(SoftwareUpdateTest, ADueCheckShowsTheCountWithoutANotification)
+ {
++    fakes.updates.clear();
+     start();
+-    ASSERT_TRUE(settlesIn("available"));
++    ASSERT_TRUE(settlesIn("up-to-date"));
++    ASSERT_TRUE(testsupport::waitFor(loop, [&] { return fakes.count == 0; }));
+     fakes.calls.clear();
++    fakes.updates = {{5, "tzdata;2026g-0+deb13u1;all;debian-stable-updates", "time zone data"}};
+ 
+     service->checkIfDue();
+-    ASSERT_TRUE(testsupport::waitFor(loop, [&] { return fakes.notices.size() == 1; }));
++    ASSERT_TRUE(testsupport::waitFor(loop, [&] { return fakes.count == 1; }));
++    settle();
+     EXPECT_EQ(fakes.calls, (std::vector<std::string> {"RefreshCache", "GetUpdates"}));
+-    EXPECT_EQ(fakes.notices[0].summary, "Software Updates Available");
+-    EXPECT_EQ(fakes.notices[0].body, "2 updates are available for this computer.");
+-    EXPECT_EQ(fakes.notices[0].actions, (std::vector<std::string> {"default", ""}));
++    EXPECT_TRUE(fakes.notices.empty());
+     const int64_t lastCheck = settings->intValue("SoftwareUpdate/LastCheck", 0);
+     EXPECT_LE(std::time(nullptr) - lastCheck, 5);
+ 
+@@ -308,10 +324,6 @@ TEST_F(SoftwareUpdateTest, ADueCheckAnnouncesTheUpdates)
+     service->checkIfDue();
+     settle();
+     EXPECT_EQ(fakes.calls.size(), 2u);
+-    EXPECT_EQ(fakes.notices.size(), 1u);
+-
+-    fakes.click(1);
+-    ASSERT_TRUE(testsupport::waitFor(loop, [&] { return settingsOpened == 1; }));
+ }
+ 
+ TEST_F(SoftwareUpdateTest, ABackgroundCheckPublishesNewVersionsWhileUpdatesStayAvailable)
+@@ -338,7 +350,7 @@ TEST_F(SoftwareUpdateTest, ADayAfterTheLastCheckItChecksAgain)
+ 
+     settings->setValue("SoftwareUpdate/LastCheck", int64_t(std::time(nullptr) - 25 * 3600));
+     service->checkIfDue();
+-    ASSERT_TRUE(testsupport::waitFor(loop, [&] { return fakes.notices.size() == 1; }));
++    ASSERT_TRUE(testsupport::waitFor(loop, [&] { return fakes.calls.size() == 3; }));
+     EXPECT_EQ(fakes.calls, (std::vector<std::string> {"GetUpdates", "RefreshCache", "GetUpdates"}));
+ }
+ 
+@@ -375,6 +387,9 @@ TEST_F(SoftwareUpdateTest, AnInstallSuggestsARestart)
+     EXPECT_EQ(fakes.notices[0].summary, "Updates Installed");
+     EXPECT_EQ(fakes.notices[0].body, "Restart the computer to finish installing them.");
+     EXPECT_EQ(fakes.notices[0].actions, (std::vector<std::string> {"default", ""}));
++    EXPECT_EQ(fakes.count, 0);
++    fakes.click(1);
++    ASSERT_TRUE(testsupport::waitFor(loop, [&] { return settingsOpened == 1; }));
+ 
+     ASSERT_TRUE(call("restart"));
+     ASSERT_TRUE(called("reboot"));
