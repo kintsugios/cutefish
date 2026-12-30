@@ -1,0 +1,296 @@
+Open with a disk or volume selected: --device, --erase
+
+For the installer: cutefish-disk-utility --device /dev/sda --erase. A running
+window takes it over D-Bus (org.cutefish.DiskUtility, select).
+
+diff --git a/src/application.cpp b/src/application.cpp
+index cd7a6c6..36a375f 100644
+--- a/src/application.cpp
++++ b/src/application.cpp
+@@ -74,6 +74,14 @@ void Application::open(const std::vector<std::string>& paths, const std::string&
+         openRequested.emit(files);
+ }
+ 
++void Application::select(const std::string& device, bool erase)
++{
++    // The link of a stable name is followed here: UDisks2 may not know it.
++    std::error_code error;
++    const std::filesystem::path resolved = std::filesystem::canonical(device, error);
++    selectRequested.emit(error ? device : resolved.string(), erase);
++}
++
+ void Application::publish(cutefish::base::dbus::Connection* bus)
+ {
+     if (!bus)
+@@ -86,6 +94,13 @@ void Application::publish(cutefish::base::dbus::Connection* bus)
+             open(paths);
+         },
+         cutefish::base::dbus::ArgumentNames{{"paths", "activationToken"}, {}});
++    m_object->addMethod(
++        "select",
++        [this](const std::string& device, bool erase, const std::string& activationToken) {
++            activateRequested.emit(activationToken);
++            select(device, erase);
++        },
++        cutefish::base::dbus::ArgumentNames{{"device", "erase", "activationToken"}, {}});
+     m_object->publish();
+ }
+ 
+diff --git a/src/application.h b/src/application.h
+index 6d43aed..43bf8d7 100644
+--- a/src/application.h
++++ b/src/application.h
+@@ -53,11 +53,17 @@ public:
+     // given, and dropped otherwise.
+     void open(const std::vector<std::string>& paths, const std::string& directory = {});
+ 
++    // Shows the device, such as "/dev/sda" or a link to it, once UDisks2 has
++    // it; with erase, its Erase dialog too.
++    void select(const std::string& device, bool erase);
++
+     // Another launch asked for the window.
+     cutefish::base::Signal<const std::string&> activateRequested;
+     cutefish::base::Signal<> quitRequested;
+     // Disk images to attach.
+     cutefish::base::Signal<const std::vector<std::string>&> openRequested;
++    // The device to show, and whether to open its Erase dialog.
++    cutefish::base::Signal<const std::string&, bool> selectRequested;
+ 
+ private:
+     void scheduleProbe();
+diff --git a/src/main.cpp b/src/main.cpp
+index f750a64..9a91915 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -37,8 +37,16 @@ int main(int argc, char** argv)
+     parser.setApplicationVersion(DISK_UTILITY_VERSION);
+     parser.addHelpOption();
+     parser.addVersionOption();
++    parser.addOption({"device", "Show this disk or volume, such as /dev/sda.", "device"});
++    parser.addOption({"erase", "With --device: open its Erase dialog."});
+     parser.addPositionalArgument("images", "Disk images to attach.", "[images...]");
+     parser.process(argc, argv);
++    const std::string device = parser.value("device");
++    const bool erase = parser.isSet("erase");
++    if (erase && device.empty()) {
++        std::fprintf(stderr, "cutefish-disk-utility: --erase needs --device.\n");
++        return 1;
++    }
+ 
+     ui::Application app(argc, argv);
+     app.setApplicationId("cutefish-disk-utility");
+@@ -67,7 +75,8 @@ int main(int argc, char** argv)
+         if (!bus->requestName(::Application::kService) && !ownerOf(bus, ::Application::kService).empty()) {
+             base::dbus::Proxy running(bus, ::Application::kService, ::Application::kPath, ::Application::kService);
+             running.setTimeout(3s);
+-            const auto reply = running.call("open", paths, app.takeActivationToken());
++            const auto reply = device.empty() ? running.call("open", paths, app.takeActivationToken())
++                                              : running.call("select", device, erase, app.takeActivationToken());
+             if (!reply.isError())
+                 return 0;
+             // A second copy would work on the disks without knowing what the
+@@ -82,6 +91,8 @@ int main(int argc, char** argv)
+     views::DiskWindow window(application);
+     auto quit = application.quitRequested.connect([&window] { window.requestQuit(); });
+     window.show();
++    if (!device.empty())
++        application.select(device, erase);
+     if (!paths.empty())
+         application.open(paths);
+     return app.run();
+diff --git a/src/views/diskwindow.cpp b/src/views/diskwindow.cpp
+index ebaef51..9d1ece3 100644
+--- a/src/views/diskwindow.cpp
++++ b/src/views/diskwindow.cpp
+@@ -193,6 +193,8 @@ DiskWindow::DiskWindow(::Application& application)
+                 showError(tr("The operation was refused."), result.errorMessage);
+         }));
+     m_subscriptions.push_back(application.activateRequested.connect([this](const std::string& token) { activate(token); }));
++    m_subscriptions.push_back(application.selectRequested.connect(
++        [this](const std::string& device, bool erase) { showDevice(device, erase); }));
+     m_subscriptions.push_back(cutefish::ui::Application::instance()->languageChanged.connect([this] {
+         buildMainMenu();
+         m_root->sidebar->reload();
+@@ -284,6 +286,62 @@ void DiskWindow::rebuildTree()
+     m_root->sidebar->reload();
+     updateSelection();
+     m_context->treeChanged.emit();
++    showWantedDevice();
++}
++
++void DiskWindow::showDevice(const std::string& device, bool erase)
++{
++    m_wantedDevice = device;
++    m_wantedErase = erase;
++    showWantedDevice();
++}
++
++static bool isDevice(const udisks::Object& object, const std::string& device)
++{
++    return object.block
++            && (object.block->device == device || object.block->preferredDevice == device
++                || std::find(object.block->symlinks.begin(), object.block->symlinks.end(), device)
++                           != object.block->symlinks.end());
++}
++
++void DiskWindow::showWantedDevice()
++{
++    const udisks::Model& model = m_application.model();
++    // Until the disks and the devices of the running system are known,
++    // everything would be refused.
++    if (m_wantedDevice.empty() || !model.isReady())
++        return;
++    const std::string device = std::exchange(m_wantedDevice, {});
++    std::string id;
++    for (const auto& [path, object] : model.objects()) {
++        if (!isDevice(object, device))
++            continue;
++        // An unlocked volume is shown as the encrypted one it is in.
++        const std::string block = object.block->cryptoBackingDevice.empty() ? path : object.block->cryptoBackingDevice;
++        // A whole disk is only a row of its own among all devices; the
++        // choice of the menu is kept.
++        const std::vector<udisks::SectionNodes> all = udisks::buildTree(model, udisks::ViewMode::AllDevices);
++        for (const char* prefix : {"d:", "v:", "p:", "c:"}) {
++            if (id.empty() && udisks::findNode(all, prefix + block))
++                id = prefix + block;
++        }
++    }
++    if (id.empty()) {
++        showError(tr("The device was not found."), device);
++        return;
++    }
++    if (!udisks::findNode(m_context->tree, id)) {
++        m_context->viewMode = udisks::ViewMode::AllDevices;
++        m_context->tree = udisks::buildTree(model, m_context->viewMode);
++        m_root->sidebar->reload();
++        m_context->treeChanged.emit();
++    }
++    m_selected = id;
++    updateSelection();
++    if (!m_wantedErase || m_actions->trigger(Action::Erase))
++        return;
++    const std::string reason = m_actions->state(Action::Erase).reason;
++    showError(tr("This can't be erased."), reason.empty() ? device : reason);
+ }
+ 
+ void DiskWindow::updateSelection()
+diff --git a/src/views/diskwindow.h b/src/views/diskwindow.h
+index 39e69e3..abde9e1 100644
+--- a/src/views/diskwindow.h
++++ b/src/views/diskwindow.h
+@@ -62,6 +62,10 @@ private:
+     void rebuildTree();
+     void scheduleRebuild();
+     void updateSelection();
++    // The device another program or the command line asked for, once it is
++    // in the tree; a device that is not there is said once the disks are.
++    void showDevice(const std::string& device, bool erase);
++    void showWantedDevice();
+     void bindShortcuts();
+     void buildMainMenu();
+     void openAbout();
+@@ -78,6 +82,8 @@ private:
+     // node goes.
+     std::string m_selectedDisk;
+     bool m_rebuildScheduled = false;
++    std::string m_wantedDevice;
++    bool m_wantedErase = false;
+     std::unique_ptr<cutefish::ui::Toast> m_toast;
+     std::unique_ptr<cutefish::ui::AboutDialog> m_about;
+     std::unique_ptr<cutefish::ui::ConfirmDialog> m_error;
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index e361cd4..b2f1631 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -41,6 +41,7 @@ add_executable(disk-utility-scenario-tests
+     scenarios/detail_test.cpp
+     scenarios/volumetools_test.cpp
+     scenarios/dialog_edge_test.cpp
++    scenarios/device_test.cpp
+ )
+ target_link_libraries(disk-utility-scenario-tests PRIVATE disk-utility-ui disk-utility-fake GTest::gtest)
+ # The application tests group every running copy of these binaries.
+diff --git a/tests/scenarios/device_test.cpp b/tests/scenarios/device_test.cpp
+new file mode 100644
+index 0000000..28e2c97
+--- /dev/null
++++ b/tests/scenarios/device_test.cpp
+@@ -0,0 +1,78 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "scenario.h"
++
++#include "udisks/model.h"
++#include "views/context.h"
++
++#include <gtest/gtest.h>
++
++using namespace cutefish::ui;
++using namespace udisks::fake;
++
++class DeviceTest : public testing::Test
++{
++protected:
++    std::unique_ptr<TestDriver> dialog()
++    {
++        scenario.driver.layout();
++        Window* window = scenario.driver.dialog();
++        if (!window)
++            return nullptr;
++        auto driver = std::make_unique<TestDriver>(*window, [](const std::string& message) { ADD_FAILURE() << message; });
++        driver->layout();
++        return driver;
++    }
++
++    std::string selected() { return scenario.window->actions().selection()->id; }
++
++    Scenario scenario;
++};
++
++TEST_F(DeviceTest, ShowsADiskOfTheVolumesView)
++{
++    ASSERT_EQ(scenario.window->context().viewMode, udisks::ViewMode::Volumes);
++    scenario.application.select("/dev/sda", false);
++    EXPECT_EQ(selected(), "d:" + sample::kSata);
++    EXPECT_EQ(scenario.window->context().viewMode, udisks::ViewMode::AllDevices);
++    EXPECT_FALSE(dialog());
++}
++
++TEST_F(DeviceTest, OpensTheEraseDialog)
++{
++    scenario.application.select("/dev/sda", true);
++    auto driver = dialog();
++    ASSERT_TRUE(driver);
++    EXPECT_TRUE(driver->shows("erase:scheme"));
++    // Nothing is touched before Erase is chosen.
++    for (const udisks::Call& call : scenario.backend().calls)
++        EXPECT_EQ(call.method, "CanFormat");
++}
++
++TEST_F(DeviceTest, RefusesTheRunningSystem)
++{
++    scenario.application.select("/dev/nvme0n1", true);
++    EXPECT_EQ(selected(), "d:" + sample::kNvme);
++    auto driver = dialog();
++    ASSERT_TRUE(driver);
++    EXPECT_TRUE(driver->showsText("The disk holds the running system."));
++    EXPECT_TRUE(scenario.backend().calls.empty());
++}
++
++TEST_F(DeviceTest, WaitsForTheDisksAndNamesAMissingOne)
++{
++    ::Application application(std::make_unique<FakeBackend>());
++    views::DiskWindow window(application);
++    window.window().show();
++    application.select("/dev/sda1", false);
++    EXPECT_FALSE(window.actions().selection());
++    loadSample(application.model());
++    runPosted();
++    ASSERT_TRUE(window.actions().selection());
++    EXPECT_EQ(window.actions().selection()->id, "v:" + sample::kData);
++
++    scenario.application.select("/dev/gone", true);
++    auto driver = dialog();
++    ASSERT_TRUE(driver);
++    EXPECT_TRUE(driver->showsText("The device was not found."));
++}

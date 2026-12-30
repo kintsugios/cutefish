@@ -1,0 +1,1366 @@
+LVM groups and Btrfs subvolumes; erase to an empty disk, and say what is deleted
+
+LVM comes from UDisks2's module (udisks2-lvm2), Btrfs subvolumes from the mount
+table. The active volumes of a group are stopped before the disk is erased, and
+every member of the system's group is protected. "Empty" leaves a new partition
+map and nothing else, which an installer sees as an empty disk; it comes first
+in a live system. The dialog lists what is deleted.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5ec9f2d..14b4217 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -33,11 +33,13 @@ add_library(disk-utility-core STATIC
+     src/udisks/guard.cpp
+     src/udisks/holders.cpp
+     src/udisks/identity.cpp
++    src/udisks/lvm.cpp
+     src/udisks/model.cpp
+     src/udisks/operations.cpp
+     src/udisks/parse.cpp
+     src/udisks/properties.cpp
+     src/udisks/smart.cpp
++    src/udisks/subvolumes.cpp
+     src/udisks/system.cpp
+     src/udisks/tree.cpp
+ )
+diff --git a/po/de.po b/po/de.po
+index b9a14a1..d32f462 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -2463,3 +2463,51 @@ msgstr "Disk;Drive;Volume;Partition;Format;Erase;Mount;Image;ISO;USB;Festplatte;
+ 
+ #~ msgid "The disk image holds the running system."
+ #~ msgstr "Das Image enthält das laufende System."
++
++msgid "The device was not found."
++msgstr "Das Gerät wurde nicht gefunden."
++
++msgid "This can't be erased."
++msgstr "Das kann nicht gelöscht werden."
++
++msgid "Volume Group"
++msgstr "LVM-Gruppe"
++
++msgid "Deactivate “{name}”"
++msgstr "„{name}“ deaktivieren"
++
++msgid "Deactivating “{name}”…"
++msgstr "„{name}“ wird deaktiviert …"
++
++msgid "This is deleted:"
++msgstr "Das wird gelöscht:"
++
++msgid "“{name}” also lies on another disk. Its volumes there are lost too."
++msgstr "„{name}“ liegt auch auf einem anderen Laufwerk. Die Volumes dort gehen ebenfalls verloren."
++
++msgid "Empty, for installing a system"
++msgstr "Leer, zum Installieren eines Systems"
++
++msgid "Volume “{name}”"
++msgstr "Volume „{name}“"
++
++msgid "Subvolume “{name}”"
++msgstr "Subvolume „{name}“"
++
++msgid "More Subvolumes"
++msgstr "Weitere Subvolumes"
++
++msgid "Partition Number"
++msgstr "Partitionsnummer"
++
++msgid "“{name}” ({details})"
++msgstr "„{name}“ ({details})"
++
++msgid "“{name}” still holds data from an earlier startup disk that the system reads as partitions. Clearing it needs an administrator’s password."
++msgstr "„{name}“ enthält noch Daten eines früheren Startlaufwerks, die das System als Partitionen liest. Um sie zu entfernen, wird das Passwort eines Administrators benötigt."
++
++msgid "The leftover data on “{name}” could not be cleared: {reason}"
++msgstr "Die übrig gebliebenen Daten auf „{name}“ konnten nicht entfernt werden: {reason}"
++
++msgid "The leftover data on “{name}” could not be cleared."
++msgstr "Die übrig gebliebenen Daten auf „{name}“ konnten nicht entfernt werden."
+diff --git a/src/dialogs/erase.cpp b/src/dialogs/erase.cpp
+index faddad6..e853b2a 100644
+--- a/src/dialogs/erase.cpp
++++ b/src/dialogs/erase.cpp
+@@ -45,6 +45,11 @@ static std::string defaultFormat(const udisks::Model& model, const udisks::Node&
+                 return type;
+         }
+     }
++    // Started from a stick, a disk of the computer is erased for a new
++    // system: its installer makes the volumes.
++    if (erasesWholeDisk(node) && model.systemDevices().live && !node.drive.empty()
++        && udisks::sectionOfDrive(model, node.drive) == udisks::Section::Internal)
++        return kEmptyDisk;
+     if (!node.drive.empty() && udisks::sectionOfDrive(model, node.drive) == udisks::Section::External)
+         return "exfat";
+     return "ext4";
+@@ -118,8 +123,26 @@ void EraseDialog::buildForm()
+     message->setWrap(true);
+     message->setName("erase:explanation");
+ 
++    const Loss loss = lossOf(m_context.model, m_node);
++    std::string lost;
++    for (const std::string& volume : loss.volumes)
++        lost += "\n" + volume;
++    if (!lost.empty()) {
++        // TRANSLATORS: followed by the volumes, a line each.
++        auto* list = form->add<Label>(tr("This is deleted:") + lost);
++        list->setWrap(true);
++        list->setName("erase:loss");
++    }
++    for (const std::string& group : loss.groupsElsewhere) {
++        auto* note = form->add<Footnote>(format(tr("“{name}” also lies on another disk. Its volumes there are lost too."),
++                                                {{"name", group}}));
++        note->setName("erase:groupElsewhere");
++        note->setError(true);
++    }
++
+     Card* card = form->addCard();
+-    m_label = card->addChild<TextFieldRow>(tr("Name"), kFieldWidth)->field();
++    m_labelRow = card->addChild<TextFieldRow>(tr("Name"), kFieldWidth);
++    m_label = m_labelRow->field();
+     m_label->setName("erase:name");
+     m_label->setText(defaultLabel(m_defaultFormat));
+     m_label->onTextChanged = [this] {
+@@ -152,7 +175,7 @@ void EraseDialog::buildForm()
+         m_scheme->setName("erase:scheme");
+         m_scheme->setItems({{udisks::schemeName("gpt"), "gpt"}, {udisks::schemeName("dos"), "dos"}});
+         const udisks::Object* object = m_context.model.object(m_node.block);
+-        if (object && object->partitionTable)
++        if (object && object->partitionTable && m_defaultFormat != kEmptyDisk)
+             m_scheme->setCurrentValue(object->partitionTable->type);
+         m_scheme->onActivated = [this](int) { update(); };
+         m_schemeNote = form->add<Footnote>();
+@@ -160,6 +183,7 @@ void EraseDialog::buildForm()
+     }
+ 
+     Card* encryption = form->addCard();
++    m_encryption = encryption;
+     m_encrypt = encryption->addChild<CardRow>(tr("Encrypt"))->addContent<Switch>();
+     m_encrypt->setName("erase:encrypt");
+     m_encrypt->setPadding({0, 0, 0, 0});
+@@ -175,9 +199,9 @@ void EraseDialog::buildForm()
+     m_verifyRow->field()->setPlaceholder(tr("Required"));
+     m_verifyRow->field()->onTextChanged = [this] { update(); };
+     m_verifyRow->field()->onAccepted = [this] { erase(); };
+-    form->add<Footnote>(tr("The volume can only be read after unlocking it with the passphrase. If you forget the "
+-                           "passphrase, the data can't be recovered."))
+-        ->setName("erase:encryptNote");
++    m_encryptNote = form->add<Footnote>(tr("The volume can only be read after unlocking it with the passphrase. If you forget the "
++                           "passphrase, the data can't be recovered."));
++    m_encryptNote->setName("erase:encryptNote");
+ 
+     m_securityNote = form->add<Footnote>();
+     m_securityNote->setName("erase:securityNote");
+@@ -212,6 +236,8 @@ void EraseDialog::updateFormats()
+         }
+         items.push_back(std::move(item));
+     }
++    if (erasesWholeDisk(m_node))
++        items.push_back({tr("Empty, for installing a system"), kEmptyDisk});
+     const std::string current = m_format->currentValue();
+     m_format->setItems(std::move(items));
+     // Until the answers arrive the default stays chosen; then the first
+@@ -219,7 +245,8 @@ void EraseDialog::updateFormats()
+     m_format->setCurrentValue(current.empty() ? m_defaultFormat : current);
+     const auto& choices = m_format->items();
+     const int index = m_format->currentIndex();
+-    const bool known = m_formats.entry(m_format->currentValue()).state != FormatAvailability::State::Unknown;
++    const bool known = m_format->currentValue() != kEmptyDisk
++            && m_formats.entry(m_format->currentValue()).state != FormatAvailability::State::Unknown;
+     if (index >= 0 && known && !choices[size_t(index)].enabled) {
+         for (size_t i = 0; i < choices.size(); ++i) {
+             if (choices[i].enabled) {
+@@ -240,7 +267,7 @@ EraseRequest EraseDialog::request() const
+     request.filesystem = m_format->currentValue();
+     if (m_scheme)
+         request.scheme = m_scheme->currentValue();
+-    if (m_encrypt->isChecked()) {
++    if (m_encrypt->isChecked() && request.filesystem != kEmptyDisk) {
+         request.passphrase = m_passphraseRow->field()->text();
+         request.encryptionType = m_context.model.manager().defaultEncryptionType;
+     }
+@@ -253,6 +280,8 @@ std::string EraseDialog::problem() const
+     if (!m_format)
+         return {};
+     const std::string type = m_format->currentValue();
++    if (type == kEmptyDisk)
++        return {};
+     const int index = m_format->currentIndex();
+     // Until UDisks2 answers, Erase waits without a complaint.
+     const bool known = m_formats.entry(type).state != FormatAvailability::State::Unknown;
+@@ -275,7 +304,12 @@ void EraseDialog::update()
+ {
+     if (!m_format)
+         return;
+-    const bool encrypt = m_encrypt->isChecked();
++    // An empty disk has no volume to name or encrypt.
++    const bool empty = m_format->currentValue() == kEmptyDisk;
++    m_labelRow->setVisible(!empty);
++    m_encryption->setVisible(!empty);
++    m_encryptNote->setVisible(!empty);
++    const bool encrypt = !empty && m_encrypt->isChecked();
+     m_passphraseRow->setVisible(encrypt);
+     m_verifyRow->setVisible(encrypt);
+     if (m_schemeNote) {
+@@ -296,7 +330,7 @@ void EraseDialog::update()
+     const bool passphraseReady = !encrypt
+             || (!m_passphraseRow->field()->text().empty()
+                 && m_passphraseRow->field()->text() == m_verifyRow->field()->text());
+-    const bool formatKnown = m_formats.isAvailable(m_format->currentValue());
++    const bool formatKnown = empty || m_formats.isAvailable(m_format->currentValue());
+     m_eraseButton->setEnabled(why.empty() && passphraseReady && formatKnown);
+ }
+ 
+@@ -336,6 +370,9 @@ void EraseDialog::erase()
+ void EraseDialog::forgetViews()
+ {
+     m_label = nullptr;
++    m_labelRow = nullptr;
++    m_encryption = nullptr;
++    m_encryptNote = nullptr;
+     m_format = nullptr;
+     m_scheme = nullptr;
+     m_schemeNote = nullptr;
+diff --git a/src/dialogs/erase.h b/src/dialogs/erase.h
+index 0ecd99b..de66666 100644
+--- a/src/dialogs/erase.h
++++ b/src/dialogs/erase.h
+@@ -24,6 +24,7 @@ class Menu;
+ class ProgressBar;
+ class Switch;
+ class TextField;
++class View;
+ }
+ 
+ namespace views {
+@@ -93,6 +94,9 @@ private:
+ 
+     cutefish::ui::TextField* m_label = nullptr;
+     ChoiceButton* m_format = nullptr;
++    TextFieldRow* m_labelRow = nullptr;
++    cutefish::ui::View* m_encryption = nullptr;
++    Footnote* m_encryptNote = nullptr;
+     ChoiceButton* m_scheme = nullptr;
+     Footnote* m_schemeNote = nullptr;
+     cutefish::ui::Switch* m_encrypt = nullptr;
+diff --git a/src/dialogs/erase_plan.cpp b/src/dialogs/erase_plan.cpp
+index 5057a32..b5e9e58 100644
+--- a/src/dialogs/erase_plan.cpp
++++ b/src/dialogs/erase_plan.cpp
+@@ -6,7 +6,13 @@
+ #include "dialogs/volume_format.h"
+ 
+ #include "udisks/describe.h"
++#include "udisks/lvm.h"
+ #include "udisks/model.h"
++#include "udisks/subvolumes.h"
++
++#include "base/i18n.h"
++
++#include <algorithm>
+ 
+ namespace dialogs {
+ 
+@@ -53,7 +59,12 @@ std::vector<PlanStep> eraseSteps(const udisks::Model& model, const udisks::Node&
+         part.kind = udisks::NodeKind::Volume;
+         part.block = block->path;
+         part.disk = node.block;
+-        const std::vector<PlanStep> teardown = teardownSteps(model, *block, udisks::displayName(model, part));
++        std::vector<PlanStep> teardown = teardownSteps(model, *block, udisks::displayName(model, part));
++        // Two members of one volume group on the disk stop the same volumes.
++        std::erase_if(teardown, [&, before = steps.size()](const PlanStep& step) {
++            return std::any_of(steps.begin(), steps.begin() + ptrdiff_t(before),
++                               [&](const PlanStep& known) { return known.path == step.path; });
++        });
+         steps.insert(steps.end(), teardown.begin(), teardown.end());
+     }
+ 
+@@ -63,6 +74,8 @@ std::vector<PlanStep> eraseSteps(const udisks::Model& model, const udisks::Node&
+     steps.push_back({.kind = PlanStep::Kind::CreateTable, .path = node.block, .size = object->block->size,
+                      .type = request.scheme, .options = table, .subject = subject,
+                      .expected = udisks::identityOf(model, node.block)});
++    if (request.filesystem == kEmptyDisk)
++        return steps;
+ 
+     const uint64_t start = usableStart();
+     const uint64_t end = usableEnd(object->block->size, request.scheme);
+@@ -80,4 +93,58 @@ std::vector<PlanStep> eraseSteps(const udisks::Model& model, const udisks::Node&
+     return steps;
+ }
+ 
++Loss lossOf(const udisks::Model& model, const udisks::Node& node)
++{
++    Loss loss;
++    std::vector<const udisks::Object*> blocks;
++    const std::vector<const udisks::Object*> partitions
++            = erasesWholeDisk(node) ? model.partitionsOf(node.block) : std::vector<const udisks::Object*>();
++    for (const udisks::Object* partition : partitions) {
++        if (!partition->partition->isContainer)
++            blocks.push_back(partition);
++    }
++    if (const udisks::Object* object = model.object(node.block); blocks.empty() && object && object->block)
++        blocks.push_back(object);
++
++    for (const udisks::Object* block : blocks) {
++        const udisks::Object* content = model.contentOf(block->path);
++        const std::string type = udisks::filesystemName(content->block->idType, content->block->idVersion);
++        if (type.empty() && block->path == node.block)
++            continue;
++        udisks::Node part = node;
++        if (block->path != node.block) {
++            part.kind = block->filesystem || block->encrypted ? udisks::NodeKind::Volume : udisks::NodeKind::Partition;
++            part.block = block->path;
++        }
++        std::string inside;
++        if (const std::optional<udisks::VolumeGroup> group = udisks::volumeGroupOf(model, block->path)) {
++            for (const udisks::LogicalVolume& volume : group->volumes)
++                inside += (inside.empty() ? "" : ", ") + volume.name;
++            for (const std::string& member : group->members) {
++                // An encrypted member is its cleartext block: compare the
++                // partition it is unlocked from.
++                const udisks::Object* object = model.object(member);
++                const std::string outer = object && object->block && !object->block->cryptoBackingDevice.empty()
++                        ? object->block->cryptoBackingDevice : member;
++                const bool here = std::any_of(blocks.begin(), blocks.end(),
++                                              [&](const udisks::Object* known) { return known->path == outer; });
++                if (!here && std::find(loss.groupsElsewhere.begin(), loss.groupsElsewhere.end(), group->name)
++                            == loss.groupsElsewhere.end())
++                    loss.groupsElsewhere.push_back(group->name);
++            }
++        } else {
++            inside = udisks::subvolumesText(udisks::subvolumesOf(*content));
++        }
++        std::string details = type.empty() ? std::string() : type + ", ";
++        details += udisks::formatSize(block->block->size);
++        if (!inside.empty())
++            details += ": " + inside;
++        // TRANSLATORS: a volume that is deleted, such as "“Windows” (NTFS, 500 GB)".
++        loss.volumes.push_back(cutefish::i18n::format(cutefish::i18n::tr("“{name}” ({details})"),
++                                                      {{"name", udisks::displayName(model, part)},
++                                                       {"details", details}}));
++    }
++    return loss;
++}
++
+ } // namespace dialogs
+diff --git a/src/dialogs/erase_plan.h b/src/dialogs/erase_plan.h
+index 82e27ca..747c5df 100644
+--- a/src/dialogs/erase_plan.h
++++ b/src/dialogs/erase_plan.h
+@@ -15,11 +15,15 @@ class Model;
+ 
+ namespace dialogs {
+ 
++// The format that leaves a whole disk with an empty partition map: what an
++// installer that lays out the disk itself expects.
++inline constexpr const char* kEmptyDisk = "empty";
++
+ // What the Erase dialog was given.
+ struct EraseRequest
+ {
+     std::string name;
+-    // UDisks2's filesystem type, one of erasableFilesystems().
++    // UDisks2's filesystem type, one of erasableFilesystems(), or kEmptyDisk.
+     std::string filesystem;
+     // For a whole disk: "gpt" or "dos".
+     std::string scheme = "gpt";
+@@ -40,4 +44,14 @@ std::vector<PlanStep> eraseSteps(const udisks::Model& model, const udisks::Node&
+ // choose.
+ bool erasesWholeDisk(const udisks::Node& node);
+ 
++// What goes with the erase, to be shown before it.
++struct Loss
++{
++    // "“Windows” (NTFS, 500 GB)", "“linux” (LVM, 1 TB: home, root)".
++    std::vector<std::string> volumes;
++    // Volume groups that also lie on other disks and lose their volumes there.
++    std::vector<std::string> groupsElsewhere;
++};
++Loss lossOf(const udisks::Model& model, const udisks::Node& node);
++
+ } // namespace dialogs
+diff --git a/src/dialogs/partition_plan.cpp b/src/dialogs/partition_plan.cpp
+index 05927a1..6abacee 100644
+--- a/src/dialogs/partition_plan.cpp
++++ b/src/dialogs/partition_plan.cpp
+@@ -4,6 +4,7 @@
+ #include "dialogs/partition_plan.h"
+ #include "dialogs/volume_format.h"
+ 
++#include "udisks/lvm.h"
+ #include "udisks/model.h"
+ 
+ #include "base/i18n.h"
+@@ -75,21 +76,37 @@ static udisks::FormatOptions formatOptionsFor(const std::string& filesystem, con
+ std::vector<PlanStep> teardownSteps(const Model& model, const Object& block, const std::string& subject)
+ {
+     std::vector<PlanStep> steps;
+-    const auto mounted = [](const Object* object) {
+-        return object && object->filesystem && !object->filesystem->mountPoints.empty();
++    // UDisks2 unmounts one mount point a call; the subvolumes of Btrfs have
++    // one each.
++    const auto unmount = [&](const Object& object) {
++        const size_t count = object.filesystem ? object.filesystem->mountPoints.size() : 0;
++        for (size_t i = 0; i < count; ++i)
++            steps.push_back({.kind = PlanStep::Kind::Unmount, .path = object.path, .subject = subject,
++                             .expected = udisks::identityOf(model, object.path)});
+     };
++    if (const std::optional<udisks::VolumeGroup> group = udisks::volumeGroupOf(model, block.path)) {
++        std::vector<PlanStep> stops;
++        for (const udisks::LogicalVolume& volume : group->volumes) {
++            if (!volume.active)
++                continue;
++            if (const Object* inside = model.object(volume.block); inside && inside->block) {
++                const std::vector<PlanStep> inner = teardownSteps(model, *inside, volume.name);
++                steps.insert(steps.end(), inner.begin(), inner.end());
++            }
++            stops.push_back({.kind = PlanStep::Kind::StopVolume, .path = volume.path, .subject = volume.name,
++                             .expected = udisks::identityOf(model, block.path)});
++        }
++        steps.insert(steps.end(), stops.begin(), stops.end());
++    }
+     if (block.encrypted) {
+         const Object* clear = model.cleartextOf(block.path);
+         if (!clear)
+             return steps;
+-        if (mounted(clear))
+-            steps.push_back({.kind = PlanStep::Kind::Unmount, .path = clear->path, .subject = subject,
+-                             .expected = udisks::identityOf(model, clear->path)});
++        unmount(*clear);
+         steps.push_back({.kind = PlanStep::Kind::Lock, .path = block.path, .subject = subject,
+                          .expected = udisks::identityOf(model, block.path)});
+-    } else if (mounted(&block)) {
+-        steps.push_back({.kind = PlanStep::Kind::Unmount, .path = block.path, .subject = subject,
+-                         .expected = udisks::identityOf(model, block.path)});
++    } else {
++        unmount(block);
+     }
+     return steps;
+ }
+diff --git a/src/dialogs/plan_runner.cpp b/src/dialogs/plan_runner.cpp
+index c5eb1b8..1d02b24 100644
+--- a/src/dialogs/plan_runner.cpp
++++ b/src/dialogs/plan_runner.cpp
+@@ -35,6 +35,8 @@ std::string describe(const PlanStep& step)
+         return format(tr("Unmount “{name}”"), {{"name", step.subject}});
+     case PlanStep::Kind::Lock:
+         return format(tr("Lock “{name}”"), {{"name", step.subject}});
++    case PlanStep::Kind::StopVolume:
++        return format(tr("Deactivate “{name}”"), {{"name", step.subject}});
+     case PlanStep::Kind::Delete:
+         return format(tr("Delete “{name}”"), {{"name", step.subject}});
+     case PlanStep::Kind::ShrinkFilesystem:
+@@ -68,6 +70,8 @@ std::string describeRunning(const PlanStep& step)
+         return format(tr("Unmounting “{name}”…"), {{"name", step.subject}});
+     case PlanStep::Kind::Lock:
+         return format(tr("Locking “{name}”…"), {{"name", step.subject}});
++    case PlanStep::Kind::StopVolume:
++        return format(tr("Deactivating “{name}”…"), {{"name", step.subject}});
+     case PlanStep::Kind::Delete:
+         return format(tr("Deleting “{name}”…"), {{"name", step.subject}});
+     case PlanStep::Kind::ShrinkFilesystem:
+@@ -195,12 +199,16 @@ void PlanRunner::runStep()
+         PlanRunner* runner = self.get();
+         if (!runner)
+             return;
+-        if (!result.ok()) {
++        // A volume mounted more than once has a step for each: all of them
++        // can go with the first.
++        const bool gone = runner->m_steps[runner->m_current].kind == PlanStep::Kind::Unmount
++                && result.errorName == "org.freedesktop.UDisks2.Error.NotMounted";
++        if (!result.ok() && !gone) {
+             if (!runner->clearStaleTable(result))
+                 runner->fail(result);
+             return;
+         }
+-        runner->m_result = result;
++        runner->m_result = gone ? udisks::Result{} : result;
+         ++runner->m_current;
+         runner->runStep();
+     };
+@@ -211,6 +219,9 @@ void PlanRunner::runStep()
+     case PlanStep::Kind::Lock:
+         m_operations.lock(step.path, std::move(done));
+         break;
++    case PlanStep::Kind::StopVolume:
++        m_operations.stopVolume(step.path, std::move(done));
++        break;
+     case PlanStep::Kind::Delete:
+         m_operations.deletePartition(step.path, std::move(done));
+         break;
+diff --git a/src/dialogs/plan_runner.h b/src/dialogs/plan_runner.h
+index 9e33649..4851726 100644
+--- a/src/dialogs/plan_runner.h
++++ b/src/dialogs/plan_runner.h
+@@ -30,6 +30,8 @@ struct PlanStep
+     enum class Kind {
+         Unmount,
+         Lock,
++        // Deactivates a logical volume, which holds its disks open.
++        StopVolume,
+         Delete,
+         // To size, before its partition shrinks.
+         ShrinkFilesystem,
+diff --git a/src/udisks/bus.cpp b/src/udisks/bus.cpp
+index 1866969..88d22a9 100644
+--- a/src/udisks/bus.cpp
++++ b/src/udisks/bus.cpp
+@@ -7,6 +7,8 @@
+ #include "base/event_loop.h"
+ #include "base/logging.h"
+ 
++#include <algorithm>
++
+ namespace udisks {
+ 
+ using namespace cutefish::base;
+@@ -30,8 +32,10 @@ BusClient::BusClient(Model& model, Connection* bus)
+                                          [this](const Message& message) {
+                                              ObjectPath path;
+                                              Model::Interfaces interfaces;
+-                                             if (message.read(path, interfaces))
++                                             if (message.read(path, interfaces)) {
+                                                  m_model.addInterfaces(path.path, interfaces);
++                                                 enableLvm();
++                                             }
+                                          }));
+     m_matches.push_back(m_bus->subscribe({kService, kRoot, {}, kObjectManager, "InterfacesRemoved", {}},
+                                          [this](const Message& message) {
+@@ -61,6 +65,7 @@ BusClient::BusClient(Model& model, Connection* bus)
+             return;
+         }
+         ++m_generation;
++        m_lvmAsked = false;
+         m_model.reset({});
+         if (!owner.empty())
+             load();
+@@ -99,10 +104,35 @@ void BusClient::load()
+                  std::map<ObjectPath, Model::Interfaces>()))
+             objects.emplace(path.path, std::move(interfaces));
+         m_model.reset(objects);
++        enableLvm();
+     });
+     loadManager();
+ }
+ 
++void BusClient::enableLvm()
++{
++    if (m_lvmAsked)
++        return;
++    const auto& objects = m_model.objects();
++    if (std::none_of(objects.begin(), objects.end(), [](const auto& entry) {
++            return entry.second.block && entry.second.block->idType == "LVM2_member";
++        }))
++        return;
++    m_lvmAsked = true;
++    const uint64_t id = m_nextCall++;
++    const Proxy manager(m_bus, kService, kManagerPath, interface::kManager);
++    // Its objects follow as added interfaces. Without the module a member
++    // is shown as "LVM" only.
++    m_calls[id] = manager.callAsync(
++        "EnableModule",
++        [this, id](const Reply& reply) {
++            release(id);
++            if (reply.isError())
++                CF_WARNING(cfUdisks) << reply.error().message;
++        },
++        std::string("lvm2"), true);
++}
++
+ void BusClient::loadManager()
+ {
+     const uint64_t generation = m_generation;
+diff --git a/src/udisks/bus.h b/src/udisks/bus.h
+index a344ab9..467af68 100644
+--- a/src/udisks/bus.h
++++ b/src/udisks/bus.h
+@@ -34,6 +34,8 @@ public:
+ private:
+     void load();
+     void loadManager();
++    // Asks UDisks2 for its LVM module once there is LVM on a disk.
++    void enableLvm();
+     // Drops a finished call's slot once its callback has returned.
+     void release(uint64_t call);
+ 
+@@ -42,6 +44,7 @@ private:
+     uint64_t m_generation = 0;
+     uint64_t m_nextCall = 1;
+     bool m_ownerKnown = false;
++    bool m_lvmAsked = false;
+     std::map<uint64_t, cutefish::base::dbus::PendingCall> m_calls;
+     std::vector<cutefish::base::dbus::Match> m_matches;
+     cutefish::base::dbus::NameWatch m_ownerWatch;
+diff --git a/src/udisks/describe.cpp b/src/udisks/describe.cpp
+index 684d486..b814478 100644
+--- a/src/udisks/describe.cpp
++++ b/src/udisks/describe.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
+ #include "udisks/describe.h"
++#include "udisks/lvm.h"
+ #include "udisks/model.h"
+ 
+ #include "base/i18n.h"
+@@ -217,6 +218,8 @@ std::string displayName(const Model& model, const Node& node)
+     case NodeKind::Container:
+         return tr("Extended Partition");
+     case NodeKind::Partition:
++        if (const std::optional<VolumeGroup> group = volumeGroupOf(model, node.block); group && !group->name.empty())
++            return group->name;
+         if (object && object->partition && !object->partition->name.empty())
+             return object->partition->name;
+         return deviceName(model, node.block);
+diff --git a/src/udisks/lvm.cpp b/src/udisks/lvm.cpp
+new file mode 100644
+index 0000000..23f32b4
+--- /dev/null
++++ b/src/udisks/lvm.cpp
+@@ -0,0 +1,68 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "udisks/lvm.h"
++#include "udisks/model.h"
++
++#include <algorithm>
++
++namespace udisks {
++
++using cutefish::base::dbus::ObjectPath;
++
++static const VariantMap* find(const Object& object, const char* interface)
++{
++    const auto found = object.properties.find(interface);
++    return found == object.properties.end() ? nullptr : &found->second;
++}
++
++template<typename T>
++static T value(const VariantMap& map, const char* name)
++{
++    const auto found = map.find(name);
++    return found == map.end() ? T() : found->second.value<T>();
++}
++
++static std::string path(const VariantMap& map, const char* name)
++{
++    const std::string text = value<ObjectPath>(map, name).path;
++    return text == "/" ? std::string() : text;
++}
++
++std::optional<VolumeGroup> volumeGroupOf(const Model& model, const std::string& block)
++{
++    const Object* content = model.contentOf(block);
++    const VariantMap* member = content ? find(*content, interface::kPhysicalVolume) : nullptr;
++    if (!member)
++        return std::nullopt;
++    VolumeGroup group;
++    group.path = path(*member, "VolumeGroup");
++    const Object* object = model.object(group.path);
++    const VariantMap* properties = object ? find(*object, interface::kVolumeGroup) : nullptr;
++    if (!properties)
++        return std::nullopt;
++    group.name = value<std::string>(*properties, "Name");
++    for (const auto& [name, candidate] : model.objects()) {
++        if (const VariantMap* volume = find(candidate, interface::kLogicalVolume);
++            volume && path(*volume, "VolumeGroup") == group.path)
++            group.volumes.push_back({name, value<std::string>(*volume, "Name"), value<uint64_t>(*volume, "Size"),
++                                     value<bool>(*volume, "Active"), path(*volume, "BlockDevice")});
++        if (const VariantMap* other = find(candidate, interface::kPhysicalVolume);
++            other && path(*other, "VolumeGroup") == group.path)
++            group.members.push_back(name);
++    }
++    for (const auto& [name, candidate] : model.objects()) {
++        const VariantMap* properties = candidate.block ? find(candidate, interface::kBlockLvm) : nullptr;
++        if (!properties)
++            continue;
++        const std::string volume = path(*properties, "LogicalVolume");
++        for (LogicalVolume& known : group.volumes) {
++            if (known.path == volume)
++                known.block = name;
++        }
++    }
++    std::sort(group.volumes.begin(), group.volumes.end(),
++              [](const LogicalVolume& a, const LogicalVolume& b) { return a.name < b.name; });
++    return group;
++}
++
++} // namespace udisks
+diff --git a/src/udisks/lvm.h b/src/udisks/lvm.h
+new file mode 100644
+index 0000000..6ec541b
+--- /dev/null
++++ b/src/udisks/lvm.h
+@@ -0,0 +1,47 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <cstdint>
++#include <optional>
++#include <string>
++#include <vector>
++
++namespace udisks {
++
++class Model;
++
++// LVM as UDisks2's lvm2 module (the package udisks2-lvm2) exports it. A
++// partition or disk is a member of a volume group; the volumes in the group
++// can lie on any of its members.
++namespace interface {
++inline constexpr const char* kPhysicalVolume = "org.freedesktop.UDisks2.PhysicalVolume";
++inline constexpr const char* kVolumeGroup = "org.freedesktop.UDisks2.VolumeGroup";
++inline constexpr const char* kLogicalVolume = "org.freedesktop.UDisks2.LogicalVolume";
++inline constexpr const char* kBlockLvm = "org.freedesktop.UDisks2.Block.LVM2";
++} // namespace interface
++
++struct LogicalVolume
++{
++    std::string path;
++    std::string name;
++    uint64_t size = 0;
++    bool active = false;
++    // Its block while it is active; empty otherwise.
++    std::string block;
++};
++
++struct VolumeGroup
++{
++    std::string path;
++    std::string name;
++    std::vector<LogicalVolume> volumes;
++    // The blocks it lies on: partitions, disks or unlocked encrypted ones.
++    std::vector<std::string> members;
++};
++
++// The group the block, or the unlocked block in it, is a member of. None
++// without the module, and for anything else than LVM.
++std::optional<VolumeGroup> volumeGroupOf(const Model& model, const std::string& block);
++
++} // namespace udisks
+diff --git a/src/udisks/model.cpp b/src/udisks/model.cpp
+index 7979cf9..808566c 100644
+--- a/src/udisks/model.cpp
++++ b/src/udisks/model.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
+ #include "udisks/model.h"
++#include "udisks/lvm.h"
+ 
+ #include <algorithm>
+ 
+@@ -243,6 +244,14 @@ bool Model::holdsSystemItself(const std::string& path) const
+         if (part->swapspace && part->swapspace->active)
+             return true;
+     }
++    // A member of the system's volume group, even one without a piece of the
++    // system's volumes: the group does not start without it.
++    if (const std::optional<VolumeGroup> group = volumeGroupOf(*this, path)) {
++        for (const LogicalVolume& volume : group->volumes) {
++            if (!volume.block.empty() && holdsSystemItself(volume.block))
++                return true;
++        }
++    }
+     if (subject->partitionTable) {
+         for (const Object* partition : partitionsOf(path)) {
+             if (holdsSystemItself(partition->path))
+@@ -302,6 +311,12 @@ bool Model::isInUse(const std::string& path) const
+         if (part->swapspace && part->swapspace->active)
+             return true;
+     }
++    if (const std::optional<VolumeGroup> group = volumeGroupOf(*this, path)) {
++        for (const LogicalVolume& volume : group->volumes) {
++            if (!volume.block.empty() && isInUse(volume.block))
++                return true;
++        }
++    }
+     if (subject->partitionTable) {
+         for (const Object* partition : partitionsOf(path)) {
+             if (isInUse(partition->path))
+diff --git a/src/udisks/operations.cpp b/src/udisks/operations.cpp
+index ce173af..0b7f912 100644
+--- a/src/udisks/operations.cpp
++++ b/src/udisks/operations.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "udisks/operations.h"
+ #include "udisks/guard.h"
++#include "udisks/lvm.h"
+ #include "udisks/model.h"
+ 
+ #include "base/event_loop.h"
+@@ -393,6 +394,22 @@ void Operations::lock(const std::string& block, Done done)
+     run(block, {{std::move(call)}}, std::move(done));
+ }
+ 
++void Operations::stopVolume(const std::string& volume, Done done)
++{
++    Call call = makeCall(volume, interface::kLogicalVolume, "Deactivate", {options()});
++    for (const auto& [path, object] : m_model.objects()) {
++        const auto lvm = object.properties.find(interface::kBlockLvm);
++        if (lvm == object.properties.end() || !lvm->second.contains("LogicalVolume")
++            || lvm->second.at("LogicalVolume").value<ObjectPath>().path != volume)
++            continue;
++        if (const std::string why = systemRefusal(m_model, path, Change::Volume); !why.empty()) {
++            refuse(std::move(call), kSystemError, why, std::move(done));
++            return;
++        }
++    }
++    run(volume, {{std::move(call)}}, std::move(done));
++}
++
+ void Operations::changePassphrase(const std::string& block, const std::string& passphrase,
+                                   const std::string& newPassphrase, Done done)
+ {
+diff --git a/src/udisks/operations.h b/src/udisks/operations.h
+index 5b9cf74..e17feef 100644
+--- a/src/udisks/operations.h
++++ b/src/udisks/operations.h
+@@ -85,6 +85,8 @@ public:
+ 
+     // Encryption. Unlock's objectPath() is the cleartext block.
+     void unlock(const std::string& block, const std::string& passphrase, Done done = {});
++    // Deactivates a logical volume, by its path in UDisks2's lvm2 module.
++    void stopVolume(const std::string& volume, Done done = {});
+     void lock(const std::string& block, Done done = {});
+     void changePassphrase(const std::string& block, const std::string& passphrase, const std::string& newPassphrase,
+                           Done done = {});
+diff --git a/src/udisks/subvolumes.cpp b/src/udisks/subvolumes.cpp
+new file mode 100644
+index 0000000..5a55f9f
+--- /dev/null
++++ b/src/udisks/subvolumes.cpp
+@@ -0,0 +1,88 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "udisks/subvolumes.h"
++#include "udisks/system.h"
++#include "udisks/types.h"
++
++#include <algorithm>
++#include <filesystem>
++#include <fstream>
++#include <map>
++#include <sstream>
++
++#include <sys/stat.h>
++
++namespace udisks {
++
++static bool isDevice(const Block& block, const std::string& path)
++{
++    return path == block.device || path == block.preferredDevice
++            || std::find(block.symlinks.begin(), block.symlinks.end(), path) != block.symlinks.end();
++}
++
++// "subvol=/@home" in the mount options, without the slash; empty for the
++// top level.
++static std::string subvolumeOption(const std::string& options)
++{
++    std::istringstream fields(options);
++    for (std::string option; std::getline(fields, option, ',');) {
++        if (option.starts_with("subvol=/"))
++            return option.substr(8);
++    }
++    return {};
++}
++
++std::vector<Subvolume> subvolumesOf(const Object& block, const std::string& mountInfo)
++{
++    if (!block.block || block.block->idType != "btrfs")
++        return {};
++    // Bind mounts repeat a subvolume: its shortest mount point is its own.
++    std::map<std::string, std::string> found;
++    std::ifstream mounts(mountInfo);
++    for (std::string line; std::getline(mounts, line);) {
++        std::istringstream fields(line);
++        std::string id, parent, number, root, point, field, type, source, options;
++        fields >> id >> parent >> number >> root >> point;
++        while (fields >> field && field != "-") {
++        }
++        if (!(fields >> type >> source >> options) || type != "btrfs"
++            || !isDevice(*block.block, unescapeMountField(source)))
++            continue;
++        point = unescapeMountField(point);
++        const std::string name = unescapeMountField(subvolumeOption(options));
++        if (!name.empty()) {
++            std::string& known = found[name];
++            if (known.empty() || point.size() < known.size())
++                known = point;
++            continue;
++        }
++        if (root != "/")
++            continue;
++        std::error_code error;
++        for (const auto& entry : std::filesystem::directory_iterator(point, error)) {
++            // The root of a subvolume always has this inode number.
++            struct stat info = {};
++            if (::lstat(entry.path().c_str(), &info) == 0 && S_ISDIR(info.st_mode) && info.st_ino == 256)
++                found.try_emplace(entry.path().filename().string());
++        }
++    }
++    std::vector<Subvolume> subvolumes;
++    for (const auto& [name, point] : found)
++        subvolumes.push_back({name, point});
++    return subvolumes;
++}
++
++std::string subvolumesText(const std::vector<Subvolume>& subvolumes)
++{
++    std::string text;
++    for (const Subvolume& subvolume : subvolumes) {
++        if (!text.empty())
++            text += ", ";
++        text += subvolume.name;
++        if (!subvolume.mountPoint.empty())
++            text += " (" + subvolume.mountPoint + ")";
++    }
++    return text;
++}
++
++} // namespace udisks
+diff --git a/src/udisks/subvolumes.h b/src/udisks/subvolumes.h
+new file mode 100644
+index 0000000..30f1568
+--- /dev/null
++++ b/src/udisks/subvolumes.h
+@@ -0,0 +1,29 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <string>
++#include <vector>
++
++namespace udisks {
++
++struct Object;
++
++struct Subvolume
++{
++    std::string name;
++    // Where it is mounted; empty for one only seen in the mounted top level.
++    std::string mountPoint;
++
++    bool operator==(const Subvolume&) const = default;
++};
++
++// The subvolumes of a mounted Btrfs filesystem, by name: those mounted
++// themselves, and the ones at the top level when that is mounted. UDisks2
++// alone does not know them. Empty for anything else.
++std::vector<Subvolume> subvolumesOf(const Object& block, const std::string& mountInfo = "/proc/self/mountinfo");
++
++// "@ (/), @home (/home)".
++std::string subvolumesText(const std::vector<Subvolume>& subvolumes);
++
++} // namespace udisks
+diff --git a/src/udisks/system.cpp b/src/udisks/system.cpp
+index 7061622..229f8b6 100644
+--- a/src/udisks/system.cpp
++++ b/src/udisks/system.cpp
+@@ -25,7 +25,7 @@ bool isSystemMountPoint(const std::string& mountPoint)
+ }
+ 
+ // Mount table fields escape spaces and the like as octal.
+-static std::string unescape(const std::string& text)
++std::string unescapeMountField(const std::string& text)
+ {
+     std::string result;
+     for (size_t i = 0; i < text.size(); ++i) {
+@@ -174,7 +174,7 @@ SystemDevices probeSystemDevices(const std::string& mountInfo, const std::string
+         std::string id, parent, number, root, point;
+         if (!(fields >> id >> parent >> number >> root >> point))
+             continue;
+-        point = unescape(point);
++        point = unescapeMountField(point);
+         const bool casper = overlayRoot && (point == "/cdrom" || point == "/isodevice");
+         const bool live = casper || point == "/run/live" || point.starts_with("/run/live/");
+         if (!isSystemMountPoint(point) && !live)
+@@ -184,7 +184,7 @@ SystemDevices probeSystemDevices(const std::string& mountInfo, const std::string
+         }
+         std::string type, source;
+         fields >> type >> source;
+-        source = unescape(source);
++        source = unescapeMountField(source);
+         uint64_t device = 0;
+         // Btrfs and others give an anonymous device number of major 0; the
+         // source names the block device then.
+@@ -223,7 +223,7 @@ SystemDevices probeSystemDevices(const std::string& mountInfo, const std::string
+         std::istringstream fields(line);
+         std::string path, type;
+         if (fields >> path >> type && type == "partition")
+-            addWithSlaves(system, sysfs, nodeNumber(unescape(path)));
++            addWithSlaves(system, sysfs, nodeNumber(unescapeMountField(path)));
+     }
+ 
+     return system;
+diff --git a/src/udisks/system.h b/src/udisks/system.h
+index b599e28..395a422 100644
+--- a/src/udisks/system.h
++++ b/src/udisks/system.h
+@@ -35,6 +35,9 @@ struct SystemDevices
+ // mounted at one of them is never unmounted, erased or repaired here.
+ bool isSystemMountPoint(const std::string& mountPoint);
+ 
++// A field of the mount table without its octal escapes, "\\040" for a space.
++std::string unescapeMountField(const std::string& text);
++
+ // Reads the mount table, the swaps in use and sysfs. The paths are for the
+ // tests.
+ SystemDevices probeSystemDevices(const std::string& mountInfo = "/proc/self/mountinfo",
+diff --git a/src/views/detailcontent.cpp b/src/views/detailcontent.cpp
+index 21e12af..8b7e7cd 100644
+--- a/src/views/detailcontent.cpp
++++ b/src/views/detailcontent.cpp
+@@ -3,8 +3,10 @@
+ 
+ #include "views/detailcontent.h"
+ 
++#include "udisks/lvm.h"
+ #include "udisks/model.h"
+ #include "udisks/smart.h"
++#include "udisks/subvolumes.h"
+ 
+ #include "base/i18n.h"
+ 
+@@ -125,6 +127,32 @@ static std::string joined(const std::vector<std::string>& parts)
+     return text;
+ }
+ 
++static void addVolumeGroup(const udisks::Model& model, const std::string& block, DetailContent& content)
++{
++    const std::optional<udisks::VolumeGroup> group = udisks::volumeGroupOf(model, block);
++    if (!group)
++        return;
++    add(content.left, "volumeGroup", tr("Volume Group"), group->name);
++    for (const udisks::LogicalVolume& volume : group->volumes)
++        // TRANSLATORS: a volume of an LVM group, its size next to it.
++        add(content.left, "volume", format(tr("Volume “{name}”"), {{"name", volume.name}}),
++            udisks::formatSize(volume.size));
++}
++
++// The first few: containers and snapshots can make hundreds.
++static constexpr size_t kShownSubvolumes = 8;
++
++static void addSubvolumes(const udisks::Object& block, DetailContent& content)
++{
++    const std::vector<udisks::Subvolume> subvolumes = udisks::subvolumesOf(block);
++    for (size_t i = 0; i < std::min(subvolumes.size(), kShownSubvolumes); ++i)
++        // TRANSLATORS: a Btrfs subvolume, its mount point next to it.
++        add(content.left, "subvolume", format(tr("Subvolume “{name}”"), {{"name", subvolumes[i].name}}),
++            subvolumes[i].mountPoint.empty() ? tr("Not Mounted") : subvolumes[i].mountPoint);
++    if (subvolumes.size() > kShownSubvolumes)
++        add(content.left, "subvolumes", tr("More Subvolumes"), std::to_string(subvolumes.size() - kShownSubvolumes));
++}
++
+ static void addJob(const udisks::Model& model, const std::string& path, DetailContent& content)
+ {
+     if (path.empty() || content.job)
+@@ -217,6 +245,9 @@ static void describeVolume(const udisks::Model& model, const udisks::Node& node,
+         add(content.left, "available", tr("Available"), udisks::formatSize(usage.available));
+         add(content.left, "used", tr("Used"), udisks::formatSize(usage.used));
+     }
++    if (inner)
++        addSubvolumes(*inner, content);
++    addVolumeGroup(model, node.block, content);
+     if (inner && inner->block)
+         add(content.left, "uuid", tr("UUID"), inner->block->idUuid);
+     add(content.right, "type", tr("Type"), type);
+@@ -259,8 +290,9 @@ static void describePartition(const udisks::Model& model, const udisks::Node& no
+     }
+ 
+     add(content.left, "capacity", tr("Capacity"), udisks::formatSize(block.size));
++    addVolumeGroup(model, node.block, content);
+     if (object.partition && object.partition->number > 0)
+-        add(content.left, "number", tr("Partition"), std::to_string(object.partition->number));
++        add(content.left, "number", tr("Partition Number"), std::to_string(object.partition->number));
+     if (object.partition)
+         add(content.left, "uuid", tr("UUID"), object.partition->uuid);
+     add(content.right, "type", tr("Type"), type);
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index b2f1631..755856d 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -18,6 +18,7 @@ add_executable(disk-utility-logic-tests
+     logic/erase_plan_test.cpp
+     logic/identity_test.cpp
+     logic/images_test.cpp
++    logic/lvm_test.cpp
+     logic/model_test.cpp
+     logic/operations_test.cpp
+     logic/partition_plan_test.cpp
+diff --git a/tests/fake/fake_udisks.cpp b/tests/fake/fake_udisks.cpp
+index 49ad66a..8d92404 100644
+--- a/tests/fake/fake_udisks.cpp
++++ b/tests/fake/fake_udisks.cpp
+@@ -4,6 +4,7 @@
+ #include "fake_udisks.h"
+ 
+ #include "base/event_loop.h"
++#include "udisks/lvm.h"
+ 
+ #include <sys/sysmacros.h>
+ 
+@@ -214,6 +215,31 @@ std::string TreeBuilder::addJob(const std::string& name, const std::string& oper
+     return object;
+ }
+ 
++std::string TreeBuilder::addVolumeGroup(const std::string& name, const std::vector<std::string>& members)
++{
++    const std::string group = std::string(kRoot) + "/lvm/" + name;
++    m_objects[group][interface::kVolumeGroup] = {{"Name", Variant(name)}};
++    for (const std::string& member : members)
++        m_objects[member][interface::kPhysicalVolume] = {{"VolumeGroup", path(group)}};
++    return group;
++}
++
++std::string TreeBuilder::addLogicalVolume(const std::string& group, const std::string& name, const std::string& block,
++                                          const BlockSpec& spec, bool active)
++{
++    const std::string volume = group + "/" + name;
++    m_objects[volume][interface::kLogicalVolume] = {{"VolumeGroup", path(group)},
++                                                    {"Name", Variant(name)},
++                                                    {"Size", Variant(spec.size)},
++                                                    {"Active", Variant(active)}};
++    if (active) {
++        Model::Interfaces& interfaces = m_objects[blockPath(block)];
++        interfaces[interface::kBlock] = blockProperties(block, {}, spec);
++        interfaces[interface::kBlockLvm] = {{"LogicalVolume", path(volume)}};
++    }
++    return volume;
++}
++
+ void TreeBuilder::setFilesystem(const std::string& block, const std::vector<std::string>& mountPoints)
+ {
+     std::vector<std::vector<uint8_t>> points;
+diff --git a/tests/fake/fake_udisks.h b/tests/fake/fake_udisks.h
+index ca77619..3ff35e8 100644
+--- a/tests/fake/fake_udisks.h
++++ b/tests/fake/fake_udisks.h
+@@ -110,6 +110,12 @@ public:
+     void setLoop(const std::string& block, const std::string& backingFile);
+     void setSwap(const std::string& block, bool active);
+ 
++    // LVM as the lvm2 module exports it: a group, its members and volumes.
++    // The volume's block is dm-<n>, there while active. Return the paths.
++    std::string addVolumeGroup(const std::string& name, const std::vector<std::string>& members);
++    std::string addLogicalVolume(const std::string& group, const std::string& name, const std::string& block,
++                                 const BlockSpec& spec, bool active = true);
++
+     // The interfaces of an object, to change before or after reset().
+     Model::Interfaces& interfaces(const std::string& path) { return m_objects[path]; }
+     const Model::Objects& objects() const { return m_objects; }
+diff --git a/tests/logic/lvm_test.cpp b/tests/logic/lvm_test.cpp
+new file mode 100644
+index 0000000..46248a3
+--- /dev/null
++++ b/tests/logic/lvm_test.cpp
+@@ -0,0 +1,159 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "fake_udisks.h"
++
++#include "dialogs/erase_plan.h"
++#include "udisks/describe.h"
++#include "udisks/lvm.h"
++#include "udisks/subvolumes.h"
++#include "udisks/tree.h"
++
++#include <gtest/gtest.h>
++
++#include <filesystem>
++#include <fstream>
++
++#include <sys/sysmacros.h>
++#include <unistd.h>
++
++using namespace udisks;
++using namespace udisks::fake;
++
++static constexpr uint64_t kGiB = uint64_t(1) << 30;
++
++// An older Linux Mint: sda1 EFI, sda2 the group "linux" with root, home and
++// an inactive old; sdb1 is a second member.
++class LvmTest : public testing::Test
++{
++protected:
++    LvmTest()
++    {
++        const std::string first = tree.addDrive("Disk_A", {.model = "Disk A", .serial = "1", .size = 1000 * kGiB});
++        const std::string second = tree.addDrive("Disk_B", {.model = "Disk B", .serial = "2", .size = 500 * kGiB});
++        sda = tree.addDisk("sda", first, {.size = 1000 * kGiB, .deviceNumber = makedev(8, 0)}, "gpt");
++        sdb = tree.addDisk("sdb", second, {.size = 500 * kGiB, .deviceNumber = makedev(8, 16)}, "gpt");
++        const std::string efi = tree.addPartition(sda, "sda1", 1, 1 << 20,
++                                                  {.size = kGiB, .deviceNumber = makedev(8, 1),
++                                                   .idUsage = "filesystem", .idType = "vfat"});
++        tree.setFilesystem(efi, {});
++        member = tree.addPartition(sda, "sda2", 2, 2 * kGiB,
++                                   {.size = 900 * kGiB, .deviceNumber = makedev(8, 2), .idUsage = "raid",
++                                    .idType = "LVM2_member"});
++        other = tree.addPartition(sdb, "sdb1", 1, 1 << 20,
++                                  {.size = 400 * kGiB, .deviceNumber = makedev(8, 17), .idUsage = "raid",
++                                   .idType = "LVM2_member"});
++    }
++
++    void load(bool spanning)
++    {
++        const std::string group = tree.addVolumeGroup("linux", spanning ? std::vector<std::string>{member, other}
++                                                                        : std::vector<std::string>{member});
++        root = tree.addLogicalVolume(group, "root", "dm_2d0",
++                                     {.size = 100 * kGiB, .deviceNumber = makedev(252, 0), .idUsage = "filesystem",
++                                      .idType = "ext4"});
++        home = tree.addLogicalVolume(group, "home", "dm_2d1",
++                                     {.size = 700 * kGiB, .deviceNumber = makedev(252, 1), .idUsage = "filesystem",
++                                      .idType = "ext4"});
++        tree.addLogicalVolume(group, "old", {}, {.size = 50 * kGiB}, false);
++        tree.setFilesystem(TreeBuilder::blockPath("dm_2d0"), {});
++        tree.setFilesystem(TreeBuilder::blockPath("dm_2d1"), {"/media/u/home", "/mnt/home"});
++        model.reset(tree.objects());
++        model.setSystemDevices({{}, true});
++    }
++
++    static Node node(NodeKind kind, const std::string& block, const std::string& disk)
++    {
++        Node node;
++        node.kind = kind;
++        node.block = block;
++        node.disk = disk;
++        return node;
++    }
++
++    TreeBuilder tree;
++    Model model;
++    std::string sda, sdb, member, other, root, home;
++};
++
++TEST_F(LvmTest, TheGroupOfAMember)
++{
++    load(false);
++    const auto group = volumeGroupOf(model, member);
++    ASSERT_TRUE(group);
++    EXPECT_EQ(group->name, "linux");
++    ASSERT_EQ(group->volumes.size(), 3u);
++    EXPECT_EQ(group->volumes[0].name, "home");
++    EXPECT_EQ(group->volumes[0].block, TreeBuilder::blockPath("dm_2d1"));
++    EXPECT_FALSE(group->volumes[1].active);
++    EXPECT_EQ(group->members, std::vector<std::string>{member});
++    EXPECT_FALSE(volumeGroupOf(model, other));
++    EXPECT_EQ(displayName(model, node(NodeKind::Partition, member, sda)), "linux");
++}
++
++TEST_F(LvmTest, EveryMemberOfTheSystemsGroupIsProtected)
++{
++    load(true);
++    EXPECT_FALSE(model.holdsSystem(other));
++    // The root lies on sda2 only; sdb1 is still a part of its group.
++    model.setSystemDevices({{makedev(252, 0), makedev(8, 2)}, true});
++    EXPECT_TRUE(model.holdsSystem(member));
++    EXPECT_TRUE(model.holdsSystem(other));
++    EXPECT_TRUE(model.holdsSystem(sdb));
++}
++
++TEST_F(LvmTest, ErasingStopsTheVolumesFirst)
++{
++    load(true);
++    using Kind = dialogs::PlanStep::Kind;
++    const auto kinds = [](const std::vector<dialogs::PlanStep>& steps) {
++        std::vector<Kind> kinds;
++        for (const dialogs::PlanStep& step : steps)
++            kinds.push_back(step.kind);
++        return kinds;
++    };
++    // Every mount of home, then the active volumes; old is not active.
++    const auto disk = dialogs::eraseSteps(model, node(NodeKind::Disk, sda, sda),
++                                          {.filesystem = dialogs::kEmptyDisk});
++    EXPECT_EQ(kinds(disk), (std::vector<Kind>{Kind::Unmount, Kind::Unmount, Kind::StopVolume, Kind::StopVolume,
++                                              Kind::CreateTable}));
++    EXPECT_EQ(disk[2].path, home);
++    EXPECT_EQ(disk[3].path, root);
++    EXPECT_EQ(disk[4].type, "gpt");
++    const auto partition = dialogs::eraseSteps(model, node(NodeKind::Partition, member, sda),
++                                               {.name = "New", .filesystem = "ext4"});
++    EXPECT_EQ(partition.back().kind, Kind::Format);
++    EXPECT_EQ(partition.size(), 5u);
++}
++
++TEST_F(LvmTest, WhatIsDeleted)
++{
++    load(true);
++    const dialogs::Loss loss = dialogs::lossOf(model, node(NodeKind::Disk, sda, sda));
++    ASSERT_EQ(loss.volumes.size(), 2u);
++    EXPECT_NE(loss.volumes[1].find("linux"), std::string::npos);
++    EXPECT_NE(loss.volumes[1].find("home, old, root"), std::string::npos);
++    EXPECT_EQ(loss.groupsElsewhere, std::vector<std::string>{"linux"});
++    model.reset(tree.objects());
++}
++
++TEST(SubvolumesTest, OfTheMountTable)
++{
++    std::string directory = (std::filesystem::temp_directory_path() / "subvolumes-XXXXXX").string();
++    ASSERT_TRUE(::mkdtemp(directory.data()));
++    const std::string table = directory + "/mountinfo";
++    std::ofstream(table) << "22 1 0:45 /@ / rw - btrfs /dev/sda2 rw,ssd,subvolid=256,subvol=/@\n"
++                            "23 22 0:45 /@/var/lib/x /x rw - btrfs /dev/sda2 rw,subvolid=256,subvol=/@\n"
++                            "24 22 0:45 /@home /home rw shared:1 - btrfs /dev/sda2 rw,subvolid=257,subvol=/@home\n"
++                            "25 22 0:46 /@home /other rw - btrfs /dev/sdb1 rw,subvolid=257,subvol=/@home\n"
++                            "26 22 0:45 / " + directory + " rw - btrfs /dev/sda2 rw,subvolid=5,subvol=/\n";
++    Object block;
++    block.block = Block{};
++    block.block->device = "/dev/sda2";
++    block.block->idType = "btrfs";
++    // The folder of the top level here is no Btrfs: nothing is added from it.
++    EXPECT_EQ(subvolumesOf(block, table), (std::vector<Subvolume>{{"@", "/"}, {"@home", "/home"}}));
++    EXPECT_EQ(subvolumesText(subvolumesOf(block, table)), "@ (/), @home (/home)");
++    block.block->idType = "ext4";
++    EXPECT_TRUE(subvolumesOf(block, table).empty());
++    std::filesystem::remove_all(directory);
++}
+diff --git a/tests/scenarios/erase_test.cpp b/tests/scenarios/erase_test.cpp
+index 0700b0f..acc40b3 100644
+--- a/tests/scenarios/erase_test.cpp
++++ b/tests/scenarios/erase_test.cpp
+@@ -545,3 +545,39 @@ TEST_F(EraseTest, RenameOnASwappedDiskIsReportedAfterwards)
+     driver.reset();
+     EXPECT_TRUE(TestDriver::waitFor([&] { return alertsGone(scenario); }));
+ }
++
++TEST_F(EraseTest, LeavesAnEmptyDiskForAnInstaller)
++{
++    udisks::SystemDevices devices;
++    devices.known = true;
++    devices.live = true;
++    scenario.model().setSystemDevices(devices);
++    scenario.window->setViewMode(udisks::ViewMode::AllDevices);
++    openErase("d:" + sample::kSata);
++    auto driver = dialog();
++    ASSERT_TRUE(driver);
++    // From a live system, a disk of the computer is meant for a new one.
++    EXPECT_EQ(driver->find<dialogs::ChoiceButton>("erase:format")->currentValue(), "empty");
++    EXPECT_EQ(driver->find<dialogs::ChoiceButton>("erase:scheme")->currentValue(), "gpt");
++    EXPECT_FALSE(driver->shows("erase:name"));
++    EXPECT_FALSE(driver->shows("erase:encrypt"));
++    EXPECT_NE(driver->text("erase:loss").find("“Data” (NTFS"), std::string::npos);
++    ASSERT_TRUE(enabled(*driver, "erase:erase"));
++    driver->click("erase:erase");
++    ASSERT_TRUE(TestDriver::waitFor([&] {
++        driver->layout();
++        return driver->shows("erase:done");
++    }));
++    EXPECT_EQ(calls(), std::vector<std::string>{sample::kSata + " Format"});
++    EXPECT_EQ(lastCall("Format")->arguments.at(0).value<std::string>(), "gpt");
++}
++
++TEST_F(EraseTest, AnInstalledSystemOffersAVolumeFirst)
++{
++    scenario.window->setViewMode(udisks::ViewMode::AllDevices);
++    openErase("d:" + sample::kSata);
++    auto driver = dialog();
++    ASSERT_TRUE(driver);
++    EXPECT_EQ(driver->find<dialogs::ChoiceButton>("erase:format")->currentValue(), "ext4");
++    EXPECT_TRUE(driver->shows("erase:name"));
++}

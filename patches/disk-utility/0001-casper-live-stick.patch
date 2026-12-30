@@ -1,0 +1,184 @@
+Live system of Ubuntu and Linux Mint: protect the stick, allow the disks
+
+Casper mounts the stick at /cdrom, not under /run/live. Without this every disk
+is refused, as no system was found. All partitions of the stick are protected,
+also the one with the Mac firmware.
+
+diff --git a/src/udisks/system.cpp b/src/udisks/system.cpp
+index f87cbc7..7061622 100644
+--- a/src/udisks/system.cpp
++++ b/src/udisks/system.cpp
+@@ -86,6 +86,26 @@ static void addWithSlaves(SystemDevices& system, const std::string& sysfs, uint6
+     }
+ }
+ 
++// The partitions of the disk the device is or is on.
++static void addWholeDisk(SystemDevices& system, const std::string& sysfs, uint64_t device)
++{
++    if (device == 0)
++        return;
++    std::error_code error;
++    std::filesystem::path node = std::filesystem::canonical(
++            std::filesystem::path(sysfs) / "dev" / "block" / numberText(device), error);
++    if (error)
++        return;
++    if (std::filesystem::exists(node / "partition", error))
++        node = node.parent_path();
++    addWithSlaves(system, sysfs, readDeviceNumber(node / "dev"));
++    for (const auto& entry : std::filesystem::directory_iterator(node, error)) {
++        std::error_code missing;
++        if (std::filesystem::exists(entry.path() / "partition", missing))
++            addWithSlaves(system, sysfs, readDeviceNumber(entry.path() / "dev"));
++    }
++}
++
+ // Every device of the multi-device Btrfs filesystem one of whose devices has
+ // the name, as /sys/fs/btrfs/<fsid>/devices lists them; false for none.
+ static bool addBtrfsDevices(SystemDevices& system, const std::string& sysfs, const std::string& name)
+@@ -134,13 +154,29 @@ SystemDevices probeSystemDevices(const std::string& mountInfo, const std::string
+     std::ifstream mounts(mountInfo);
+     if (!mounts)
+         return system;
++    std::vector<std::string> lines;
++    // Casper, the live system of Ubuntu and Linux Mint, has its medium at
++    // /cdrom under an overlay root; anywhere else /cdrom is just a folder.
++    bool overlayRoot = false;
+     for (std::string line; std::getline(mounts, line);) {
++        std::istringstream fields(line);
++        std::string id, parent, number, root, point, field, type;
++        fields >> id >> parent >> number >> root >> point;
++        while (fields >> field && field != "-") {
++        }
++        fields >> type;
++        if (point == "/")
++            overlayRoot = type == "overlay" || type == "aufs";
++        lines.push_back(std::move(line));
++    }
++    for (const std::string& line : lines) {
+         std::istringstream fields(line);
+         std::string id, parent, number, root, point;
+         if (!(fields >> id >> parent >> number >> root >> point))
+             continue;
+         point = unescape(point);
+-        const bool live = point == "/run/live" || point.starts_with("/run/live/");
++        const bool casper = overlayRoot && (point == "/cdrom" || point == "/isodevice");
++        const bool live = casper || point == "/run/live" || point.starts_with("/run/live/");
+         if (!isSystemMountPoint(point) && !live)
+             continue;
+         std::string field;
+@@ -166,10 +202,19 @@ SystemDevices probeSystemDevices(const std::string& mountInfo, const std::string
+             rootFound = true;
+         if (live && device != 0)
+             liveMedium = true;
++        // The rest of the stick belongs to it: the boot partition, and what
++        // is kept there, such as a Mac's firmware.
++        if (casper)
++            addWholeDisk(system, sysfs, device);
++        // Started with "toram": the medium was copied to memory, and no disk
++        // holds the system.
++        if (casper && point == "/cdrom" && type == "tmpfs")
++            liveMedium = true;
+     }
+     // A live system's root is an overlay in memory over a medium mounted
+-    // under /run/live.
++    // under /run/live or, with casper, /cdrom.
+     system.known = rootFound || liveMedium;
++    system.live = !rootFound && liveMedium;
+ 
+     std::ifstream swapList(swaps);
+     std::string header;
+diff --git a/src/udisks/system.h b/src/udisks/system.h
+index c900a18..b599e28 100644
+--- a/src/udisks/system.h
++++ b/src/udisks/system.h
+@@ -11,7 +11,8 @@ namespace udisks {
+ 
+ // The block devices the running system lives on, by device number
+ // (makedev(major, minor), as Block.DeviceNumber): the ones mounted at a
+-// system mount point or under /run/live (a live system's medium), the swap
++// system mount point or under /run/live (a live system's medium; casper's at
++// /cdrom, with everything else on that disk), the swap
+ // devices in use, every member of a multi-device Btrfs root, and every
+ // device under them (a partition under its device mapper or RAID device,
+ // the members of the RAID a partition lies on), so an encrypted, LVM or
+@@ -23,6 +24,8 @@ struct SystemDevices
+     // system's medium. While it is not, every block counts as holding the
+     // system.
+     bool known = false;
++    // The system runs from a live medium, or from memory after it.
++    bool live = false;
+ 
+     bool contains(uint64_t device) const { return devices.contains(device); }
+     bool operator==(const SystemDevices&) const = default;
+diff --git a/tests/logic/system_test.cpp b/tests/logic/system_test.cpp
+index 1a7e2a2..b218269 100644
+--- a/tests/logic/system_test.cpp
++++ b/tests/logic/system_test.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include <filesystem>
+ #include <fstream>
++#include <functional>
+ 
+ #include <sys/sysmacros.h>
+ #include <unistd.h>
+@@ -249,3 +250,59 @@ TEST_F(ProbeTest, EveryDeviceOfABtrfsRoot)
+     // The root's own number is anonymous, but its devices are known.
+     EXPECT_TRUE(devices.known);
+ }
++
++// The stick KintsugiOS starts from: sdb1 the ISO, sdb2 the boot partition,
++// sdb4 the firmware; sda is a disk of the computer.
++static void writeStick(const std::filesystem::path& directory, const std::function<void(std::string, std::string)>& write)
++{
++    write("sys/devices/usb/block/sdb/dev", "8:16\n");
++    for (int number : {1, 2, 4}) {
++        const std::string part = "sys/devices/usb/block/sdb/sdb" + std::to_string(number);
++        write(part + "/dev", "8:" + std::to_string(16 + number) + "\n");
++        write(part + "/partition", std::to_string(number) + "\n");
++    }
++    std::filesystem::create_directories(directory / "sys/dev/block");
++    std::filesystem::create_directory_symlink(directory / "sys/devices/usb/block/sdb", directory / "sys/dev/block/8:16");
++    std::filesystem::create_directory_symlink(directory / "sys/devices/usb/block/sdb/sdb1",
++                                              directory / "sys/dev/block/8:17");
++}
++
++TEST_F(ProbeTest, CaspersMedium)
++{
++    writeStick(m_directory, [this](const std::string& name, const std::string& text) { write(name, text); });
++    const std::string swaps = write("swaps", "Filename Type Size Used Priority\n");
++    const std::set<uint64_t> stick{makedev(8, 16), makedev(8, 17), makedev(8, 18), makedev(8, 20)};
++    // The ISO on its partition, or on the whole disk, before or after the root.
++    for (const char* number : {"8:17", "8:16"}) {
++        const std::string mountInfo = write("mountinfo", "23 22 " + std::string(number)
++                                                                 + " / /cdrom ro - iso9660 /dev/sdb1 ro\n"
++                                                                   "22 1 0:30 / / rw - overlay /cow rw\n"
++                                                                   "24 22 8:1 / /media/mint/Data rw - ext4 /dev/sda1 rw\n");
++        const SystemDevices devices = probeSystemDevices(mountInfo, swaps, (m_directory / "sys").string());
++        EXPECT_TRUE(devices.known);
++        EXPECT_TRUE(devices.live);
++        EXPECT_EQ(devices.devices, stick) << number;
++    }
++}
++
++TEST_F(ProbeTest, CasperInMemory)
++{
++    const std::string mountInfo = write("mountinfo", "22 1 0:30 / / rw - overlay /cow rw\n"
++                                                     "23 22 0:31 / /cdrom ro - tmpfs tmpfs ro\n");
++    const std::string swaps = write("swaps", "Filename Type Size Used Priority\n");
++    const SystemDevices devices = probeSystemDevices(mountInfo, swaps, (m_directory / "sys").string());
++    EXPECT_TRUE(devices.known);
++    EXPECT_TRUE(devices.live);
++    EXPECT_TRUE(devices.devices.empty());
++}
++
++TEST_F(ProbeTest, ACdromFolderOfAnInstalledSystem)
++{
++    const std::string mountInfo = write("mountinfo", "22 1 8:2 / / rw - ext4 /dev/sda2 rw\n"
++                                                     "23 22 11:0 / /cdrom ro - iso9660 /dev/sr0 ro\n");
++    const std::string swaps = write("swaps", "Filename Type Size Used Priority\n");
++    const SystemDevices devices = probeSystemDevices(mountInfo, swaps, (m_directory / "sys").string());
++    EXPECT_TRUE(devices.known);
++    EXPECT_FALSE(devices.live);
++    EXPECT_EQ(devices.devices, (std::set<uint64_t>{makedev(8, 2)}));
++}

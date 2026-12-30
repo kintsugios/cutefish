@@ -75,8 +75,10 @@ while read -r project url commit <&3; do
   cp "${built}"/*.deb "${STORE}/output.new/"
 done 3<"${REPO}/versions"
 
-info "Checking the file manager..."
-if ldd "$(command -v cutefish-filemanager)" | grep "not found"; then exit 1; fi
+info "Checking the programs..."
+for program in cutefish-filemanager cutefish-disk-utility; do
+  if ldd "$(command -v "${program}")" | grep "not found"; then exit 1; fi
+done
 
 (cd "${STORE}/output.new" && sha256sum ./*.deb >SHA256SUMS)
 chmod -R a+rX "${STORE}"
