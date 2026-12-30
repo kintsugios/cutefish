@@ -87,6 +87,43 @@ magnifying glass in the menu bar, on the screen with the pointer.
 
 Its test is `search_test`.
 
+## Quick Look
+
+The space bar preview of the file manager also shows PDFs, video and sound
+(`patches/filemanager/0101` and `0102`). Space or Escape closes it, the arrow
+keys move to the next file with the preview open.
+
+- **PDF:** every page in one column, scrolled, with "Page 3 of 12", in a window
+  that suits the first page. Page Up, Page Down, Home and End scroll.
+- **Video:** plays by itself over a row with play and pause, the position and the
+  volume. A click on the picture pauses.
+- **Sound:** the cover if the file has one, title, artist and album, and the same row.
+- A file that can't be shown (a PDF with a password, a damaged file) stays the
+  card of any other file and says why.
+
+The file manager also draws the desktop, so it never reads these files itself.
+Each is read by a helper in `/usr/libexec` that is killed when the preview closes
+or moves on, which is also what stops the sound:
+
+- `cutefish-quicklook-pdf` draws pages with the framework's PDFium.
+- `cutefish-quicklook-media` plays with libmpv, which decodes on the graphics card
+  where it can (VA-API on Intel Macs). It opens only the file itself, nothing on
+  a server and no playlist. `patches/packaging/0003` adds the build dependency;
+  `libmpv2` is installed with Linux Mint's Celluloid already.
+
+Both draw into memory the file manager hands them and talk to it in JSON lines
+over a socket. Pictures cross as pixels, so there is no change to the toolkit;
+the price is one copy per picture.
+
+A helper is not trusted. It is killed without waiting for its end, so one that
+hangs on a dead network mount does not freeze the desktop. Its own memory is
+limited (2 GiB for PDFs, 4 GiB for video and sound) and it is the first process
+to go when memory runs out. It may send only short lines, and only so many a
+second. A PDF page that takes more than 15 seconds stays empty and the rest of
+the document is drawn by a new helper.
+
+Its test is `QuickLook*` in `filemanager-tests`, which needs both helpers built.
+
 ## Look of KintsugiOS
 
 Most of the look is settings, icons and a look pack, which the package
