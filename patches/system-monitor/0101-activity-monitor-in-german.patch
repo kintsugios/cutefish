@@ -1,0 +1,41 @@
+diff --git a/po/de.po b/po/de.po
+index f12e809..70ad0f1 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -191,7 +191,7 @@ msgstr "GPU {number}"
+ 
+ #: src/views/mainwindow.cpp cutefish-system-monitor.desktop
+ msgid "System Monitor"
+-msgstr "Systemmonitor"
++msgstr "Aktivitätsanzeige"
+ 
+ #: src/views/mainwindow.cpp
+ msgid "Details"
+@@ -211,15 +211,15 @@ msgstr "Sofort beenden"
+ 
+ #: src/views/mainwindow.cpp
+ msgid "About System Monitor"
+-msgstr "Über Systemmonitor"
++msgstr "Über Aktivitätsanzeige"
+ 
+ #: src/views/mainwindow.cpp
+ msgid "Hide System Monitor"
+-msgstr "Systemmonitor ausblenden"
++msgstr "Aktivitätsanzeige ausblenden"
+ 
+ #: src/views/mainwindow.cpp
+ msgid "Quit System Monitor"
+-msgstr "Systemmonitor beenden"
++msgstr "Aktivitätsanzeige beenden"
+ 
+ #: src/views/mainwindow.cpp
+ msgid "Edit"
+@@ -624,7 +624,7 @@ msgstr "Ressourcennutzung anzeigen und laufende Prozesse verwalten"
+ 
+ #: cutefish-system-monitor.desktop
+ msgid "CPU;Memory;Network;Disk;Processes;"
+-msgstr "CPU;Prozessor;Speicher;Arbeitsspeicher;Netzwerk;Festplatte;Prozesse;"
++msgstr "Systemmonitor;Task-Manager;CPU;Prozessor;Speicher;Arbeitsspeicher;Netzwerk;Festplatte;Prozesse;"
+ 
+ #~ msgid "User"
+ #~ msgstr "Benutzer"

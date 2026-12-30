@@ -86,9 +86,17 @@ while read -r project url commit <&3; do
 done 3<"${REPO}/versions"
 
 info "Checking the programs..."
-for program in filemanager disk-utility compositor dm session settings installer; do
+for program in filemanager disk-utility compositor dm session settings installer system-monitor; do
   path=$(command -v "cutefish-${program}") || { echo >&2 "cutefish-${program} is missing"; exit 1; }
   if ldd "${path}" | grep "not found"; then exit 1; fi
+done
+
+# Without msgfmt they would be built in English only
+for program in system-monitor; do
+  # Read from the package: the container's image installs no translations
+  if ! dpkg-deb -c "${NEW}/cutefish-${program}"_*.deb | grep "/locale/de/LC_MESSAGES/cutefish-${program}.mo$" >/dev/null; then
+    echo >&2 "cutefish-${program} has no German"; exit 1
+  fi
 done
 
 # Cutefish's own service erases disks. Ours comes with the ISO and never does.
