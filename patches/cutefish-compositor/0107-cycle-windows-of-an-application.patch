@@ -1,0 +1,510 @@
+diff --git a/src/accelerators/accelerator_actions.cpp b/src/accelerators/accelerator_actions.cpp
+index 0455ece..cf7f6a3 100644
+--- a/src/accelerators/accelerator_actions.cpp
++++ b/src/accelerators/accelerator_actions.cpp
+@@ -15,11 +15,13 @@ namespace cutefish::accelerators {
+ 
+ namespace {
+ 
+-constexpr std::array<std::pair<AcceleratorAction, const char *>, 52> kActionNames = {{
++constexpr std::array<std::pair<AcceleratorAction, const char *>, 54> kActionNames = {{
+         {AcceleratorAction::ToggleAppList, "toggle-app-list"},
+         {AcceleratorAction::LockScreen, "lock-screen"},
+         {AcceleratorAction::CycleForwardMru, "cycle-forward-mru"},
+         {AcceleratorAction::CycleBackwardMru, "cycle-backward-mru"},
++        {AcceleratorAction::CycleApplicationWindowsForward, "cycle-application-windows-forward"},
++        {AcceleratorAction::CycleApplicationWindowsBackward, "cycle-application-windows-backward"},
+         {AcceleratorAction::ToggleMaximized, "toggle-maximized"},
+         {AcceleratorAction::WindowMinimize, "window-minimize"},
+         {AcceleratorAction::QuitApplication, "quit-application"},
+diff --git a/src/accelerators/accelerator_actions.h b/src/accelerators/accelerator_actions.h
+index 6e82c00..0d14ba4 100644
+--- a/src/accelerators/accelerator_actions.h
++++ b/src/accelerators/accelerator_actions.h
+@@ -25,6 +25,8 @@ enum class AcceleratorAction : uint32_t {
+ 
+     CycleForwardMru,
+     CycleBackwardMru,
++    CycleApplicationWindowsForward,
++    CycleApplicationWindowsBackward,
+     ToggleMaximized,
+     WindowMinimize,
+     QuitApplication,
+diff --git a/src/accelerators/accelerator_commands.cpp b/src/accelerators/accelerator_commands.cpp
+index 7edee4a..bdebae4 100644
+--- a/src/accelerators/accelerator_commands.cpp
++++ b/src/accelerators/accelerator_commands.cpp
+@@ -42,6 +42,11 @@ bool canCycleMru(const CommandContext &context)
+     return context.windowCycle && context.windowCycle->canCycle();
+ }
+ 
++bool canCycleApplicationWindows(const CommandContext &context)
++{
++    return context.windowCycle && context.windowCycle->canCycleApplicationWindows();
++}
++
+ bool canLock(const CommandContext &context)
+ {
+     return context.session && !context.session->isBlocked();
+@@ -87,6 +92,13 @@ void cycleBackwardMru(const CommandContext &context)
+     context.windowCycle->handleCycleWindow(wm::WindowCycleController::Direction::Backward);
+ }
+ 
++void cycleApplicationWindows(const CommandContext &context, bool forward)
++{
++    context.windowCycle->cycleApplicationWindows(
++            forward ? wm::WindowCycleController::Direction::Forward
++                    : wm::WindowCycleController::Direction::Backward);
++}
++
+ void toggleMaximized(const CommandContext &context)
+ {
+     if (wm::Window *window = targetWindow(context)) {
+diff --git a/src/accelerators/accelerator_commands.h b/src/accelerators/accelerator_commands.h
+index d93b185..7f8a217 100644
+--- a/src/accelerators/accelerator_commands.h
++++ b/src/accelerators/accelerator_commands.h
+@@ -39,6 +39,7 @@ namespace commands {
+ wm::Window *targetWindow(const CommandContext &context);
+ 
+ bool canCycleMru(const CommandContext &context);
++bool canCycleApplicationWindows(const CommandContext &context);
+ bool canLock(const CommandContext &context);
+ bool canWindowSnap(const CommandContext &context);
+ bool canMoveActiveWindowBetweenDisplays(const CommandContext &context);
+@@ -48,6 +49,7 @@ bool canToggleShowDesktop(const CommandContext &context);
+ 
+ void cycleForwardMru(const CommandContext &context);
+ void cycleBackwardMru(const CommandContext &context);
++void cycleApplicationWindows(const CommandContext &context, bool forward);
+ void toggleMaximized(const CommandContext &context);
+ void windowMinimize(const CommandContext &context);
+ // Quit waits 100 ms first.
+diff --git a/src/accelerators/accelerator_controller.cpp b/src/accelerators/accelerator_controller.cpp
+index a897688..5ee440d 100644
+--- a/src/accelerators/accelerator_controller.cpp
++++ b/src/accelerators/accelerator_controller.cpp
+@@ -155,6 +155,9 @@ bool AcceleratorController::canPerformAction(AcceleratorAction action,
+     case AcceleratorAction::CycleBackwardMru:
+     case AcceleratorAction::CycleForwardMru:
+         return commands::canCycleMru(m_context);
++    case AcceleratorAction::CycleApplicationWindowsForward:
++    case AcceleratorAction::CycleApplicationWindowsBackward:
++        return commands::canCycleApplicationWindows(m_context);
+     case AcceleratorAction::LockScreen:
+         return commands::canLock(m_context);
+     case AcceleratorAction::MoveActiveWindowBetweenDisplays:
+@@ -238,6 +241,11 @@ void AcceleratorController::performAction(AcceleratorAction action, const Accele
+     case AcceleratorAction::CycleForwardMru:
+         commands::cycleForwardMru(m_context);
+         break;
++    case AcceleratorAction::CycleApplicationWindowsForward:
++    case AcceleratorAction::CycleApplicationWindowsBackward:
++        commands::cycleApplicationWindows(
++                m_context, action == AcceleratorAction::CycleApplicationWindowsForward);
++        break;
+     case AcceleratorAction::LockScreen:
+         commands::lockScreen(m_context);
+         break;
+diff --git a/src/accelerators/accelerator_map.h b/src/accelerators/accelerator_map.h
+index c9604d0..b2c397f 100644
+--- a/src/accelerators/accelerator_map.h
++++ b/src/accelerators/accelerator_map.h
+@@ -11,6 +11,8 @@
+ #include <unordered_map>
+ #include <utility>
+ 
++#include <xkbcommon/xkbcommon-keysyms.h>
++
+ #include "accelerators/accelerator.h"
+ 
+ namespace cutefish::accelerators {
+@@ -70,15 +72,20 @@ public:
+             if (remapped != 0)
+                 keysym = remapped;
+         }
+-        return Accelerator(keysym, accelerator.modifiers(), accelerator.keyState());
++        return Accelerator(withoutDeadGrave(keysym), accelerator.modifiers(), accelerator.keyState());
+     }
+ 
+ private:
+     static Accelerator stripped(const Accelerator &accelerator)
+     {
+-        Accelerator copy = accelerator;
+-        copy.resetEvdevCode();
+-        return copy;
++        return Accelerator(withoutDeadGrave(accelerator.keysym()), accelerator.modifiers(),
++                           accelerator.keyState());
++    }
++
++    // The same key: us-intl has a dead ` on it and is not looked up by position.
++    static uint32_t withoutDeadGrave(uint32_t keysym)
++    {
++        return keysym == XKB_KEY_dead_grave ? uint32_t(XKB_KEY_grave) : keysym;
+     }
+ 
+     const_iterator findImpl(const Accelerator &accelerator) const
+diff --git a/src/accelerators/accelerator_table.h b/src/accelerators/accelerator_table.h
+index 3967edb..d985626 100644
+--- a/src/accelerators/accelerator_table.h
++++ b/src/accelerators/accelerator_table.h
+@@ -38,6 +38,9 @@ inline constexpr auto kAcceleratorData = std::to_array<AcceleratorData>({
+ 
+         {true, XKB_KEY_Tab, AltDown, AcceleratorAction::CycleForwardMru},
+         {true, XKB_KEY_Tab, AltDown | ShiftDown, AcceleratorAction::CycleBackwardMru},
++        {true, XKB_KEY_grave, AltDown, AcceleratorAction::CycleApplicationWindowsForward},
++        {true, XKB_KEY_grave, AltDown | ShiftDown,
++         AcceleratorAction::CycleApplicationWindowsBackward},
+         {true, XKB_KEY_equal, AltDown, AcceleratorAction::ToggleMaximized},
+         {true, XKB_KEY_Up, MetaDown, AcceleratorAction::ToggleMaximized},
+         {true, XKB_KEY_minus, AltDown, AcceleratorAction::WindowMinimize},
+@@ -100,6 +103,15 @@ inline constexpr auto kCommandAcceleratorData = std::to_array<AcceleratorData>({
+ 
+         {true, XKB_KEY_Tab, MetaDown, AcceleratorAction::CycleForwardMru},
+         {true, XKB_KEY_Tab, MetaDown | ShiftDown, AcceleratorAction::CycleBackwardMru},
++        // The key above Tab, and the one an ISO keyboard has next to the left Shift, which
++        // is macOS's there. Looked up by position on every layout but us, so they are the
++        // same two keys whatever the layout types on them, such as ^ and < on a German one.
++        {true, XKB_KEY_grave, MetaDown, AcceleratorAction::CycleApplicationWindowsForward},
++        {true, XKB_KEY_grave, MetaDown | ShiftDown,
++         AcceleratorAction::CycleApplicationWindowsBackward},
++        {true, XKB_KEY_less, MetaDown, AcceleratorAction::CycleApplicationWindowsForward},
++        {true, XKB_KEY_less, MetaDown | ShiftDown,
++         AcceleratorAction::CycleApplicationWindowsBackward},
+         {true, XKB_KEY_m, MetaDown, AcceleratorAction::WindowMinimize},
+         {true, XKB_KEY_q, MetaDown, AcceleratorAction::QuitApplication},
+         {true, XKB_KEY_h, MetaDown, AcceleratorAction::HideApplication},
+@@ -170,6 +182,8 @@ inline constexpr auto kCommandAcceleratorData = std::to_array<AcceleratorData>({
+ inline constexpr std::array kPreferredActions = {
+         AcceleratorAction::CycleBackwardMru,
+         AcceleratorAction::CycleForwardMru,
++        AcceleratorAction::CycleApplicationWindowsForward,
++        AcceleratorAction::CycleApplicationWindowsBackward,
+         AcceleratorAction::ToggleOverview,
+ };
+ 
+@@ -219,6 +233,8 @@ inline constexpr std::array kActionsNeedingWindow = {
+ };
+ 
+ inline constexpr std::array kActionsBlockedInOverview = {
++        AcceleratorAction::CycleApplicationWindowsForward,
++        AcceleratorAction::CycleApplicationWindowsBackward,
+         AcceleratorAction::DesksMoveActiveItemLeft,
+         AcceleratorAction::DesksMoveActiveItemRight,
+         AcceleratorAction::DesksToggleAssignToAllDesks,
+diff --git a/src/wm/window_cycle_controller.cpp b/src/wm/window_cycle_controller.cpp
+index 582c0a0..477327a 100644
+--- a/src/wm/window_cycle_controller.cpp
++++ b/src/wm/window_cycle_controller.cpp
+@@ -66,6 +66,52 @@ void WindowCycleController::handleCycleWindow(Direction direction)
+     step(direction, starting);
+ }
+ 
++std::vector<Window *> WindowCycleController::applicationWindows(Window **active) const
++{
++    std::vector<Window *> windows;
++    // A dialog stands for the window it belongs to.
++    Window *current = m_manager->activation()->activeWindow();
++    while (current && current->transientParent())
++        current = current->transientParent();
++    *active = current;
++    if (!current)
++        return windows;
++    for (Window *window : m_manager->windows()) {
++        if (window->isVisible() && canIncludeWindowInMruList(window)
++            && m_manager->belongsToApplication(window, current)
++            && m_manager->activation()->activatableFor(window)) {
++            windows.push_back(window);
++        }
++    }
++    std::sort(windows.begin(), windows.end(),
++              [](const Window *a, const Window *b) { return a->id() < b->id(); });
++    if (std::find(windows.begin(), windows.end(), current) == windows.end())
++        windows.clear();
++    return windows;
++}
++
++bool WindowCycleController::canCycleApplicationWindows() const
++{
++    Window *active = nullptr;
++    return canCycle() && applicationWindows(&active).size() > 1;
++}
++
++void WindowCycleController::cycleApplicationWindows(Direction direction)
++{
++    if (!canCycle())
++        return;
++    Window *active = nullptr;
++    const std::vector<Window *> windows = applicationWindows(&active);
++    if (windows.size() < 2)
++        return;
++
++    const auto current = std::find(windows.begin(), windows.end(), active);
++    const size_t step = direction == Direction::Forward ? 1 : windows.size() - 1;
++    Window *next = windows[(size_t(current - windows.begin()) + step) % windows.size()];
++    m_manager->raise(next);
++    m_manager->activation()->activate(next);
++}
++
+ void WindowCycleController::completeCycling()
+ {
+     if (m_cycling)
+diff --git a/src/wm/window_cycle_controller.h b/src/wm/window_cycle_controller.h
+index 58e521b..3c47739 100644
+--- a/src/wm/window_cycle_controller.h
++++ b/src/wm/window_cycle_controller.h
+@@ -62,6 +62,12 @@ public:
+ 
+     void handleCycleWindow(Direction direction);
+ 
++    // Switches at once to the next window of the active application on this desk, without the
++    // view. In the order they were opened, so that going on reaches every one of them.
++    void cycleApplicationWindows(Direction direction);
++    // Whether there is another one to switch to.
++    bool canCycleApplicationWindows() const;
++
+     bool isCycling() const { return m_cycling; }
+ 
+     void completeCycling();
+@@ -83,6 +89,9 @@ public:
+     bool onPointerButtonPressed(const base::PointF &location);
+ 
+ private:
++    // The active application's on this desk, neither minimized nor hidden, in the order they
++    // were opened; `active` becomes the one that is active, or that its dialog belongs to.
++    std::vector<Window *> applicationWindows(Window **active) const;
+     void startCycling();
+     void step(Direction direction, bool startingCycle);
+     void stopCycling(bool accept);
+diff --git a/tests/accelerator_switching_test.cpp b/tests/accelerator_switching_test.cpp
+index a804e1b..f96d6df 100644
+--- a/tests/accelerator_switching_test.cpp
++++ b/tests/accelerator_switching_test.cpp
+@@ -273,3 +273,214 @@ TEST_F(AcceleratorTest, QAndHQuitAndHideTheSelectedApplication)
+     release(KEY_LEFTALT);
+     EXPECT_EQ(viewer, manager.activation()->activeWindow());
+ }
++
++namespace {
++
++// The windows of an editor and a viewer under the Command convention, where the key in Alt's
++// place on a PC keyboard is Command.
++class ApplicationWindowsTest : public AcceleratorTest
++{
++protected:
++    void SetUp() override
++    {
++        AcceleratorTest::SetUp();
++        seat.setShortcutConvention(input::ShortcutConvention::Command);
++        configuration->setConvention(input::ShortcutConvention::Command);
++    }
++
++    wm::Window *open(const std::string &applicationId, int64_t process = 0)
++    {
++        const base::Size size(300, 200);
++        wm::Window *window = manager.createWindow(
++                makeSurface(size), {.requestedSize = size,
++                                    .applicationId = applicationId,
++                                    .processId = process});
++        window->setBounds(base::Rect(base::Point(), size));
++        manager.activation()->activate(window);
++        return window;
++    }
++
++    wm::Window *active() { return manager.activation()->activeWindow(); }
++
++    wm::Window *afterCommand(uint32_t key)
++    {
++        chord({KEY_LEFTALT}, key);
++        return active();
++    }
++
++    wm::Window *afterCommandShift(uint32_t key)
++    {
++        chord({KEY_LEFTALT, KEY_LEFTSHIFT}, key);
++        return active();
++    }
++};
++
++} // namespace
++
++TEST_F(ApplicationWindowsTest, CommandGraveGoesThroughTheApplicationsWindowsInTheirOrder)
++{
++    wm::Window *first = open("editor");
++    wm::Window *viewer = open("viewer");
++    wm::Window *second = open("Editor");
++    wm::Window *third = open("editor");
++    manager.activation()->activate(first);
++
++    EXPECT_EQ(second, afterCommand(KEY_GRAVE));
++    EXPECT_EQ(second, manager.windows().back());
++    EXPECT_FALSE(cycle->isCycling());
++    EXPECT_EQ(third, afterCommand(KEY_GRAVE));
++    EXPECT_EQ(first, afterCommand(KEY_GRAVE));
++
++    EXPECT_EQ(third, afterCommandShift(KEY_GRAVE));
++    EXPECT_EQ(second, afterCommandShift(KEY_GRAVE));
++
++    // Held down, Command goes on with every press.
++    press(KEY_LEFTALT);
++    tap(KEY_GRAVE);
++    tap(KEY_GRAVE);
++    release(KEY_LEFTALT);
++    EXPECT_EQ(first, active());
++
++    manager.activation()->activate(viewer);
++    EXPECT_EQ(viewer, afterCommand(KEY_GRAVE));
++}
++
++TEST_F(ApplicationWindowsTest, OnAGermanKeyboardItIsTheKeyLeftOfY)
++{
++    ASSERT_TRUE(seat.xkbTracker()->updateKeyboardLayout("de"));
++    controller->setUsePositionalLookup(usesPositionalShortcuts(*seat.xkbTracker()));
++    ASSERT_EQ(uint32_t(XKB_KEY_less), seat.xkbTracker()->baseKeysym(KEY_102ND));
++    wm::Window *first = open("editor");
++    wm::Window *second = open("editor");
++    wm::Window *third = open("editor");
++
++    EXPECT_EQ(first, afterCommand(KEY_102ND));
++    EXPECT_EQ(second, afterCommand(KEY_102ND));
++    EXPECT_EQ(first, afterCommandShift(KEY_102ND));
++    // The key above Tab, for a German layout on a keyboard without the other one.
++    EXPECT_EQ(second, afterCommand(KEY_GRAVE));
++    EXPECT_EQ(third, afterCommand(KEY_GRAVE));
++    // The key that types ` with Shift is not one of them.
++    EXPECT_EQ(third, afterCommandShift(KEY_EQUAL));
++}
++
++TEST_F(ApplicationWindowsTest, TheKeyNextToShiftWorksWithAUsLayoutOnAnIsoKeyboard)
++{
++    wm::Window *first = open("editor");
++    open("editor");
++    EXPECT_EQ(first, afterCommand(KEY_102ND));
++}
++
++TEST_F(ApplicationWindowsTest, MinimizedAndHiddenWindowsAndASingleOneAreLeftAlone)
++{
++    wm::Window *only = open("editor");
++    EXPECT_EQ(only, afterCommand(KEY_GRAVE));
++
++    wm::Window *minimized = open("editor");
++    minimized->minimize();
++    manager.activation()->activate(only);
++    EXPECT_EQ(only, afterCommand(KEY_GRAVE));
++    EXPECT_TRUE(minimized->state()->isMinimized());
++
++    wm::Window *third = open("editor");
++    EXPECT_EQ(only, afterCommand(KEY_GRAVE));
++    EXPECT_EQ(third, afterCommand(KEY_GRAVE));
++    third->setHidden(true);
++    manager.activation()->activate(only);
++    EXPECT_EQ(only, afterCommand(KEY_GRAVE));
++    third->setHidden(false);
++    third->setDeskHidden(true);
++    manager.activation()->activate(only);
++    EXPECT_EQ(only, afterCommand(KEY_GRAVE));
++}
++
++TEST_F(ApplicationWindowsTest, TheKeyWithADeadGraveOnItWorksOnUsIntl)
++{
++    ASSERT_TRUE(seat.xkbTracker()->updateKeyboardLayout("us-intl"));
++    controller->setUsePositionalLookup(usesPositionalShortcuts(*seat.xkbTracker()));
++    ASSERT_EQ(uint32_t(XKB_KEY_dead_grave), seat.xkbTracker()->baseKeysym(KEY_GRAVE));
++    wm::Window *first = open("editor");
++    wm::Window *second = open("editor");
++    EXPECT_EQ(first, afterCommand(KEY_GRAVE));
++    EXPECT_EQ(second, afterCommandShift(KEY_GRAVE));
++}
++
++TEST_F(ApplicationWindowsTest, WindowsWithoutAnApplicationIdAreGroupedByTheirProcess)
++{
++    wm::Window *first = open({}, 4242);
++    wm::Window *second = open({}, 4242);
++    open({}, 4343);
++    manager.activation()->activate(second);
++    EXPECT_EQ(first, afterCommand(KEY_GRAVE));
++    EXPECT_EQ(second, afterCommand(KEY_GRAVE));
++
++    // As the shell groups them, X11 windows included.
++    wm::Window *viewer = open("viewer");
++    manager.setApplicationResolver([=](const wm::Window *window) {
++        return std::string(window == first || window == viewer ? "suite" : "");
++    });
++    EXPECT_EQ(first, afterCommand(KEY_GRAVE));
++    EXPECT_EQ(viewer, afterCommand(KEY_GRAVE));
++}
++
++TEST_F(ApplicationWindowsTest, ADialogStandsForItsWindow)
++{
++    wm::Window *first = open("editor");
++    wm::Window *second = open("editor");
++    wm::Window *dialog = manager.createWindow(
++            makeSurface({100, 80}),
++            {.requestedSize = {100, 80}, .applicationId = "editor", .transientParent = second});
++    manager.activation()->activate(dialog);
++    EXPECT_EQ(first, afterCommand(KEY_GRAVE));
++}
++
++// Emacs has a menu on Alt+`.
++TEST_F(AcceleratorTest, WithoutAnotherWindowTheKeyGoesToTheApplication)
++{
++    auto delegateOwner = std::make_unique<RecordingKeyboardDelegate>();
++    RecordingKeyboardDelegate *keyboardDelegate = delegateOwner.get();
++    input::Keyboard keyboard(std::move(delegateOwner), &seat);
++    const auto open = [this](const std::string &applicationId) {
++        wm::Window *window = manager.createWindow(
++                makeSurface({300, 200}),
++                {.requestedSize = {300, 200}, .applicationId = applicationId});
++        manager.activation()->activate(window);
++        return window;
++    };
++    const auto received = [&] {
++        return std::count(keyboardDelegate->keys.begin(), keyboardDelegate->keys.end(),
++                          std::pair<uint32_t, bool>(KEY_GRAVE, true));
++    };
++    open("viewer");
++    wm::Window *only = open("emacs");
++    chord({KEY_LEFTALT}, KEY_GRAVE);
++    EXPECT_EQ(1, received());
++    EXPECT_EQ(only, manager.activation()->activeWindow());
++
++    wm::Window *second = open("emacs");
++    chord({KEY_LEFTALT}, KEY_GRAVE);
++    EXPECT_EQ(1, received());
++    EXPECT_EQ(only, manager.activation()->activeWindow());
++    second->minimize();
++    chord({KEY_LEFTALT}, KEY_GRAVE);
++    EXPECT_EQ(2, received());
++}
++
++TEST_F(AcceleratorTest, UnderThePcConventionAltGraveGoesThroughTheApplicationsWindows)
++{
++    const auto open = [this](const std::string &applicationId) {
++        wm::Window *window = manager.createWindow(
++                makeSurface({300, 200}),
++                {.requestedSize = {300, 200}, .applicationId = applicationId});
++        manager.activation()->activate(window);
++        return window;
++    };
++    wm::Window *first = open("editor");
++    open("viewer");
++    wm::Window *second = open("editor");
++    second->setFullscreen(true);
++    chord({KEY_LEFTALT}, KEY_GRAVE);
++    EXPECT_EQ(first, manager.activation()->activeWindow());
++    chord({KEY_LEFTALT, KEY_LEFTSHIFT}, KEY_GRAVE);
++    EXPECT_EQ(second, manager.activation()->activeWindow());
++}
+diff --git a/tests/accelerator_test.cpp b/tests/accelerator_test.cpp
+index 44bad70..1bbca17 100644
+--- a/tests/accelerator_test.cpp
++++ b/tests/accelerator_test.cpp
+@@ -613,7 +613,7 @@ TEST_F(AcceleratorTest, ServiceListsActionsWithTheirDefaultsOverTheBus)
+     const auto reply = proxy.call("accelerators");
+     ASSERT_FALSE(reply.isError()) << reply.error().message;
+     const base::json::Value actions = parse(reply.value<std::string>().value_or(""))["actions"];
+-    EXPECT_EQ(52u, actions.size());
++    EXPECT_EQ(54u, actions.size());
+     bool sawMaximize = false;
+     bool sawOverview = false;
+     for (const base::json::Value &action : actions.toArray()) {
