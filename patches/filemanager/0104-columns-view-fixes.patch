@@ -1,0 +1,2031 @@
+Columns view: fixes to 0103
+
+- The second press of a double click opens what the first was on. The columns
+  move once the first click's folder shows, so it landed on whatever came
+  under the pointer and opened that.
+- The columns do not move while the button is held in any of them or something
+  is dragged over them, and a drop on a column that went from under the
+  pointer does nothing.
+- A folder is asked on a thread of its own whether it answers before its column is
+  made. Selecting one on a server that is gone froze every window and the
+  desktop. Folders that do not answer hold up neither the others nor quitting.
+- Paste and the new documents go into the folder highlighted as the key goes
+  down, also on the way to another folder. They went into the folder around
+  it. What it is comes from the column still there, else from a thread, which
+  is waited for two seconds: a server that is gone froze everything. If the
+  folder is gone, the paste says so.
+- A selection cleared or changed on that way is not replaced by the earlier one.
+- A press whose release never comes, and a drag whose view was replaced, hold
+  the columns no longer.
+- A refresh that does not end, as with a dead mount in the folder, keeps no
+  column from showing.
+- What is dropped into another column does not take the highlight from the
+  folder of the path, and the side buttons of the mouse select nothing.
+- A double click in a column that is not active yet opens by the page's
+  model, which has the messages and the password prompt, and a folder opened
+  that way is not left again by the release. A middle click makes a column
+  active like a left one.
+- A file that another filter brings up is not taken for the selected one
+  renamed, though both have the same times and size.
+- Quick Look waits for the listing on the way to another folder instead of
+  showing the folder around in between.
+- The shortcut for a new window opens the folder on show, like the menu.
+
+diff --git a/src/model/foldercontents.cpp b/src/model/foldercontents.cpp
+index d877c94..b0a84c4 100644
+--- a/src/model/foldercontents.cpp
++++ b/src/model/foldercontents.cpp
+@@ -178,25 +178,38 @@ void FolderContents::setFilter(Filter filter)
+ 
+ // Files gone from the previous rows that are listed under another name: a new
+ // file would have a creation time of its own. Those not told apart are left out.
+-static std::map<std::string, std::string> findRenames(const FileItemList& previous, const FileItemList& listed,
++// Neither is one that a filter hides now or hid before: it was there all along,
++// and the selection must not move to it.
++static std::map<std::string, std::string> findRenames(const FileItemList& previous, const FileItemList& known,
++                                                      const FileItemList& listed,
+                                                       const std::unordered_map<std::string, int>& listedRows)
+ {
++    if (std::all_of(previous.begin(), previous.end(),
++                    [&](const FileItemPtr& item) { return listedRows.contains(item->url); }))
++        return {};
++    std::unordered_set<std::string> present;
++    present.reserve(listed.size());
++    for (const FileItemPtr& item : listed)
++        present.insert(item->url);
+     using Key = std::tuple<int64_t, int64_t, uint64_t, bool, bool>;
+     const auto key = [](const FileItem& item) {
+         return Key {item.created, item.modified, item.size, item.isDir, item.isLink};
+     };
+     // Null once a second file has the same key.
+     std::map<Key, const FileItem*> gone;
+-    std::unordered_set<std::string> before;
+     for (const FileItemPtr& item : previous) {
+-        before.insert(item->url);
+-        if (item->created && !listedRows.contains(item->url)) {
++        if (item->created && !present.contains(item->url)) {
+             if (const auto [it, inserted] = gone.try_emplace(key(*item), item.get()); !inserted)
+                 it->second = nullptr;
+         }
+     }
+     if (gone.empty())
+         return {};
++    std::unordered_set<std::string> before;
++    for (const FileItemList* list : {&previous, &known}) {
++        for (const FileItemPtr& item : *list)
++            before.insert(item->url);
++    }
+     std::map<Key, const FileItem*> added;
+     for (const FileItemPtr& item : listed) {
+         if (before.contains(item->url) || !gone.contains(key(*item)))
+@@ -340,8 +353,12 @@ void FolderContents::prepare()
+                     }
+ 
+                     // Renames made elsewhere show in the listing alone.
+-                    std::map<std::string, std::string> moved = findRenames(previous, incoming, listedRows);
+-                    moved.insert(renames.begin(), renames.end());
++                    std::map<std::string, std::string> moved;
++                    if (relist)
++                        moved = findRenames(previous, kept, result->listed, listedRows);
++                    // Those we made ourselves are certain.
++                    for (const auto& [from, to] : renames)
++                        moved[from] = to;
+ 
+                     // Which listed files a previous row keeps, and those that are new.
+                     std::vector<bool> retained(incoming.size(), false);
+diff --git a/src/model/foldermodel.cpp b/src/model/foldermodel.cpp
+index bea66bf..081fa6d 100644
+--- a/src/model/foldermodel.cpp
++++ b/src/model/foldermodel.cpp
+@@ -10,6 +10,7 @@
+ #include "core/standardfolders.h"
+ #include "core/thumbnails.h"
+ 
++#include "base/application_bundle.h"
+ #include "base/application_registry.h"
+ #include "base/dbus.h"
+ #include "base/event_loop.h"
+@@ -25,10 +26,13 @@
+ #include "cutefish/files/url.h"
+ 
+ #include <algorithm>
++#include <chrono>
+ #include <fcntl.h>
+ #include <functional>
+ #include <regex>
+ #include <sys/stat.h>
++#include <system_error>
++#include <thread>
+ #include <unistd.h>
+ 
+ using cutefish::i18n::format;
+@@ -40,6 +44,11 @@ namespace fm {
+ 
+ static constexpr char kCutSelection[] = "application/x-cutefish-cutselection";
+ 
++// Questions to the disk about where new files go that may be open, and how long
++// one is waited for.
++static constexpr int kMaxAsking = 8;
++static constexpr std::chrono::seconds kLongestAsk {2};
++
+ static const std::vector<std::string> kArchiveMimeTypes = {
+     "application/gzip",
+     "application/vnd.rar",
+@@ -652,6 +661,7 @@ void FolderModel::setSelected(int row)
+ {
+     if (row < 0)
+         return;
++    m_pendingSelection.clear();
+     const bool was = isSelected(row);
+     select(row);
+     m_currentIndex = row;
+@@ -665,6 +675,7 @@ void FolderModel::toggleSelected(int row)
+ {
+     if (row < 0)
+         return;
++    m_pendingSelection.clear();
+     if (isSelected(row))
+         deselect(row);
+     else
+@@ -677,6 +688,7 @@ void FolderModel::setRangeSelected(int anchor, int to)
+ {
+     if (anchor < 0 || to < 0)
+         return;
++    m_pendingSelection.clear();
+     m_selection.clear();
+     std::fill(m_selectedRows.begin(), m_selectedRows.end(), false);
+     for (int row = std::min(anchor, to); row <= std::max(anchor, to); ++row)
+@@ -699,6 +711,7 @@ void FolderModel::updateSelection(const std::vector<int>& rows, bool toggle, boo
+         else
+             next.insert(file->url);
+     }
++    m_pendingSelection.clear();
+     if (next == m_selection)
+         return;
+     m_selection = std::move(next);
+@@ -719,6 +732,8 @@ void FolderModel::selectAll()
+ 
+ void FolderModel::clearSelection()
+ {
++    // Nor does one still to come bring it back.
++    m_pendingSelection.clear();
+     if (m_selection.empty())
+         return;
+     m_selection.clear();
+@@ -772,7 +787,10 @@ void FolderModel::selectUrlsWhenListed(const std::vector<std::string>& urls)
+ void FolderModel::selectWhenListed(const std::vector<std::string>& urls)
+ {
+     m_pendingSelection = urls;
+-    if (m_status == Status::Ready)
++    // A refresh of a folder with a dead mount inside may never end, and the rows
++    // are there all along.
++    if (m_status == Status::Ready
++        || std::all_of(urls.begin(), urls.end(), [this](const auto& url) { return m_contents.rowForUrl(url) >= 0; }))
+         applyPendingSelection();
+ }
+ 
+@@ -799,6 +817,8 @@ void FolderModel::applyPendingSelection()
+ 
+ void FolderModel::updateNeedSelectUrls()
+ {
++    if (!m_selectsArrivals)
++        m_needSelectUrls.clear();
+     std::vector<int> rows;
+     for (const std::string& url : m_needSelectUrls) {
+         const int row = m_contents.rowForUrl(url);
+@@ -1003,54 +1023,149 @@ FileItemPtr FolderModel::selectedTarget() const
+     return folder && folder->isDir && folder->isLocalFile() ? folder : nullptr;
+ }
+ 
+-std::string FolderModel::enterNewDocumentFolder()
+-{
+-    const FileItemPtr target = selectedTarget();
+-    if (!target)
+-        return rootItem().path;
+-    if (!target->isWritable)
+-        return {};
+-    // Its name is typed there.
+-    setUrl(target->url);
+-    return target->path;
++// On the way to another folder the listing is still coming, but which of its
++// items is highlighted is known: the one to be selected then. What it is may be
++// known as well, from before; the disk is not asked on this thread, which a
++// server that is gone would hold up.
++std::optional<FolderModel::Target> FolderModel::newFilesTarget() const
++{
++    const std::string shown = resolvedUrl();
++    if (const FileItemPtr folder = selectedTarget())
++        return Target {folder->url, folder->path, folder->isWritable, true};
++    if (!m_actsInSelectedFolder || m_status != Status::Listing || !m_selection.empty() || m_pendingSelection.empty()
++        || isTrash() || m_lister.isSearching()) {
++        if (rootItem().path.empty())
++            return std::nullopt;
++        return Target {shown, rootItem().path, rootItem().isWritable, false};
++    }
++    const std::string folder = localPathOf(shown);
++    if (folder.empty())
++        return std::nullopt;
++    const FolderModel* before = listedBefore ? listedBefore() : nullptr;
++    if (before && (before->resolvedUrl() != shown || before->rootItem().path.empty()))
++        before = nullptr;
++    const Target around {shown, folder, before && before->rootItem().isWritable, false, true, before != nullptr, folder};
++    if (m_pendingSelection.size() > 1)
++        return around;
++    const std::string& url = m_pendingSelection.front();
++    const int row = before ? before->rowForUrl(url) : -1;
++    if (const FileItemPtr item = row >= 0 ? before->item(row) : nullptr) {
++        if (!item->isDir)
++            return around;
++        return Target {url, item->path, item->isWritable, true, true, true, folder};
++    }
++    const std::string path = localPathOf(url);
++    if (path.empty())
++        return std::nullopt;
++    return Target {url, path, false, true, true, false, folder};
+ }
+ 
+-void FolderModel::newFolder()
++// The first of the name, name1, name2... that is not there.
++static std::string freeName(const std::string& folder, const std::string& base)
+ {
+-    const std::string root = enterNewDocumentFolder();
+-    if (root.empty())
+-        return;
+-
+-    const std::string base = trc("default file name", "New Folder");
+     std::string name = base;
+-    for (int i = 1; exists(root + '/' + name); ++i)
++    for (int i = 1; exists(folder + '/' + name); ++i)
+         name = base + std::to_string(i);
++    return name;
++}
+ 
+-    const std::string url = base::url::fromLocalFile(root + '/' + name);
+-    m_newDocumentUrl = url;
+-    rememberNewDocumentPosition(name);
+-    OperationsClient::instance().mkdir(url);
++FolderModel::Place FolderModel::look(Target target, const std::string& base)
++{
++    if (!target.known) {
++        struct stat st;
++        // Gone meanwhile it stays the target, for the operation to say so.
++        if (target.selected && ::lstat(target.path.c_str(), &st) != 0) {
++            target.writable = true;
++            return {target, base, true};
++        }
++        // As in a listing: neither a link to nothing nor a bundle is a folder.
++        if (target.selected
++            && (::stat(target.path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)
++                || (isCutefishSystem() && !base::bundle::bundlePath(target.path).empty()))) {
++            target.path = target.around;
++            target.url = base::url::fromLocalFile(target.around);
++            target.selected = false;
++        }
++        target.writable = files::LocalFileSystem::canChange(target.path);
++    }
++    return {target, base.empty() ? base : freeName(target.path, base), false};
+ }
+ 
+-void FolderModel::newTextFile()
++void FolderModel::findPlace(const Target& target, const std::string& base, std::function<void(const Place&)> act)
+ {
+-    const std::string root = enterNewDocumentFolder();
+-    if (root.empty())
++    // Threads of their own, as one may never come back.
++    static int asking = 0;
++    if (asking >= kMaxAsking)
+         return;
++    const auto start = std::chrono::steady_clock::now();
++    try {
++        std::thread([target, base, act = std::move(act), start, alive = m_alive,
++                     loop = base::EventLoop::current()->handle()] {
++            loop.post([place = look(target, base), act, start, alive] {
++                --asking;
++                // By then nobody expects it any more.
++                if (*alive && std::chrono::steady_clock::now() - start < kLongestAsk)
++                    act(place);
++            });
++        }).detach();
++        ++asking;
++    } catch (const std::system_error&) {
++    }
++}
+ 
+-    const std::string base = trc("default file name", "New Text");
+-    std::string name = base;
+-    for (int i = 1; exists(root + '/' + name); ++i)
+-        name = base + std::to_string(i);
++void FolderModel::findNewName(const std::string& base, std::function<void(const Place&)> make)
++{
++    auto target = newFilesTarget();
++    if (!target)
++        return;
++    const auto enter = [this, make = std::move(make)](const Place& place) {
++        if (place.target.selected && !place.gone) {
++            if (!place.target.writable)
++                return;
++            // Its name is typed there.
++            setUrl(place.target.url);
++        }
++        make(place);
++    };
++    if (!target->early) {
++        enter({*target, freeName(target->path, base), false});
++        return;
++    }
++    // The name takes the disk in any case, and with it whether the folder is there.
++    target->known = target->known && !target->selected;
++    findPlace(*target, base, [this, url = m_url, enter](const Place& place) {
++        if (m_url == url)
++            enter(place);
++    });
++}
+ 
+-    m_newDocumentUrl = base::url::fromLocalFile(root + '/' + name);
+-    rememberNewDocumentPosition(name);
++void FolderModel::newFolder()
++{
++    findNewName(trc("default file name", "New Folder"), [this](const Place& place) {
++        const std::string url = base::url::fromLocalFile(place.target.path + '/' + place.name);
++        if (!place.gone) {
++            m_newDocumentUrl = url;
++            rememberNewDocumentPosition(place.name);
++        }
++        OperationsClient::instance().mkdir(url);
++    });
++}
+ 
+-    const int fd = ::open((root + '/' + name).c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+-    if (fd >= 0) {
+-        (void)!::write(fd, "\n", 1);
+-        ::close(fd);
+-    }
++void FolderModel::newTextFile()
++{
++    findNewName(trc("default file name", "New Text"), [this](const Place& place) {
++        if (place.gone)
++            return;
++        const std::string path = place.target.path + '/' + place.name;
++        m_newDocumentUrl = base::url::fromLocalFile(path);
++        rememberNewDocumentPosition(place.name);
++
++        const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
++        if (fd >= 0) {
++            (void)!::write(fd, "\n", 1);
++            ::close(fd);
++        }
++    });
+ }
+ 
+ // Calls settle once the task ends, unless alive is set and false by then.
+@@ -1156,11 +1271,12 @@ void FolderModel::cut()
+ 
+ void FolderModel::paste()
+ {
+-    const FileItemPtr into = selectedTarget();
+-    if (rootItem().path.empty() || !(into ? into->isWritable : rootItem().isWritable))
++    const auto target = newFilesTarget();
++    if (!target || (target->known && !target->writable))
+         return;
+ 
+-    pasteTo(resolvedUrl(), rootItem().path, into);
++    const std::string folder = resolvedUrl();
++    pasteTo(folder, localPathOf(folder), target);
+ }
+ 
+ void FolderModel::pasteIntoSelection()
+@@ -1176,7 +1292,7 @@ void FolderModel::pasteIntoSelection()
+     pasteTo(folder->url, {});
+ }
+ 
+-void FolderModel::pasteTo(const std::string& folder, const std::string& selectInFolder, const FileItemPtr& into)
++void FolderModel::pasteTo(const std::string& folder, const std::string& selectInFolder, const std::optional<Target>& target)
+ {
+     const auto types = ui::Clipboard::mimeTypes();
+     const bool hasUrls = std::find(types.begin(), types.end(), "text/uri-list") != types.end();
+@@ -1185,7 +1301,7 @@ void FolderModel::pasteTo(const std::string& folder, const std::string& selectIn
+ 
+     const bool cut = std::find(types.begin(), types.end(), kCutSelection) != types.end();
+     ui::Clipboard::requestData("text/uri-list", [this, alive = m_alive, cut, folder,
+-                                                 selectInFolder, into](std::optional<std::string> data) {
++                                                 selectInFolder, target](std::optional<std::string> data) {
+         if (!*alive || !data)
+             return;
+         ui::MimeData mime;
+@@ -1193,21 +1309,31 @@ void FolderModel::pasteTo(const std::string& folder, const std::string& selectIn
+         const std::vector<std::string> urls = mime.urls();
+         if (urls.empty())
+             return;
+-        // A folder just copied is pasted beside itself.
+-        const bool inside = into && std::find(urls.begin(), urls.end(), into->url) == urls.end();
+-        const std::string destination = inside ? into->url : folder;
+-        const std::string selectIn = inside ? std::string() : selectInFolder;
+-        if (!selectIn.empty()) {
+-            for (const std::string& url : urls)
+-                m_needSelectUrls.push_back(base::url::fromLocalFile(selectIn + '/' + fileName(localPathOf(url))));
+-        }
+-        if (!cut) {
+-            OperationsClient::instance().copy(urls, destination);
++        const auto put = [this, cut, folder, selectInFolder, urls, uriList = *data](const std::string& into) {
++            // A folder just copied is pasted beside itself.
++            const bool inside = !into.empty() && std::find(urls.begin(), urls.end(), into) == urls.end();
++            const std::string destination = inside ? into : folder;
++            const std::string selectIn = inside ? std::string() : selectInFolder;
++            if (!selectIn.empty()) {
++                for (const std::string& url : urls)
++                    m_needSelectUrls.push_back(base::url::fromLocalFile(selectIn + '/' + fileName(localPathOf(url))));
++            }
++            if (!cut) {
++                OperationsClient::instance().copy(urls, destination);
++                return;
++            }
++            // The clipboard is settled even after this view has gone.
++            whenFinished(OperationsClient::instance().move(urls, destination), nullptr,
++                         [uriList, urls](const OperationTask& move) { settleCut(uriList, urls, move); });
++        };
++        if (!target || target->known) {
++            put(target && target->selected ? target->url : std::string());
+             return;
+         }
+-        // The clipboard is settled even after this view has gone.
+-        whenFinished(OperationsClient::instance().move(urls, destination), nullptr,
+-                     [uriList = *data, urls](const OperationTask& move) { settleCut(uriList, urls, move); });
++        findPlace(*target, {}, [put](const Place& place) {
++            if (place.target.writable)
++                put(place.target.selected ? place.target.url : std::string());
++        });
+     });
+ }
+ 
+@@ -1749,6 +1875,14 @@ void FolderModel::setDragging(bool dragging)
+     draggingChanged.emit();
+ }
+ 
++std::function<void()> FolderModel::dragEnd(FolderModel& model)
++{
++    return [&model, alive = model.m_alive] {
++        if (*alive)
++            model.setDragging(false);
++    };
++}
++
+ bool FolderModel::isBlank(int row) const
+ {
+     if (row < 0)
+diff --git a/src/model/foldermodel.h b/src/model/foldermodel.h
+index 42b56a5..7cd7912 100644
+--- a/src/model/foldermodel.h
++++ b/src/model/foldermodel.h
+@@ -15,6 +15,7 @@
+ #include "base/timer.h"
+ 
+ #include <cmath>
++#include <functional>
+ #include <map>
+ #include <memory>
+ #include <optional>
+@@ -78,6 +79,8 @@ public:
+     // New documents and pasted files go into the one selected folder, as where
+     // its contents show beside this one.
+     void setActsInSelectedFolder(bool acts);
++    // A model that has listed the folder this one is still listing, or null.
++    std::function<const FolderModel*()> listedBefore;
+ 
+     // Rows.
+     int count() const { return m_contents.count(); }
+@@ -170,6 +173,9 @@ public:
+     std::string selectedPath() const;
+     int currentIndex() const { return m_currentIndex; }
+     void selectUrlsWhenListed(const std::vector<std::string>& urls);
++    bool hasPendingSelection() const { return !m_pendingSelection.empty(); }
++    // Whether files dropped here are selected once they arrive; they are by default.
++    void setSelectsArrivals(bool selects) { m_selectsArrivals = selects; }
+     void keyboardSearch(const std::string& text);
+     // Where a rename's selection ends: before the extension.
+     int fileExtensionBoundary(int row) const;
+@@ -248,6 +254,8 @@ public:
+     // A drag of the selection out of this view is running.
+     bool dragging() const { return m_dragging; }
+     void setDragging(bool dragging);
++    // For a drag's end, which may come after the view it began in is gone.
++    static std::function<void()> dragEnd(FolderModel& model);
+     // The rows a running drag carries, blank on the desktop while it lasts.
+     bool isBlank(int row) const;
+ 
+@@ -304,12 +312,41 @@ private:
+     // Mounts the image through cutefish-mountd; its volume shows in the sidebar.
+     void openBundle(const FileItem& file);
+     void mountDiskImage(const std::string& path);
+-    // With into set, there instead, unless it is among the files itself.
+-    void pasteTo(const std::string& folder, const std::string& selectInFolder, const FileItemPtr& into = nullptr);
++    // Where pasted and new files go.
++    struct Target
++    {
++        std::string url;
++        std::string path;
++        bool writable;
++        // The selected folder, not the one shown.
++        bool selected;
++        // The folder shown is still being listed.
++        bool early = false;
++        // Else what it is and whether it is writable is for look() to say.
++        bool known = true;
++        // The folder shown, when early.
++        std::string around;
++    };
++    // With a selected folder as the target, there instead, unless it is among the
++    // files itself.
++    void pasteTo(const std::string& folder, const std::string& selectInFolder,
++                 const std::optional<Target>& target = std::nullopt);
+     // The selected folder that new documents and pasted files go into, or null.
+     FileItemPtr selectedTarget() const;
+-    // The folder a new document goes into, once it is the one shown; empty for none.
+-    std::string enterNewDocumentFolder();
++    // Into the selected folder, or the one shown. Nothing when there is no telling.
++    std::optional<Target> newFilesTarget() const;
++    // The target as the disk has it, and a new file's name there.
++    struct Place
++    {
++        Target target;
++        std::string name;
++        bool gone = false;
++    };
++    static Place look(Target target, const std::string& base);
++    // look() on a thread; without an answer in time nothing is done.
++    void findPlace(const Target& target, const std::string& base, std::function<void(const Place&)> act);
++    // Finds the place of a new document, and goes there to make it.
++    void findNewName(const std::string& base, std::function<void(const Place&)> make);
+     void createActions();
+     void updateActions();
+     std::string rootUrl() const;
+@@ -344,6 +381,7 @@ private:
+     std::vector<bool> m_selectedRows;
+     int m_currentIndex = -1;
+     std::vector<std::string> m_pendingSelection;
++    bool m_selectsArrivals = true;
+     std::vector<std::string> m_needSelectUrls;
+     base::Timer m_needSelectTimer;
+     std::string m_newDocumentUrl;
+diff --git a/src/views/columnbrowser.cpp b/src/views/columnbrowser.cpp
+index 7ce0f6d..faa1bf5 100644
+--- a/src/views/columnbrowser.cpp
++++ b/src/views/columnbrowser.cpp
+@@ -18,12 +18,78 @@
+ #include "ui/window.h"
+ 
+ #include <algorithm>
++#include <fcntl.h>
++#include <map>
++#include <system_error>
++#include <thread>
++#include <unistd.h>
+ #include <utility>
+ 
+ namespace fm {
+ 
+ static constexpr double kDivider = 1;
+ 
++// Folders asked at a time whether they answer; more wait for one that does.
++static constexpr int kMaxProbes = 32;
++
++std::function<void(const std::string&)> ColumnBrowser::probe = [](const std::string& path) {
++    if (const int fd = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK); fd >= 0)
++        ::close(fd);
++};
++
++namespace {
++
++// The folders asked and not answered yet, and who waits for each. Asked again,
++// a folder of a server that is gone takes no second thread.
++struct Probe
++{
++    base::Signal<> answered;
++    bool started = false;
++};
++
++} // namespace
++
++static std::map<std::string, Probe>& probes()
++{
++    static std::map<std::string, Probe> pending;
++    return pending;
++}
++
++// A thread of its own for each: one may never come back, which must neither
++// hold up the listings on the shared pool nor quitting, which waits for that.
++static void startProbes()
++{
++    auto& pending = probes();
++    std::erase_if(pending, [](const auto& entry) { return !entry.second.started && entry.second.answered.isEmpty(); });
++    auto running = std::count_if(pending.begin(), pending.end(), [](const auto& entry) { return entry.second.started; });
++    for (auto& [path, entry] : pending) {
++        if (entry.started || running >= kMaxProbes)
++            continue;
++        try {
++            std::thread([path = path, ask = ColumnBrowser::probe, loop = base::EventLoop::current()->handle()] {
++                ask(path);
++                loop.post([path] {
++                    auto done = probes().extract(path);
++                    startProbes();
++                    done.mapped().answered.emit();
++                });
++            }).detach();
++        } catch (const std::system_error&) {
++            // No thread to be had: with the next folder asked.
++            return;
++        }
++        entry.started = true;
++        ++running;
++    }
++}
++
++static base::Subscription askFolder(const std::string& path, std::function<void()> done)
++{
++    base::Subscription subscription = probes()[path].answered.connect(std::move(done));
++    startProbes();
++    return subscription;
++}
++
+ static bool isInside(const std::string& path, const std::string& folder)
+ {
+     return path != folder && path.starts_with(folder.ends_with('/') ? folder : folder + '/');
+@@ -63,6 +129,8 @@ public:
+             if (!m_next.empty() && !m_model->hasSelection())
+                 m_model->selectUrlsWhenListed({m_next});
+         }));
++        // What is dropped here does not take the highlight from the path.
++        m_model->setSelectsArrivals(false);
+         m_model->setUrl(base::url::fromLocalFile(path));
+     }
+ 
+@@ -110,6 +178,8 @@ public:
+     }
+ 
+     std::vector<base::Subscription> subscriptions;
++    // Pressed twice: its release is not another click.
++    bool opening = false;
+ 
+ protected:
+     void layout() override
+@@ -205,11 +275,27 @@ ColumnBrowser::ColumnBrowser(FolderModelHost* host, FolderModel& model, const st
+     setScrollDirections(true, false);
+     setBottomCornerRadius(ui::Theme::current().windowRadius);
+     m_strip = setContent<Strip>(this);
++    model.listedBefore = [this, alive = m_alive]() -> const FolderModel* {
++        return *alive && m_cover ? &m_cover->model() : nullptr;
++    };
+     m_active = m_strip->addChild<Column>(model);
++    m_active->view()->onPressing = [this](const ui::PointerEvent& event, int row) {
++        return takesPress(m_active, event, row);
++    };
+ 
+     m_childTimer.setSingleShot(true);
+     m_childTimer.setInterval(std::chrono::milliseconds(100));
+     m_childTimer.onTimeout = [this] { updateChild(); };
++    m_staleTimer.setSingleShot(true);
++    m_staleTimer.setInterval(std::chrono::milliseconds(300));
++    m_staleTimer.onTimeout = [this] {
++        if (isHeld()) {
++            m_staleTimer.start();
++            return;
++        }
++        discard(std::exchange(m_child, nullptr));
++        updateSlots();
++    };
+ 
+     m_subscriptions.push_back(model.aboutToLeaveFolder.connect([this] {
+         m_left = {};
+@@ -219,6 +305,7 @@ ColumnBrowser::ColumnBrowser(FolderModelHost* host, FolderModel& model, const st
+     }));
+     m_subscriptions.push_back(model.urlChanged.connect([this] {
+         m_pendingMenu.reset();
++        m_pendingOpen.clear();
+         m_selectFirst = false;
+         rebuild();
+     }));
+@@ -231,10 +318,8 @@ ColumnBrowser::ColumnBrowser(FolderModelHost* host, FolderModel& model, const st
+     }));
+     // A volume listed after its folder was opened is where the columns start.
+     m_subscriptions.push_back(MountsClient::instance().mountsChanged.connect([this] {
+-        if (m_alone || columnPaths(m_model.url(), m_root).size() == m_ancestors.size() + 1)
+-            return;
+-        rebuild();
+-        m_childTimer.start();
++        m_mountsChanged = true;
++        followMounts();
+     }));
+     // Back from a search, the folder it was in is selected again once listed.
+     m_shown = model.searchFolder();
+@@ -291,33 +376,49 @@ ColumnBrowser::Column* ColumnBrowser::makeColumn(const std::string& path)
+         column->setPicture(m_left.image, m_left.contentY);
+ 
+     FolderListView* view = column->view();
++    view->onPressing = [this, column](const ui::PointerEvent& event, int row) {
++        return takesPress(column, event, row);
++    };
++    // The keys stay with the active column.
++    view->onSidePress = [this] { m_active->view()->contentView()->setFocus(); };
+     // The release, not the press, which may start a drag out of the column.
+-    view->onReleased = [this, column] { activate(column->path(), column->model().selectedUrls()); };
++    view->onReleased = [this, column] {
++        if (!std::exchange(column->opening, false))
++            activate(column->path(), column->model().selectedUrls());
++    };
++    // By the page's model, which has the messages and the password prompt.
+     view->onActivated = [this, column](int row) {
+         const FileItemPtr item = column->model().item(row);
+-        if (item && item->isDir && item->isLocalFile())
+-            activate(item->path, {});
+-        else
+-            column->model().openSelected();
++        if (!item)
++            return;
++        column->opening = true;
++        activate(column->path(), {item->url}, std::nullopt, item->url);
+     };
+     view->onContextMenu = [this, column](ui::PointF position) {
+         activate(column->path(), column->model().selectedUrls(), position);
+     };
++    view->onPressLost = [this, column] { markPath(column); };
+     // A drag leaves the column inactive: what it selected to drag goes.
+     column->subscriptions.push_back(column->model().draggingChanged.connect([this, column] {
+-        if (column->model().dragging())
+-            return;
+-        const auto next = std::find(m_ancestors.begin(), m_ancestors.end(), column);
+-        if (next == m_ancestors.end())
+-            column->model().clearSelection();
+-        else
+-            column->select(next + 1 == m_ancestors.end() ? m_model.url() : (*(next + 1))->path());
+-        if (m_active->view()->contentView())
+-            m_active->view()->contentView()->setFocus();
++        if (!column->model().dragging())
++            markPath(column);
+     }));
+     return column;
+ }
+ 
++// A press or drag that came to nothing leaves the highlight and the keys as
++// they were.
++void ColumnBrowser::markPath(Column* column)
++{
++    const auto next = std::find(m_ancestors.begin(), m_ancestors.end(), column);
++    if (next == m_ancestors.end())
++        column->model().clearSelection();
++    else
++        column->select(next + 1 == m_ancestors.end() ? m_model.url() : (*(next + 1))->path());
++    if (m_active->view()->contentView())
++        m_active->view()->contentView()->setFocus();
++}
++
+ // Later: its own press or listing may be what ends it.
+ void ColumnBrowser::discard(Column* column)
+ {
+@@ -329,27 +430,58 @@ void ColumnBrowser::discard(Column* column)
+ }
+ 
+ void ColumnBrowser::activate(const std::string& path, const std::vector<std::string>& selection,
+-                             std::optional<ui::PointF> menu)
++                             std::optional<ui::PointF> menu, const std::string& open)
+ {
+     // Not from inside the column's own event, as the columns change.
+-    base::EventLoop::current()->post([this, alive = m_alive, path, selection, menu] {
++    base::EventLoop::current()->post([this, alive = m_alive, path, selection, menu, open] {
+         if (!*alive || !onActivated)
+             return;
+         onActivated(path, selection);
+-        if (!*alive || !menu)
++        if (!*alive)
+             return;
++        // The last click counts, not one still waiting for the listing.
+         m_pendingMenu = menu;
+-        if (m_model.status() == FolderModel::Status::Ready)
++        m_pendingOpen = open;
++        if ((menu || !open.empty()) && !awaitsListing())
+             listed();
+     });
+ }
+ 
++void ColumnBrowser::openWhenListed(const std::string& url)
++{
++    base::EventLoop::current()->post([this, alive = m_alive, url] {
++        if (!*alive)
++            return;
++        m_pendingOpen = url;
++        if (!awaitsListing())
++            listed();
++    });
++}
++
++// The columns may move under the pointer after a click, so the second press of
++// a double click can land in another column. It is still for the first one's item.
++bool ColumnBrowser::takesPress(Column* column, const ui::PointerEvent& event, int row)
++{
++    const FileItemPtr item = column->model().item(row);
++    const std::string url = item ? item->url : column->model().url();
++    if (event.clickCount < 2 || url == m_pressedUrl) {
++        m_pressedUrl = url;
++        return true;
++    }
++    if (event.button == ui::MouseButton::Left && event.clickCount == 2)
++        openWhenListed(m_pressedUrl);
++    m_active->view()->contentView()->setFocus();
++    return false;
++}
++
+ void ColumnBrowser::rebuild()
+ {
+     const std::string url = m_model.url();
+     m_alone = !url.starts_with('/') || !m_model.searchText().empty() || m_model.opensFoldersInWindows();
+ 
+     std::vector<Column*> old = std::exchange(m_ancestors, {});
++    stopProbe();
++    m_staleTimer.stop();
+     for (Column* column : {std::exchange(m_child, nullptr), std::exchange(m_cover, nullptr)}) {
+         if (column)
+             old.push_back(column);
+@@ -385,6 +517,40 @@ void ColumnBrowser::rebuild()
+         setShown(url);
+ }
+ 
++void ColumnBrowser::followMounts()
++{
++    if (!m_mountsChanged)
++        return;
++    if (isHeld()) {
++        m_childTimer.start();
++        return;
++    }
++    m_mountsChanged = false;
++    if (m_alone || columnPaths(m_model.url(), m_root).size() == m_ancestors.size() + 1)
++        return;
++    rebuild();
++    m_childTimer.start();
++}
++
++// A button held in a column may become a drag, and one from anywhere may be
++// dropped: until then the columns stay where they are.
++bool ColumnBrowser::isHeld()
++{
++    for (const auto& [column, place] : m_strip->places)
++        column->view()->dropLostPress();
++    return std::any_of(m_strip->places.begin(), m_strip->places.end(), [](const auto& shown) {
++        const Column* column = shown.first;
++        return column->view()->isPressed() || column->view()->isDraggedOver() || column->model().dragging();
++    });
++}
++
++// What the folder will have selected is not known yet. A refresh of one already
++// listed does not count: with a dead mount inside it may never end.
++bool ColumnBrowser::awaitsListing() const
++{
++    return m_model.status() == FolderModel::Status::Listing && (m_model.count() == 0 || m_model.hasPendingSelection());
++}
++
+ void ColumnBrowser::setShown(const std::string& path)
+ {
+     if (m_shown == path)
+@@ -426,21 +592,73 @@ std::string ColumnBrowser::selectedFolder() const
+ 
+ void ColumnBrowser::updateChild()
+ {
+-    // Until the folder is listed, what it will have selected is not known.
+-    if (m_model.status() == FolderModel::Status::Listing)
++    followMounts();
++    if (awaitsListing())
++        return;
++    if (isHeld()) {
++        m_childTimer.start();
++        return;
++    }
++    // It stayed for a press in it.
++    if (m_cover) {
++        listed();
+         return;
++    }
+     const std::string path = m_alone ? std::string() : selectedFolder();
+-    if (path != (m_child ? m_child->path() : std::string())) {
++    setShown(path.empty() ? m_model.url() : path);
++    if (path == (m_child ? m_child->path() : std::string())) {
++        stopProbe();
++        m_staleTimer.stop();
++        return;
++    }
++    if (path.empty()) {
++        stopProbe();
++        m_staleTimer.stop();
+         discard(std::exchange(m_child, nullptr));
+-        if (!path.empty())
+-            m_child = makeColumn(path);
+         updateSlots();
++        return;
+     }
+-    setShown(path.empty() ? m_model.url() : path);
++    if (m_child && !m_staleTimer.isActive())
++        m_staleTimer.start();
++    if (m_probed == path)
++        return;
++    // A column watches its folder, which waits for the disk or the server on
++    // this thread. Selecting a folder must not freeze the windows and the
++    // desktop with them, so another one goes there first.
++    m_probed = path;
++    m_probe = askFolder(path, [this, path] {
++        stopProbe();
++        showChild(path);
++    });
++}
++
++void ColumnBrowser::stopProbe()
++{
++    m_probe = {};
++    m_probed.clear();
++}
++
++void ColumnBrowser::showChild(const std::string& path)
++{
++    // Whatever was selected or listed meanwhile asks for itself.
++    if (m_alone || selectedFolder() != path)
++        return;
++    if (isHeld()) {
++        m_childTimer.start();
++        return;
++    }
++    m_staleTimer.stop();
++    discard(std::exchange(m_child, nullptr));
++    m_child = makeColumn(path);
++    updateSlots();
+ }
+ 
+ void ColumnBrowser::listed()
+ {
++    if (m_cover && isHeld()) {
++        m_childTimer.start();
++        return;
++    }
+     if (m_cover) {
+         FolderListView* view = m_active->view();
+         view->forceLayout();
+@@ -457,6 +675,13 @@ void ColumnBrowser::listed()
+         m_model.prepareContextMenu();
+         onContextMenu(*menu);
+     }
++    if (const std::string url = std::exchange(m_pendingOpen, {}); !url.empty()) {
++        // Later: the page is still taking the listing in.
++        base::EventLoop::current()->post([this, alive = m_alive, url] {
++            if (*alive && m_model.selectedUrls() == std::vector<std::string> {url})
++                m_model.openSelected();
++        });
++    }
+ }
+ 
+ bool ColumnBrowser::moveOut()
+diff --git a/src/views/columnbrowser.h b/src/views/columnbrowser.h
+index d37da09..47428b1 100644
+--- a/src/views/columnbrowser.h
++++ b/src/views/columnbrowser.h
+@@ -8,6 +8,7 @@
+ #include "base/signal.h"
+ #include "base/timer.h"
+ #include "ui/bitmap.h"
++#include "ui/event.h"
+ #include "ui/scroll_view.h"
+ 
+ #include <functional>
+@@ -66,6 +67,10 @@ public:
+     // The context menu asked for in another column, once its folder is the page's.
+     std::function<void(ui::PointF windowPosition)> onContextMenu;
+ 
++    // Returns once the folder answers, on a thread of its own. For the tests,
++    // which put one that never does in its place.
++    static std::function<void(const std::string& path)> probe;
++
+ protected:
+     void layout() override;
+     bool scroll(const ui::ScrollEvent& event) override;
+@@ -76,13 +81,21 @@ private:
+ 
+     std::string selectedFolder() const;
+     void updateChild();
++    void stopProbe();
++    void showChild(const std::string& path);
++    bool isHeld();
++    void markPath(Column* column);
++    bool awaitsListing() const;
++    void followMounts();
+     void listed();
++    bool takesPress(Column* column, const ui::PointerEvent& event, int row);
++    void openWhenListed(const std::string& url);
+     void updateSlots();
+     void setShown(const std::string& path);
+     Column* makeColumn(const std::string& path);
+     void discard(Column* column);
+     void activate(const std::string& path, const std::vector<std::string>& selection,
+-                  std::optional<ui::PointF> menu = std::nullopt);
++                  std::optional<ui::PointF> menu = std::nullopt, const std::string& open = {});
+ 
+     FolderModelHost* m_host;
+     FolderModel& m_model;
+@@ -113,6 +126,18 @@ private:
+     };
+     Left m_left;
+     std::optional<ui::PointF> m_pendingMenu;
++    // To be opened once its folder is listed and it is the one selected.
++    std::string m_pendingOpen;
++    // What the last press was on, for telling a double click.
++    std::string m_pressedUrl;
++    // Asks whether the folder of the next column answers, and which it is.
++    base::Subscription m_probe;
++    std::string m_probed;
++    // The last column's folder is no longer the selected one, and stays only
++    // for as long as the next may still answer at once.
++    base::Timer m_staleTimer;
++    // The columns may start elsewhere since, once nothing is held in them.
++    bool m_mountsChanged = false;
+     // The folder being listed was gone into with the keys.
+     bool m_selectFirst = false;
+     // Selecting along a column does not list every folder passed.
+diff --git a/src/views/folderpage.cpp b/src/views/folderpage.cpp
+index 4a64b90..501b795 100644
+--- a/src/views/folderpage.cpp
++++ b/src/views/folderpage.cpp
+@@ -572,7 +572,9 @@ bool FolderPage::handleKey(const ui::KeyEvent& event)
+         if (onCloseRequested)
+             onCloseRequested();
+     } else if (key == 'v' && control) {
+-        model.paste();
++        // Held down it does not paste again and again.
++        if (!event.repeat)
++            model.paste();
+     } else if (key == style::key::F2) {
+         model.requestRename.emit();
+     } else if (key == 'l' && control) {
+diff --git a/src/views/folderview.cpp b/src/views/folderview.cpp
+index e72b93b..ca39ad6 100644
+--- a/src/views/folderview.cpp
++++ b/src/views/folderview.cpp
+@@ -60,6 +60,7 @@ protected:
+     void pointerLeave() override
+     {
+         m_view->m_pointerInside = false;
++        m_view->dropLostPress();
+         m_view->pointerLeft();
+     }
+     // Keys go up to the view itself, the content's parent: not forwarded, or it would hear each twice.
+@@ -424,8 +425,19 @@ void FolderView::openContextMenu(ui::PointF view)
+         onContextMenu(mapToWindow(view));
+ }
+ 
++// The buttons at a mouse's side select nothing, as in the Finder.
++static bool isSideButton(const ui::PointerEvent& event)
++{
++    return event.button == ui::MouseButton::Back || event.button == ui::MouseButton::Forward;
++}
++
+ void FolderView::pointerPressed(const ui::PointerEvent& event)
+ {
++    if (isSideButton(event)) {
++        if (onSidePress)
++            onSidePress();
++        return;
++    }
+     const ui::PointF view = fromContent(event.position);
+     m_content->setFocus(ui::FocusReason::Mouse);
+ 
+@@ -440,6 +452,8 @@ void FolderView::pointerPressed(const ui::PointerEvent& event)
+ 
+     // Hover goes stale when the wheel scrolls under a still pointer.
+     hover(view);
++    if (onPressing && !onPressing(event, m_hoveredIndex >= 0 ? rowOf(m_hoveredIndex) : -1))
++        return;
+ 
+     m_pressActive = true;
+     m_releaseSelection = ReleaseSelection::None;
+@@ -548,6 +562,8 @@ void FolderView::pointerMoved(const ui::PointerEvent& event)
+ 
+ void FolderView::pointerReleased(const ui::PointerEvent& event)
+ {
++    if (isSideButton(event))
++        return;
+     const bool pressed = m_press.has_value();
+     if (m_releaseSelection == ReleaseSelection::Toggle) {
+         m_model.toggleSelected(rowOf(m_pressedIndex));
+@@ -559,7 +575,7 @@ void FolderView::pointerReleased(const ui::PointerEvent& event)
+         m_model.setSelected(rowOf(m_pressedIndex));
+     }
+     pressCanceled();
+-    if (pressed && event.button == ui::MouseButton::Left && onReleased)
++    if (pressed && (event.button == ui::MouseButton::Left || event.button == ui::MouseButton::Middle) && onReleased)
+         onReleased();
+ }
+ 
+@@ -571,6 +587,16 @@ void FolderView::clearPressState()
+     m_press.reset();
+ }
+ 
++// The window forgets a press when the pointer leaves it, and sends no release.
++void FolderView::dropLostPress()
++{
++    if (!m_pressActive || !window() || window()->pointerInside())
++        return;
++    pressCanceled();
++    if (onPressLost)
++        onPressLost();
++}
++
+ void FolderView::pressCanceled()
+ {
+     stopDragScroll();
+@@ -768,6 +794,7 @@ bool FolderView::canDrop(const ui::DropOffer& offer) const
+ void FolderView::dragEnter(const ui::DragEvent& event)
+ {
+     m_drop = Drop::read(*event.offer);
++    m_draggedOver = true;
+     updateDragScrollPosition(event.position.y);
+ }
+ 
+@@ -797,12 +824,19 @@ void FolderView::dragLeave()
+ {
+     stopDragScroll();
+     clearDropTarget();
++    m_draggedOver = false;
+     m_drop.reset();
+ }
+ 
+ uint32_t FolderView::drop(const ui::DragEvent& event)
+ {
+     stopDragScroll();
++    m_draggedOver = false;
++    // The view went from under the pointer since the drag last moved.
++    if (!localRect().contains(event.position)) {
++        dragLeave();
++        return ui::NoAction;
++    }
+     const int row = dropRowAt(toContent(event.position));
+     if (!m_drop->local()) {
+         const uint32_t action = updateImageTarget(event.position);
+@@ -845,10 +879,7 @@ void FolderView::startDrag(ui::PointF view)
+         return data ? *data : std::string();
+     };
+     source.actions = ui::CopyAction | ui::MoveAction | ui::AskAction;
+-    source.onFinished = [this, alive = m_alive](ui::DropAction) {
+-        if (*alive)
+-            m_model.setDragging(false);
+-    };
++    source.onFinished = [end = FolderModel::dragEnd(m_model)](ui::DropAction) { end(); };
+ 
+     // The selected items as drawn, where they are relative to the pointer.
+     const double scale = window() && window()->scale() > 0 ? window()->scale() : 1;
+diff --git a/src/views/folderview.h b/src/views/folderview.h
+index f4ac68e..daa3a48 100644
+--- a/src/views/folderview.h
++++ b/src/views/folderview.h
+@@ -113,7 +113,19 @@ public:
+     }
+     // A double click on an item, instead of opening the selection; its model row.
+     std::function<void(int row)> onActivated;
+-    // The left button came up after a press here that no drag took over.
++    // Asked before a press does anything, with the model row under it or -1;
++    // false ignores the press.
++    std::function<bool(const ui::PointerEvent& event, int row)> onPressing;
++    // From a press until its release, or the drag it turns into.
++    bool isPressed() const { return m_pressActive; }
++    // A button at the mouse's side, which does nothing but take the focus.
++    std::function<void()> onSidePress;
++    // Files or a picture are being dragged over it, from wherever.
++    bool isDraggedOver() const { return m_draggedOver; }
++    // Ends a press whose release will not come; the window has let go of it.
++    void dropLostPress();
++    std::function<void()> onPressLost;
++    // The left or middle button came up after a press here that no drag took over.
+     std::function<void()> onReleased;
+     // A key the view does not take.
+     std::function<bool(const ui::KeyEvent&)> onKeyPressed;
+@@ -272,6 +284,7 @@ private:
+ 
+     // The drag over the view and what it carries.
+     std::shared_ptr<Drop> m_drop;
++    bool m_draggedOver = false;
+ 
+     RenameEditor* m_editor = nullptr;
+     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+diff --git a/src/views/folderwindow.cpp b/src/views/folderwindow.cpp
+index 6b3780c..1a5afbc 100644
+--- a/src/views/folderwindow.cpp
++++ b/src/views/folderwindow.cpp
+@@ -741,7 +741,7 @@ void FolderWindow::addShortcuts()
+     window.addShortcut(ui::ControlModifier, 'k', [this] { m_sidebar->connectToServer(); });
+     window.addShortcut(ui::ControlModifier, 'n', [this] {
+         if (FolderPage* page = currentPage())
+-            page->model().openInNewWindow(page->currentUrl());
++            page->model().openInNewWindow(page->shownUrl());
+     });
+     window.addShortcut(ui::ControlModifier | ui::ShiftModifier, 'n', [this] {
+         if (FolderPage* page = currentPage(); page && page->model().action("newFolder").visible
+diff --git a/src/views/previewclient.cpp b/src/views/previewclient.cpp
+index 84fe7f0..e8d08d0 100644
+--- a/src/views/previewclient.cpp
++++ b/src/views/previewclient.cpp
+@@ -67,6 +67,13 @@ PreviewClient::PreviewClient(base::dbus::Connection* bus)
+         // The service takes neither call while the preview is hidden.
+         if (!m_previewVisible || !follows())
+             return;
++        // On the way to another folder, what will be selected there is not
++        // known yet; the folder itself would only flash by.
++        if (m_model->selectionCount() == 0 && m_model->status() == FolderModel::Status::Listing) {
++            m_awaitsListing = true;
++            return;
++        }
++        m_awaitsListing = false;
+         // The active window takes the preview over, as it may not hold it yet.
+         send(viewIsActive() ? "Activate" : "Update", m_id, snapshot());
+     };
+@@ -115,6 +122,10 @@ void PreviewClient::attach(FolderModel* model, FolderView* view)
+     m_subscriptions.push_back(m_model->selectionChanged.connect([this] { m_updateTimer.start(); }));
+     m_subscriptions.push_back(m_model->urlChanged.connect([this] { m_updateTimer.start(); }));
+     m_subscriptions.push_back(m_model->rowDataChanged.connect([this](int) { m_updateTimer.start(); }));
++    m_subscriptions.push_back(m_model->statusChanged.connect([this] {
++        if (m_awaitsListing && m_model->status() != FolderModel::Status::Listing)
++            m_updateTimer.start();
++    }));
+     m_subscriptions.push_back(m_view->currentIndexChanged.connect([this] { m_updateTimer.start(); }));
+     queryVisibility();
+     activate();
+diff --git a/src/views/previewclient.h b/src/views/previewclient.h
+index 9f68653..ebb78f3 100644
+--- a/src/views/previewclient.h
++++ b/src/views/previewclient.h
+@@ -62,6 +62,8 @@ private:
+     bool m_followsEmptySelection = true;
+     bool m_previewVisible = false;
+     bool m_navigating = false;
++    // An update waits for the folder to be listed.
++    bool m_awaitsListing = false;
+     bool m_serviceRunning = false;
+     base::Timer m_updateTimer;
+     std::vector<base::dbus::Match> m_matches;
+diff --git a/tests/columnview_test.cpp b/tests/columnview_test.cpp
+index 785dc2f..c49b903 100644
+--- a/tests/columnview_test.cpp
++++ b/tests/columnview_test.cpp
+@@ -4,16 +4,19 @@
+ #include "testutil.h"
+ 
+ #include "core/preferences.h"
++#include "core/previewkeys.h"
+ #include "core/standardfolders.h"
+ #include "model/foldermodel.h"
+ #include "views/columnbrowser.h"
+ #include "views/folderpage.h"
+ #include "views/listview.h"
++#include "views/previewclient.h"
+ 
+ #include "base/dbus.h"
+ #include "base/process.h"
+ #include "base/url.h"
+ #include "ui/application.h"
++#include "ui/clipboard.h"
+ #include "ui/drag.h"
+ #include "ui/keys.h"
+ #include "ui/test_input.h"
+@@ -22,13 +25,79 @@
+ #include <gtest/gtest.h>
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <chrono>
+ #include <filesystem>
+ #include <functional>
+ #include <memory>
++#include <string_view>
++#include <thread>
++#include <utility>
+ 
++#include <dlfcn.h>
++#include <sys/stat.h>
+ #include <unistd.h>
+ 
++// What asks the disk about a path, in place of the C library's: counts those on
++// one thread, and holds up those on others like a server that is gone.
++namespace disk {
++static std::atomic<bool> watched {false};
++static std::atomic<bool> stuck {false};
++static std::atomic<int> asked {0};
++static std::string folder;
++static std::thread::id thread;
++
++static void ask(const char* path)
++{
++    if (!watched || !path || !std::string_view(path).starts_with(folder))
++        return;
++    if (std::this_thread::get_id() == thread) {
++        ++asked;
++        return;
++    }
++    while (stuck)
++        ::usleep(5000);
++}
++
++// Until it goes, on the thread it is made on.
++struct Watch
++{
++    explicit Watch(const std::string& path)
++    {
++        folder = path;
++        thread = std::this_thread::get_id();
++        asked = 0;
++        watched = true;
++    }
++    ~Watch()
++    {
++        stuck = false;
++        watched = false;
++    }
++};
++} // namespace disk
++
++extern "C" int stat(const char* path, struct stat* buffer) noexcept
++{
++    static const auto real = reinterpret_cast<int (*)(const char*, struct stat*)>(::dlsym(RTLD_NEXT, "stat"));
++    disk::ask(path);
++    return real(path, buffer);
++}
++
++extern "C" int lstat(const char* path, struct stat* buffer) noexcept
++{
++    static const auto real = reinterpret_cast<int (*)(const char*, struct stat*)>(::dlsym(RTLD_NEXT, "lstat"));
++    disk::ask(path);
++    return real(path, buffer);
++}
++
++extern "C" int access(const char* path, int mode) noexcept
++{
++    static const auto real = reinterpret_cast<int (*)(const char*, int)>(::dlsym(RTLD_NEXT, "access"));
++    disk::ask(path);
++    return real(path, mode);
++}
++
+ using namespace cutefish;
+ using fmtest::runUntil;
+ 
+@@ -188,6 +257,8 @@ protected:
+             m_operations.terminate();
+             EXPECT_TRUE(m_operations.waitForFinished(std::chrono::seconds(3)));
+         }
++        if (m_heldBack)
++            *m_heldBack = true;
+         m_window.setContentView(std::make_unique<ui::View>());
+         fm::Preferences::instance().setViewMethod(fm::Preferences::Grid);
+     }
+@@ -254,6 +325,27 @@ protected:
+         ASSERT_EQ(m_page->model().selectedPath(), m_top + "/" + name);
+     }
+ 
++    // The Left key, or to the folder, with the listing held back before its rows
++    // are there. It goes on once the result is set.
++    std::shared_ptr<std::atomic<bool>> goBackSlowly(const std::string& folder = {})
++    {
++        auto ends = std::make_shared<std::atomic<bool>>(false);
++        m_heldBack = ends;
++        const std::string parent = folder.empty() ? fm::parentPath(m_page->currentUrl()) : folder;
++        m_page->model().contents().setFilter([ends](const fm::FileItem&) {
++            while (!*ends)
++                ::usleep(5000);
++            return true;
++        });
++        if (folder.empty())
++            press(ui::key::Left);
++        else
++            m_page->openUrl(folder);
++        EXPECT_TRUE(until([&] { return m_page->model().rootItem().path == parent; }));
++        EXPECT_EQ(m_page->model().status(), fm::FolderModel::Status::Listing);
++        return ends;
++    }
++
+     static int entries(const std::string& path)
+     {
+         return int(std::distance(std::filesystem::directory_iterator(path), std::filesystem::directory_iterator()));
+@@ -269,6 +361,7 @@ protected:
+     PageHost m_host;
+     base::Process m_operations;
+     bool m_operating = false;
++    std::shared_ptr<std::atomic<bool>> m_heldBack;
+     ui::Window m_window;
+     fm::FolderPage* m_page = nullptr;
+ };
+@@ -515,6 +608,8 @@ TEST_F(ColumnBrowserTest, NoColumnGoesBlankAsTheActiveOneChanges)
+         const fm::FolderListView* alpha = column(m_top + "/alpha");
+         return alpha && alpha->model().status() == fm::FolderModel::Status::Ready;
+     }));
++    // Not the second click of a double click, which would go inside again.
++    fmtest::runFor(s_app->loop(), 450);
+     ui::TestInput::click(m_window, rowPoint(m_top + "/alpha/inner"));
+     EXPECT_TRUE(watch(m_top + "/alpha"));
+     EXPECT_EQ(blank, 0);
+@@ -951,3 +1046,562 @@ TEST_F(ColumnBrowserTest, ModifierPressOnASelectedItemWaitsForTheRelease)
+     ui::TestInput::release(m_window, point);
+     EXPECT_EQ(selected(), (Rows {alpha, beta}));
+ }
++
++// The columns move once the first click's folder shows, so the second press
++// lands in the next column. It opens what was clicked, not what came there.
++TEST_F(ColumnBrowserTest, DoubleClickOpensWhatWasClickedFirst)
++{
++    m_window.resize({460, 400});
++    m_window.grab();
++    const ui::PointF point = rowPoint(m_top + "/alpha/inner");
++    const double left = m_page->view()->mapToWindow({}).x;
++    const auto start = std::chrono::steady_clock::now();
++    ui::TestInput::click(m_window, point);
++    ASSERT_TRUE(until([this] {
++        fm::FolderListView* inner = column(m_top + "/alpha/inner");
++        return inner && inner->model().count() == 1;
++    }));
++    m_window.grab();
++    ASSERT_LT(m_page->view()->mapToWindow({}).x, left);
++    if (std::chrono::steady_clock::now() - start > std::chrono::milliseconds(380))
++        GTEST_SKIP() << "too slow for a double click";
++    ui::TestInput::click(m_window, point);
++    EXPECT_TRUE(settle(m_top + "/alpha/inner"));
++    fmtest::runFor(s_app->loop(), 200);
++    EXPECT_EQ(m_page->currentUrl(), m_top + "/alpha/inner");
++    EXPECT_EQ(m_page->model().selectionCount(), 0);
++}
++
++// Both presses before the column clicked becomes the active one.
++TEST_F(ColumnBrowserTest, DoubleClickInAnotherColumnOpensTheFolder)
++{
++    const ui::PointF point = rowPoint(m_top + "/beta");
++    ui::TestInput::click(m_window, point);
++    ui::TestInput::click(m_window, point);
++    EXPECT_TRUE(settle(m_top + "/beta"));
++    fmtest::runFor(s_app->loop(), 200);
++    EXPECT_EQ(m_page->currentUrl(), m_top + "/beta");
++}
++
++// A drag may start at any moment: the columns must not move under it, or it
++// would be dropped somewhere else.
++TEST_F(ColumnBrowserTest, ColumnsStayWhileTheButtonIsHeld)
++{
++    const ui::PointF point = rowPoint(m_top + "/alpha/inner");
++    ui::TestInput::movePointer(m_window, point);
++    ui::TestInput::press(m_window, point);
++    ASSERT_EQ(m_page->model().selectedPath(), m_top + "/alpha/inner");
++    fmtest::runFor(s_app->loop(), 400);
++    EXPECT_EQ(column(m_top + "/alpha/inner"), nullptr);
++    m_page->model().setDragging(true);
++    ui::TestInput::release(m_window, point);
++    fmtest::runFor(s_app->loop(), 300);
++    EXPECT_EQ(column(m_top + "/alpha/inner"), nullptr);
++    m_page->model().setDragging(false);
++    EXPECT_TRUE(until([this] { return column(m_top + "/alpha/inner") != nullptr; }));
++}
++
++TEST_F(ColumnBrowserTest, MiddleClickMakesAColumnActive)
++{
++    const ui::PointF point = rowPoint(m_top + "/beta");
++    ui::TestInput::movePointer(m_window, point);
++    ui::TestInput::click(m_window, point, ui::MouseButton::Middle);
++    ASSERT_TRUE(settle(m_top));
++    EXPECT_EQ(m_page->model().selectedPath(), m_top + "/beta");
++    EXPECT_TRUE(m_page->view()->contentView()->hasFocus());
++}
++
++// Selecting a folder of a server that is gone leaves the windows alone.
++TEST_F(ColumnBrowserTest, FoldersThatDoNotAnswerHoldNothingUp)
++{
++    std::filesystem::create_directory(m_top + "/gone");
++    const auto original = fm::ColumnBrowser::probe;
++    auto answers = std::make_shared<std::atomic<bool>>(false);
++    auto asked = std::make_shared<std::atomic<int>>(0);
++    fm::ColumnBrowser::probe = [answers, asked](const std::string& path) {
++        if (!path.ends_with("/beta") && !path.ends_with("/gone"))
++            return;
++        ++*asked;
++        while (!*answers)
++            ::usleep(5000);
++    };
++    selectInTop("alpha");
++    EXPECT_TRUE(until([this] { return column(m_top + "/alpha") != nullptr; }));
++    selectInTop("beta");
++    EXPECT_TRUE(until([&] { return *asked == 1; }));
++    // Not the last folder's contents beside this one.
++    EXPECT_TRUE(until([this] { return column(m_top + "/alpha") == nullptr; }));
++    EXPECT_EQ(m_page->shownUrl(), m_top + "/beta");
++    EXPECT_EQ(column(m_top + "/beta"), nullptr);
++    // One of them does not keep another from showing.
++    selectInTop("alpha");
++    EXPECT_TRUE(until([this] { return column(m_top + "/alpha") != nullptr; }));
++    // Nor do two, and going back to one of them asks nothing again.
++    selectInTop("gone");
++    EXPECT_TRUE(until([&] { return *asked == 2; }));
++    selectInTop("alpha");
++    EXPECT_TRUE(until([this] { return column(m_top + "/alpha") != nullptr; }));
++    for (const char* name : {"gone", "beta"}) {
++        selectInTop(name);
++        fmtest::runFor(s_app->loop(), 400);
++    }
++    EXPECT_EQ(*asked, 2);
++    EXPECT_EQ(column(m_top + "/beta"), nullptr);
++    selectInTop("alpha");
++    EXPECT_TRUE(until([this] { return column(m_top + "/alpha") != nullptr; }));
++    selectInTop("beta");
++    fmtest::runFor(s_app->loop(), 200);
++    *answers = true;
++    EXPECT_TRUE(until([this] { return column(m_top + "/beta") != nullptr; }));
++    fm::ColumnBrowser::probe = original;
++}
++
++// The rows of the folder around are there before the one left is selected in it.
++// What is highlighted when the key goes down counts, whatever comes until then.
++TEST_F(ColumnBrowserTest, PasteGoesIntoTheFolderAtTheKeyPress)
++{
++    ASSERT_TRUE(startOperations());
++    fm::FolderModel& model = m_page->model();
++    selectInTop("file.txt");
++    press('c', ui::ControlModifier);
++    const int before = entries(m_top);
++    m_page->openUrl(m_top + "/alpha");
++    ASSERT_TRUE(settle(m_top + "/alpha"));
++    const auto ends = goBackSlowly();
++    EXPECT_FALSE(model.hasSelection());
++    press('v', ui::ControlModifier);
++    // Held down it is one paste.
++    for (int i = 0; i < 3; ++i)
++        m_page->view()->sendKey(ui::KeyEvent {.key = 'v', .modifiers = ui::ControlModifier, .repeat = true});
++    ui::MimeData other;
++    other.setUrls({base::url::fromLocalFile(m_top + "/n10")});
++    ui::Clipboard::setMimeData(other);
++    model.selectUrlsWhenListed({m_top + "/beta"});
++    *ends = true;
++    ASSERT_TRUE(settle(m_top));
++    EXPECT_TRUE(until([this] { return std::filesystem::exists(m_top + "/alpha/file.txt"); }));
++    fmtest::runFor(s_app->loop(), 300);
++    EXPECT_EQ(model.selectedPath(), m_top + "/beta");
++    EXPECT_EQ(entries(m_top + "/alpha"), 2);
++    EXPECT_EQ(entries(m_top + "/beta"), 0);
++    EXPECT_EQ(entries(m_top), before);
++}
++
++TEST_F(ColumnBrowserTest, NewDocumentGoesIntoTheFolderAtTheKeyPress)
++{
++    const int before = entries(m_top);
++    const auto ends = goBackSlowly();
++    m_page->model().newTextFile();
++    *ends = true;
++    ASSERT_TRUE(settle(m_top + "/alpha"));
++    EXPECT_EQ(entries(m_top + "/alpha"), 2);
++    EXPECT_EQ(entries(m_top), before);
++}
++
++TEST_F(ColumnBrowserTest, NothingGoesIntoAFolderThatVanished)
++{
++    ASSERT_TRUE(startOperations());
++    selectInTop("file.txt");
++    press('c', ui::ControlModifier);
++    m_page->openUrl(m_top + "/alpha");
++    ASSERT_TRUE(settle(m_top + "/alpha"));
++    const auto ends = goBackSlowly();
++    std::filesystem::remove_all(m_top + "/alpha");
++    const int before = entries(m_top);
++    press('v', ui::ControlModifier);
++    m_page->model().newTextFile();
++    m_page->model().newFolder();
++    *ends = true;
++    ASSERT_TRUE(settle(m_top));
++    fmtest::runFor(s_app->loop(), 400);
++    EXPECT_EQ(entries(m_top), before);
++    EXPECT_FALSE(std::filesystem::exists(m_top + "/alpha"));
++}
++
++static void putOnClipboard(const std::string& path)
++{
++    ui::MimeData data;
++    data.setUrls({base::url::fromLocalFile(path)});
++    ui::Clipboard::setMimeData(data);
++}
++
++// The windows and the desktop share the thread, and the folder may be on a
++// server that is gone.
++TEST_F(ColumnBrowserTest, PasteDuringTheListingDoesNotAskTheDisk)
++{
++    ASSERT_TRUE(startOperations());
++    putOnClipboard(m_top + "/n10");
++    auto ends = goBackSlowly();
++    {
++        const disk::Watch watch(m_top);
++        struct stat st;
++        ASSERT_EQ(::stat(m_top.c_str(), &st), 0);
++        ASSERT_EQ(disk::asked.exchange(0), 1);
++        // The column still there knows the folder.
++        press('v', ui::ControlModifier);
++        EXPECT_EQ(disk::asked, 0);
++    }
++    *ends = true;
++    EXPECT_TRUE(until([this] { return std::filesystem::exists(m_top + "/alpha/n10"); }));
++    ASSERT_TRUE(settle(m_top));
++
++    // Nobody knows this one, so a thread asks.
++    std::filesystem::create_directory(m_top + "/beta/sub");
++    ends = goBackSlowly(m_top + "/beta");
++    m_page->model().selectUrlsWhenListed({m_top + "/beta/sub"});
++    {
++        const disk::Watch watch(m_top);
++        press('v', ui::ControlModifier);
++        EXPECT_EQ(disk::asked, 0);
++    }
++    EXPECT_TRUE(until([this] { return std::filesystem::exists(m_top + "/beta/sub/n10"); }));
++    {
++        const disk::Watch watch(m_top);
++        m_page->model().newTextFile();
++        EXPECT_EQ(disk::asked, 0);
++    }
++    *ends = true;
++    ASSERT_TRUE(settle(m_top + "/beta/sub"));
++    EXPECT_EQ(entries(m_top + "/beta/sub"), 2);
++    EXPECT_EQ(entries(m_top + "/beta"), 1);
++}
++
++TEST_F(ColumnBrowserTest, PasteIsDroppedWhenTheDiskTakesLong)
++{
++    ASSERT_TRUE(startOperations());
++    putOnClipboard(m_top + "/n10");
++    std::filesystem::create_directory(m_top + "/beta/sub");
++    const auto ends = goBackSlowly(m_top + "/beta");
++    m_page->model().selectUrlsWhenListed({m_top + "/beta/sub"});
++    {
++        const disk::Watch watch(m_top + "/beta/sub");
++        disk::stuck = true;
++        press('v', ui::ControlModifier);
++        fmtest::runFor(s_app->loop(), 2300);
++    }
++    *ends = true;
++    ASSERT_TRUE(settle(m_top + "/beta"));
++    fmtest::runFor(s_app->loop(), 400);
++    EXPECT_EQ(entries(m_top + "/beta/sub"), 0);
++    EXPECT_EQ(entries(m_top + "/beta"), 1);
++}
++
++// It is a file to paste beside, as after the listing.
++TEST_F(ColumnBrowserTest, PasteGoesBesideALinkToNothing)
++{
++    ASSERT_TRUE(startOperations());
++    const std::string link = m_top + "/broken";
++    std::filesystem::create_symlink(m_directory.filePath("nowhere"), link);
++    ASSERT_TRUE(until([&] { return column(m_top)->model().rowForUrl(base::url::fromLocalFile(link)) >= 0; }));
++    putOnClipboard(m_top + "/alpha/inner/deep.txt");
++    auto ends = goBackSlowly();
++    m_page->model().selectUrlsWhenListed({link});
++    press('v', ui::ControlModifier);
++    EXPECT_TRUE(until([this] { return std::filesystem::exists(m_top + "/deep.txt"); }));
++    *ends = true;
++    ASSERT_TRUE(settle(m_top));
++
++    // The same where only the disk knows.
++    std::filesystem::create_symlink(m_directory.filePath("nowhere"), m_top + "/beta/broken");
++    ends = goBackSlowly(m_top + "/beta");
++    m_page->model().selectUrlsWhenListed({m_top + "/beta/broken"});
++    press('v', ui::ControlModifier);
++    EXPECT_TRUE(until([this] { return std::filesystem::exists(m_top + "/beta/deep.txt"); }));
++    *ends = true;
++    ASSERT_TRUE(settle(m_top + "/beta"));
++}
++
++TEST_F(ColumnBrowserTest, ClearedSelectionStaysCleared)
++{
++    const auto ends = goBackSlowly();
++    m_page->model().clearSelection();
++    *ends = true;
++    ASSERT_TRUE(settle(m_top));
++    fmtest::runFor(s_app->loop(), 200);
++    EXPECT_FALSE(m_page->model().hasSelection());
++}
++
++// The column that showed the folder until now stays under a press in it.
++TEST_F(ColumnBrowserTest, CoverStaysUntilTheRelease)
++{
++    const auto ends = goBackSlowly();
++    const auto cover = [this]() -> fm::FolderListView* {
++        for (fm::FolderListView* view : views()) {
++            if (view->model().url() == m_top && &view->model() != &m_page->model())
++                return view;
++        }
++        return nullptr;
++    };
++    fm::FolderListView* const covering = cover();
++    ASSERT_NE(covering, nullptr);
++    const ui::RectF row = covering->rowRect(covering->model().rowForUrl(base::url::fromLocalFile(m_top + "/beta")));
++    const ui::PointF point = covering->mapToWindow({row.x + 60, row.y + row.height / 2 - covering->contentY()});
++    ui::TestInput::press(m_window, point);
++    ASSERT_TRUE(covering->isPressed());
++    *ends = true;
++    ASSERT_TRUE(settle(m_top));
++    fmtest::runFor(s_app->loop(), 300);
++    m_window.grab();
++    EXPECT_EQ(cover(), covering);
++    ui::TestInput::release(m_window, point);
++    EXPECT_TRUE(until([&] { return !cover() && m_page->model().selectedPath() == m_top + "/beta"; }));
++    EXPECT_TRUE(until([this] { return column(m_top + "/beta") != nullptr; }));
++}
++
++// As when the compositor takes the pointer away: no release comes.
++TEST_F(ColumnBrowserTest, LostPressHoldsNothing)
++{
++    const std::string inner = m_top + "/alpha/inner";
++    ui::TestInput::press(m_window, rowPoint(m_top + "/beta"));
++    ASSERT_TRUE(column(m_top)->isPressed());
++    ui::TestInput::leavePointer(m_window);
++    m_page->model().selectUrlsWhenListed({inner});
++    EXPECT_TRUE(until([&] { return column(inner) != nullptr; }));
++    EXPECT_EQ(column(m_top)->model().selectedPath(), m_top + "/alpha");
++    EXPECT_TRUE(m_page->view()->contentView()->hasFocus());
++}
++
++TEST_F(ColumnBrowserTest, DragEndsAfterItsViewIsGone)
++{
++    const std::string inner = m_top + "/alpha/inner";
++    fm::FolderModel& model = m_page->model();
++    model.setDragging(true);
++    const auto end = fm::FolderModel::dragEnd(model);
++    fm::Preferences::instance().setViewMethod(fm::Preferences::List);
++    fm::Preferences::instance().setViewMethod(fm::Preferences::Columns);
++    ASSERT_TRUE(settle(m_top + "/alpha"));
++    model.selectUrlsWhenListed({inner});
++    fmtest::runFor(s_app->loop(), 300);
++    m_window.grab();
++    EXPECT_EQ(column(inner), nullptr);
++    end();
++    EXPECT_FALSE(model.dragging());
++    EXPECT_TRUE(until([&] { return column(inner) != nullptr; }));
++
++    // Nor does it matter when the folder is gone as well.
++    auto other = std::make_unique<fm::FolderModel>();
++    other->setDragging(true);
++    const auto late = fm::FolderModel::dragEnd(*other);
++    other.reset();
++    late();
++}
++
++// Held in a column that is not the active one, or dragged there from another
++// window, the columns stay as well.
++TEST_F(ColumnBrowserTest, ColumnsStayWhileAnotherIsPressed)
++{
++    const std::string inner = m_top + "/alpha/inner";
++    const ui::PointF point = rowPoint(m_top + "/beta");
++    ui::TestInput::movePointer(m_window, point);
++    ui::TestInput::press(m_window, point);
++    m_page->model().selectUrlsWhenListed({inner});
++    fmtest::runFor(s_app->loop(), 400);
++    m_window.grab();
++    EXPECT_EQ(column(inner), nullptr);
++    ui::TestInput::release(m_window, point);
++    ASSERT_TRUE(settle(m_top));
++
++    m_page->openUrl(m_top + "/alpha");
++    ASSERT_TRUE(settle(m_top + "/alpha"));
++    ASSERT_TRUE(until([this] { return column(m_top) && column(m_top)->model().selectedPath() == m_top + "/alpha"; }));
++    FilesOffer offer(m_top + "/file.txt");
++    ui::TestInput::dragEnter(m_window, rowPoint(m_top + "/beta"), &offer);
++    m_page->model().selectUrlsWhenListed({inner});
++    fmtest::runFor(s_app->loop(), 400);
++    m_window.grab();
++    EXPECT_EQ(column(inner), nullptr);
++    ui::TestInput::dragLeave(m_window);
++    EXPECT_TRUE(until([&] { return column(inner) != nullptr; }));
++}
++
++// The last column goes when the next one takes long, but not under a press.
++TEST_F(ColumnBrowserTest, LateColumnGoesAfterTheRelease)
++{
++    const std::string inner = m_top + "/alpha/inner";
++    std::filesystem::create_directory(m_top + "/alpha/slow");
++    const auto original = fm::ColumnBrowser::probe;
++    auto answers = std::make_shared<std::atomic<bool>>(false);
++    auto asked = std::make_shared<std::atomic<bool>>(false);
++    fm::ColumnBrowser::probe = [answers, asked](const std::string& path) {
++        if (!path.ends_with("/slow"))
++            return;
++        *asked = true;
++        while (!*answers)
++            ::usleep(5000);
++    };
++    m_page->model().selectUrlsWhenListed({inner});
++    ASSERT_TRUE(until([&] { return column(inner) != nullptr; }));
++    ASSERT_TRUE(until([&] { return m_page->model().rowForUrl(base::url::fromLocalFile(m_top + "/alpha/slow")) >= 0; }));
++    m_page->model().selectUrlsWhenListed({m_top + "/alpha/slow"});
++    ASSERT_TRUE(until([&] { return bool(*asked); }));
++    const ui::PointF point = rowPoint(m_top + "/n10");
++    ui::TestInput::movePointer(m_window, point);
++    ui::TestInput::press(m_window, point);
++    fmtest::runFor(s_app->loop(), 500);
++    m_window.grab();
++    EXPECT_NE(column(inner), nullptr);
++    ui::TestInput::release(m_window, point);
++    ASSERT_TRUE(settle(m_top));
++    *answers = true;
++    fm::ColumnBrowser::probe = original;
++}
++
++// Scrolled away from under a pointer that does not move, a column takes no drop.
++TEST_F(ColumnBrowserTest, DropMissesAColumnThatMovedAway)
++{
++    ASSERT_TRUE(startOperations());
++    m_window.resize({460, 400});
++    m_window.grab();
++    const std::string moved = m_top + "/alpha/moved.txt";
++    ASSERT_TRUE(fmtest::writeFile(moved));
++    FilesOffer offer(moved);
++    const ui::PointF beta = rowPoint(m_top + "/beta");
++    ui::TestInput::dragEnter(m_window, beta, &offer);
++    ui::TestInput::dragMove(m_window, beta);
++    auto* browser = static_cast<ui::ScrollView*>(named(m_page, "columnBrowser").at(0));
++    ASSERT_GE(browser->scrollPosition().x, 220);
++    browser->setScrollPosition({browser->scrollPosition().x - 220, 0});
++    m_window.grab();
++    ui::TestInput::drop(m_window);
++    fmtest::runFor(s_app->loop(), 500);
++    EXPECT_TRUE(std::filesystem::exists(moved));
++    EXPECT_FALSE(std::filesystem::exists(m_top + "/beta/moved.txt"));
++    EXPECT_FALSE(std::filesystem::exists(m_top + "/moved.txt"));
++}
++
++TEST_F(ColumnBrowserTest, DropLeavesTheHighlightOnThePath)
++{
++    ASSERT_TRUE(startOperations());
++    ASSERT_TRUE(fmtest::writeFile(m_top + "/alpha/moved.txt"));
++    FilesOffer offer(m_top + "/alpha/moved.txt");
++    // The rows just listed look for files to select a moment later.
++    fmtest::runFor(s_app->loop(), 150);
++    // On a file, which is not a target of its own.
++    const ui::PointF point = rowPoint(m_top + "/n10");
++    ui::TestInput::dragEnter(m_window, point, &offer);
++    ui::TestInput::dragMove(m_window, point);
++    ui::TestInput::drop(m_window);
++    fm::FolderModel& top = column(m_top)->model();
++    // Not for a moment either.
++    std::vector<std::string> selected;
++    const auto subscription = top.selectionChanged.connect([&] { selected.push_back(top.selectedPath()); });
++    const std::string url = base::url::fromLocalFile(m_top + "/moved.txt");
++    ASSERT_TRUE(until([&] { return top.rowForUrl(url) >= 0; }));
++    fmtest::runFor(s_app->loop(), 300);
++    EXPECT_EQ(top.selectedPath(), m_top + "/alpha");
++    EXPECT_EQ(std::count(selected.begin(), selected.end(), m_top + "/moved.txt"), 0);
++    EXPECT_EQ(m_page->currentUrl(), m_top + "/alpha");
++}
++
++TEST_F(ColumnBrowserTest, SideButtonsSelectNothing)
++{
++    for (const auto button : {ui::MouseButton::Back, ui::MouseButton::Forward}) {
++        ui::TestInput::click(m_window, rowPoint(m_top + "/beta"), button);
++        fmtest::runFor(s_app->loop(), 50);
++        EXPECT_EQ(column(m_top)->model().selectedPath(), m_top + "/alpha");
++        EXPECT_EQ(m_page->currentUrl(), m_top + "/alpha");
++        EXPECT_TRUE(m_page->view()->contentView()->hasFocus());
++    }
++}
++
++// As with a dead mount in the folder: its refresh never ends.
++TEST_F(ColumnBrowserTest, UnfinishedRefreshStillShowsTheNextColumn)
++{
++    selectInTop("file.txt");
++    fmtest::runFor(s_app->loop(), 200);
++    auto ends = std::make_shared<std::atomic<bool>>(false);
++    m_page->model().contents().setFilter([ends](const fm::FileItem&) {
++        while (!*ends)
++            ::usleep(5000);
++        return true;
++    });
++    ASSERT_TRUE(until([this] { return m_page->model().status() == fm::FolderModel::Status::Listing; }));
++    m_page->model().selectUrlsWhenListed({m_top + "/beta"});
++    EXPECT_EQ(m_page->model().selectedPath(), m_top + "/beta");
++    EXPECT_TRUE(until([this] { return column(m_top + "/beta") != nullptr; }));
++    EXPECT_EQ(m_page->model().status(), fm::FolderModel::Status::Listing);
++    *ends = true;
++    EXPECT_TRUE(settle(m_top));
++}
++
++namespace {
++
++// org.cutefish.FilePreview, which keeps what the views tell it.
++class ShownPreview
++{
++public:
++    explicit ShownPreview(base::dbus::Connection* bus)
++        : m_object(bus, "/org/cutefish/FilePreview", "org.cutefish.FilePreview")
++    {
++        for (const char* method : {"Toggle", "Activate", "Update"}) {
++            m_object.addMethod(method, "ss", "", [this](base::dbus::MethodCall& call) {
++                std::string snapshot;
++                call.read(source, snapshot);
++                snapshots.push_back(snapshot);
++                call.reply();
++            });
++        }
++        m_object.addMethod("Release", "s", "", [](base::dbus::MethodCall& call) { call.reply(); });
++        m_object.addMethod("IsVisible", "", "b", [](base::dbus::MethodCall& call) { call.reply(true); });
++        m_object.addSignal("VisibilityChanged", "b");
++        m_object.addSignal("Navigate", "sii");
++        m_object.addSignal("RestoreFocus", "s");
++        m_object.publish();
++        // The client asks whether the preview shows once it sees the name.
++        bus->requestName("org.cutefish.FilePreview");
++    }
++
++    // An arrow key pressed in the preview.
++    void navigate(uint32_t key) { m_object.emitSignal("Navigate", source, fm::previewkeys::toWireKey(key), 0); }
++    bool shows(const std::string& path) const { return !snapshots.empty() && names(snapshots.back(), path); }
++    bool showed(const std::string& path) const
++    {
++        return std::any_of(snapshots.begin(), snapshots.end(), [&](const auto& s) { return names(s, path); });
++    }
++
++    std::string source;
++    std::vector<std::string> snapshots;
++
++private:
++    static bool names(const std::string& snapshot, const std::string& path)
++    {
++        return snapshot.find(base::url::fromLocalFile(path) + '"') != std::string::npos;
++    }
++
++    base::dbus::Object m_object;
++};
++
++} // namespace
++
++TEST_F(ColumnBrowserTest, PreviewFollowsTheSelectionThroughTheColumns)
++{
++    auto bus = base::dbus::Connection::open(base::dbus::Connection::Bus::Session, &s_app->loop());
++    ASSERT_NE(bus, nullptr);
++    ShownPreview preview(bus.get());
++    // As the page's own, which has no bus in a headless application.
++    fm::PreviewClient client(base::dbus::Connection::session(&s_app->loop()));
++    client.attach(&m_page->model(), m_page->view());
++    ASSERT_TRUE(until([&] { return preview.shows(m_top + "/alpha"); }));
++
++    preview.navigate(ui::key::Down);
++    EXPECT_TRUE(until([&] { return preview.shows(m_top + "/alpha/inner"); }));
++    preview.navigate(ui::key::Right);
++    EXPECT_TRUE(until([&] { return preview.shows(m_top + "/alpha/inner/deep.txt"); }));
++    EXPECT_EQ(m_page->currentUrl(), m_top + "/alpha/inner");
++    preview.navigate(ui::key::Left);
++    EXPECT_TRUE(until([&] { return preview.shows(m_top + "/alpha/inner"); }));
++    ASSERT_TRUE(settle(m_top + "/alpha"));
++    // The folder around does not flash by on the way to what is selected in it.
++    preview.navigate(ui::key::Left);
++    ASSERT_TRUE(settle(m_top));
++    EXPECT_TRUE(until([&] { return preview.shows(m_top + "/alpha"); }));
++    EXPECT_FALSE(preview.showed(m_top));
++
++    // A click in another column.
++    preview.navigate(ui::key::Right);
++    ASSERT_TRUE(until([&] { return preview.shows(m_top + "/alpha/inner"); }));
++    ASSERT_TRUE(until([this] { return column(m_top) && column(m_top)->model().selectedPath() == m_top + "/alpha"; }));
++    ui::TestInput::click(m_window, rowPoint(m_top + "/beta"));
++    EXPECT_TRUE(until([&] { return preview.shows(m_top + "/beta"); }));
++    EXPECT_FALSE(preview.showed(m_top));
++}
+diff --git a/tests/foldermodel_test.cpp b/tests/foldermodel_test.cpp
+index 28338ab..e662740 100644
+--- a/tests/foldermodel_test.cpp
++++ b/tests/foldermodel_test.cpp
+@@ -745,6 +745,41 @@ TEST(FolderModelTest, RenameKeepsTheSelection)
+ }
+ 
+ // Files dropped in from another folder are selected once they show.
++// Two names of one file have the same times and size, as unpacked files can.
++TEST(FolderModelTest, FilteredFileIsNotTheSelectedOneRenamed)
++{
++    TemporaryDir directory;
++    ASSERT_TRUE(directory.isValid());
++    ASSERT_TRUE(writeFile(directory.filePath("one.png")));
++    std::filesystem::create_hard_link(directory.filePath("one.png"), directory.filePath("two.txt"));
++    FolderModel folder;
++    folder.contents().setFilter([](const fm::FileItem& item) { return item.name.ends_with(".png"); });
++    folder.setUrl(directory.path());
++    ASSERT_TRUE(runUntil(loop(), [&] { return ready(folder) && folder.count() == 1; }));
++    folder.setSelected(0);
++    ASSERT_EQ(folder.selectedPath(), directory.filePath("one.png"));
++
++    // Another filter shows the other one.
++    folder.contents().setFilter([](const fm::FileItem& item) { return item.name.ends_with(".txt"); });
++    ASSERT_TRUE(runUntil(loop(), [&] {
++        return ready(folder) && folder.count() == 1 && folder.item(0)->name == "two.txt";
++    }));
++    EXPECT_EQ(folder.selectionCount(), 0);
++
++    // The selected one goes, and the other was there all along.
++    folder.contents().setFilter([](const fm::FileItem& item) { return item.name.ends_with(".png"); });
++    ASSERT_TRUE(runUntil(loop(), [&] {
++        return ready(folder) && folder.count() == 1 && folder.item(0)->name == "one.png";
++    }));
++    folder.setSelected(0);
++    std::filesystem::remove(directory.filePath("one.png"));
++    folder.contents().setFilter({});
++    ASSERT_TRUE(runUntil(loop(), [&] {
++        return ready(folder) && folder.count() == 1 && folder.item(0)->name == "two.txt";
++    }));
++    EXPECT_EQ(folder.selectionCount(), 0);
++}
++
+ TEST(FolderModelTest, DroppedFilesAreSelected)
+ {
+     fm::OperationsClient::instance();
