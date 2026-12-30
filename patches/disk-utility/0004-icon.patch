@@ -1,0 +1,69 @@
+An icon of its own: the one of the theme shows the Apple logo
+
+Our own drawing, installed into hicolor.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 14b4217..9603186 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -98,6 +98,8 @@ install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+ cutefish_add_translations(cutefish-disk-utility SOURCES src DESKTOP_FILES cutefish-disk-utility.desktop)
+ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cutefish-disk-utility.desktop
+         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
++install(FILES data/cutefish-disk-utility.svg
++        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+ 
+ if(BUILD_TESTING)
+     add_subdirectory(tests)
+diff --git a/cutefish-disk-utility.desktop b/cutefish-disk-utility.desktop
+index 1081a48..f4398d0 100644
+--- a/cutefish-disk-utility.desktop
++++ b/cutefish-disk-utility.desktop
+@@ -3,7 +3,7 @@ Version=1.0
+ Name=Disk Utility
+ Comment=Manage disks, volumes and disk images
+ Exec=cutefish-disk-utility %F
+-Icon=gnome-disks
++Icon=cutefish-disk-utility
+ Terminal=false
+ Type=Application
+ Categories=System;Utility;Filesystem;
+diff --git a/data/cutefish-disk-utility.svg b/data/cutefish-disk-utility.svg
+new file mode 100644
+index 0000000..910252e
+--- /dev/null
++++ b/data/cutefish-disk-utility.svg
+@@ -0,0 +1,20 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
++  <defs>
++    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1">
++      <stop offset="0" stop-color="#4f8dff"/>
++      <stop offset="1" stop-color="#1f4fd0"/>
++    </linearGradient>
++    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
++      <stop offset="0" stop-color="#ffffff"/>
++      <stop offset="1" stop-color="#d7deea"/>
++    </linearGradient>
++  </defs>
++  <rect x="16" y="16" width="224" height="224" rx="54" fill="url(#back)"/>
++  <rect x="17.5" y="17.5" width="221" height="221" rx="52.5" fill="none" stroke="#ffffff" stroke-opacity=".28" stroke-width="3"/>
++  <rect x="52" y="70" width="152" height="122" rx="22" fill="#0b2a7a" fill-opacity=".28"/>
++  <rect x="52" y="62" width="152" height="122" rx="22" fill="url(#body)"/>
++  <path d="M52 146h152v16a22 22 0 0 1-22 22H74a22 22 0 0 1-22-22z" fill="#b9c4d6"/>
++  <rect x="72" y="160" width="56" height="8" rx="4" fill="#5b6b85"/>
++  <circle cx="182" cy="164" r="6" fill="#35c759"/>
++  <path d="M70 106h28l12-22 18 42 14-30 8 10h36" fill="none" stroke="#2563eb" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
++</svg>
+diff --git a/src/views/diskwindow.cpp b/src/views/diskwindow.cpp
+index 9d1ece3..564ff8d 100644
+--- a/src/views/diskwindow.cpp
++++ b/src/views/diskwindow.cpp
+@@ -439,7 +439,7 @@ void DiskWindow::openAbout()
+         m_about = std::make_unique<AboutDialog>(m_window.get());
+         m_about->setName(tr("Disk Utility"));
+         m_about->setDescription(tr("Erases, partitions, checks and images the disks of your computer."));
+-        m_about->setIconSource("gnome-disks");
++        m_about->setIconSource("cutefish-disk-utility");
+     }
+     m_about->show();
+ }

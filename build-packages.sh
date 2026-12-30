@@ -78,7 +78,7 @@ while read -r project url commit <&3; do
 done 3<"${REPO}/versions"
 
 info "Checking the programs..."
-for program in filemanager compositor dm session settings; do
+for program in filemanager disk-utility compositor dm session settings; do
   path=$(command -v "cutefish-${program}") || { echo >&2 "cutefish-${program} is missing"; exit 1; }
   if ldd "${path}" | grep "not found"; then exit 1; fi
 done

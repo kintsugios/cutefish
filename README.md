@@ -1,8 +1,11 @@
 # Cutefish for KintsugiOS
 
-Builds the file manager of [CutefishOS](https://github.com/cutefishos) for
-KintsugiOS (Linux Mint 27, Ubuntu 26.04), with the toolkit and framework it
-needs. The installer offers it as an alternative to Nemo.
+Builds two programs of [CutefishOS](https://github.com/cutefishos) for KintsugiOS
+(Linux Mint 27, Ubuntu 26.04), with the toolkit and framework they need:
+
+- the **file manager**, which the installer offers as an alternative to Nemo
+- the **Disk Utility** ("Festplattendienstprogramm"), for erasing, partitioning
+  and checking disks, also from the live system
 
 This branch, `desktop`, is a trial: it also builds the whole Cutefish desktop
 (session, compositor, login screen, settings, portal) for the branch
@@ -25,6 +28,22 @@ compiled again if its commit, its patches or a project before it changed; the
 first build compiles Skia and takes the longest.
 
 By hand, with less load: `STORE=/some/dir CPUS=4 MEMORY=6g ./build.sh`
+
+## Disk Utility
+
+Our patches make it fit KintsugiOS:
+
+- It knows the live stick, which casper mounts at `/cdrom`, and protects all of it.
+- `cutefish-disk-utility --device /dev/sda --erase` opens it with the Erase dialog
+  of that disk. The installer can call it like this.
+- A disk can be erased as "Empty": a new partition map and nothing else. In the live
+  system this is the default for the disks of the computer.
+- It shows and stops LVM volumes and shows mounted Btrfs subvolumes. LVM needs the
+  package `udisks2-lvm2`; without it, erasing a disk with active LVM volumes fails
+  and changes nothing.
+- It has its own icon, as the one of the MacTahoe theme shows Apple's logo.
+
+It calls UDisks2, which asks for the password.
 
 ## Update Cutefish
 
