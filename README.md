@@ -85,7 +85,7 @@ Its test is `search_test`.
 ## Look of KintsugiOS
 
 Most of the look is settings, icons and a look pack, which the package
-[kintsugios-look](https://github.com/kintsugios/kintsugios-look) brings. The
+[look](https://github.com/kintsugios/look) brings. The
 patches numbered from `0101` do what settings can't:
 
 - **Compositor:** KintsugiOS's logo and the software manager in the menu at the
