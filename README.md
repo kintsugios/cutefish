@@ -119,3 +119,8 @@ would rename the system and add Cutefish's own package source for Debian.
 
 Cutefish is BSD-3-Clause, by Reion Wong; the pointer acceleration in
 `cutefish-compositor` comes from Apple and is under the APSL 2.0. Our patches are under the same license.
+
+## License
+
+BSD-3-Clause, like Cutefish itself. The sources of Cutefish are fetched when
+building and keep their own licenses; the icons are GPL-3.0.
