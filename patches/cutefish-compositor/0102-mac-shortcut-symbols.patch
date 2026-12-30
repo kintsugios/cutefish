@@ -1,0 +1,128 @@
+Menus show shortcuts with the symbols of a Mac keyboard
+
+With the Command convention a menu showed "Command+Shift+Z". It now shows ⇧⌘Z,
+in the order of macOS. The convention with Ctrl keeps its text.
+
+diff --git a/src/accelerators/menu_shortcut.cpp b/src/accelerators/menu_shortcut.cpp
+index d624221..7d6aa3c 100644
+--- a/src/accelerators/menu_shortcut.cpp
++++ b/src/accelerators/menu_shortcut.cpp
+@@ -59,6 +59,32 @@ Resolved resolve(const std::string &key, uint32_t modifiers, input::ShortcutConv
+     return result;
+ }
+ 
++std::string keyText(const std::string &key, uint32_t keysym, bool symbols)
++{
++    if (symbols) {
++        switch (keysym) {
++        case XKB_KEY_Return: return "\u21a9";
++        case XKB_KEY_BackSpace: return "\u232b";
++        case XKB_KEY_Delete: return "\u2326";
++        case XKB_KEY_Escape: return "\u238b";
++        case XKB_KEY_Tab: return "\u21e5";
++        case XKB_KEY_Left: return "\u2190";
++        case XKB_KEY_Up: return "\u2191";
++        case XKB_KEY_Right: return "\u2192";
++        case XKB_KEY_Down: return "\u2193";
++        default: break;
++        }
++    }
++    if (key.size() == 1 && key[0] >= 'a' && key[0] <= 'z')
++        return std::string(1, char(key[0] - 'a' + 'A'));
++    if (key.size() == 1 && (static_cast<unsigned char>(key[0]) < 0x20 || key[0] == 0x7f)) {
++        // A control character, such as Escape, which shows nothing by itself.
++        char name[64];
++        return xkb_keysym_get_name(keysym, name, sizeof(name)) > 0 ? name : std::string();
++    }
++    return key;
++}
++
+ } // namespace
+ 
+ std::string menuShortcutText(const std::string &key, uint32_t modifiers, input::ShortcutConvention convention,
+@@ -70,6 +96,18 @@ std::string menuShortcutText(const std::string &key, uint32_t modifiers, input::
+     const input::PressedShortcut &pressed = resolved.pressed;
+ 
+     std::string text;
++    if (convention == input::ShortcutConvention::Command) {
++        // The symbols of a Mac keyboard, in the order of macOS.
++        if (pressed.control)
++            text += "\u2303";
++        if (pressed.alt)
++            text += "\u2325";
++        if (pressed.shift)
++            text += "\u21e7";
++        if (pressed.command || (modifiers & ui::SuperModifier))
++            text += "\u2318";
++        return text + keyText(key, resolved.keysym, true);
++    }
+     if (pressed.control)
+         text += "Ctrl+";
+     if (pressed.command)
+@@ -80,17 +118,7 @@ std::string menuShortcutText(const std::string &key, uint32_t modifiers, input::
+         text += "Shift+";
+     if (modifiers & ui::SuperModifier)
+         text += "Super+";
+-    if (key.size() == 1 && key[0] >= 'a' && key[0] <= 'z') {
+-        text += char(key[0] - 'a' + 'A');
+-    } else if (key.size() == 1 && (static_cast<unsigned char>(key[0]) < 0x20 || key[0] == 0x7f)) {
+-        // A control character, such as Escape, which shows nothing by itself.
+-        char name[64];
+-        if (xkb_keysym_get_name(resolved.keysym, name, sizeof(name)) > 0)
+-            text += name;
+-    } else {
+-        text += key;
+-    }
+-    return text;
++    return text + keyText(key, resolved.keysym, false);
+ }
+ 
+ PressedKey pressedKey(const input::XkbTracker &xkb, uint32_t keysym, uint32_t modifiers, uint32_t evdevCode)
+diff --git a/tests/menu_shortcut_test.cpp b/tests/menu_shortcut_test.cpp
+index 7292205..cc214a8 100644
+--- a/tests/menu_shortcut_test.cpp
++++ b/tests/menu_shortcut_test.cpp
+@@ -27,11 +27,11 @@ TEST(MenuShortcut, CompositorCommandShortcutsArePressedWithControl)
+     configuration.setConvention(input::ShortcutConvention::Command);
+     const auto command = input::ShortcutConvention::Command;
+ 
+-    EXPECT_EQ("Command+N", menuShortcutText("n", kControl, command, false, false, &configuration));
+-    EXPECT_EQ("Command+Q", menuShortcutText("q", kControl, command, false, false, &configuration));
+-    EXPECT_EQ("Ctrl+H", menuShortcutText("h", kControl, command, false, false, &configuration));
+-    EXPECT_EQ("Ctrl+Alt+H", menuShortcutText("h", kControlAlt, command, false, false, &configuration));
+-    EXPECT_EQ("Ctrl+M", menuShortcutText("m", kControl, command, false, false, &configuration));
++    EXPECT_EQ("\u2318" "N", menuShortcutText("n", kControl, command, false, false, &configuration));
++    EXPECT_EQ("\u2318" "Q", menuShortcutText("q", kControl, command, false, false, &configuration));
++    EXPECT_EQ("\u2303" "H", menuShortcutText("h", kControl, command, false, false, &configuration));
++    EXPECT_EQ("\u2303\u2325" "H", menuShortcutText("h", kControlAlt, command, false, false, &configuration));
++    EXPECT_EQ("\u2303" "M", menuShortcutText("m", kControl, command, false, false, &configuration));
+     EXPECT_EQ("Ctrl+H", menuShortcutText("h", kControl, input::ShortcutConvention::Pc, false, false,
+                                          &configuration));
+ }
+@@ -43,11 +43,21 @@ TEST(MenuShortcut, ProgramsBindingCommandKeepCommandForTheCompositorsShortcuts)
+     configuration.setConvention(input::ShortcutConvention::Command);
+     const auto command = input::ShortcutConvention::Command;
+ 
+-    EXPECT_EQ("Command+H", menuShortcutText("h", kControl, command, false, true, &configuration));
+-    EXPECT_EQ("Command+Alt+H", menuShortcutText("h", kControlAlt, command, false, true, &configuration));
+-    EXPECT_EQ("Command+M", menuShortcutText("m", kControl, command, false, true, &configuration));
+-    EXPECT_EQ("Command+Q", menuShortcutText("q", kControl, command, false, true, &configuration));
+-    EXPECT_EQ("Command+N", menuShortcutText("n", kControl, command, false, true, &configuration));
++    EXPECT_EQ("\u2318" "H", menuShortcutText("h", kControl, command, false, true, &configuration));
++    EXPECT_EQ("\u2325\u2318" "H", menuShortcutText("h", kControlAlt, command, false, true, &configuration));
++    EXPECT_EQ("\u2318" "M", menuShortcutText("m", kControl, command, false, true, &configuration));
++    EXPECT_EQ("\u2318" "Q", menuShortcutText("q", kControl, command, false, true, &configuration));
++    EXPECT_EQ("\u2318" "N", menuShortcutText("n", kControl, command, false, true, &configuration));
++}
++
++TEST(MenuShortcut, CommandShowsTheSymbolsOfAMacKeyboard)
++{
++    const auto command = input::ShortcutConvention::Command;
++    EXPECT_EQ("\u21e7\u2318" "Z",
++              menuShortcutText("z", kControl | ui::ShiftModifier, command, false, false, nullptr));
++    EXPECT_EQ("\u2318\u232b", menuShortcutText("BackSpace", kControl, command, false, false, nullptr));
++    EXPECT_EQ("\u238b", menuShortcutText("\x1b", 0, command, false, false, nullptr));
++    EXPECT_EQ("F5", menuShortcutText("F5", 0, command, false, false, nullptr));
+ }
+ 
+ // Chromium exports Escape and Delete as the control characters they type.
