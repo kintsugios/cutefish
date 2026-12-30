@@ -1,0 +1,17 @@
+The file manager's Quick Look plays video and sound with libmpv
+
+Its helper cutefish-quicklook-media links libmpv, so the package depends on
+libmpv2 by itself. Linux Mint installs that with its media player Celluloid.
+
+diff --git a/debian/filemanager/debian/control b/debian/filemanager/debian/control
+index eacc175..d19b78a 100644
+--- a/debian/filemanager/debian/control
++++ b/debian/filemanager/debian/control
+@@ -13,6 +13,7 @@ Build-Depends: cmake,
+                libicu-dev,
+                liblzfse-dev,
+                liblzma-dev,
++               libmpv-dev (>= 0.36),
+                libmtp-dev,
+                libsmbclient-dev,
+                libssh-dev,

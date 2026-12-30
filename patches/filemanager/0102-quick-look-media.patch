@@ -1,0 +1,2285 @@
+Quick Look plays video and sound
+
+A video plays in the space bar preview over a row with play and pause, the
+position and the volume; a sound file shows its cover, title, artist and
+album over the same row. Playback starts by itself and stops at once when
+the preview closes or moves to another file.
+
+cutefish-quicklook-media, a helper process of its own, plays the file with
+libmpv: the sound goes out from there, the pictures come back through memory
+the file manager hands over, each one once the one before is on screen. The
+file manager loads no media library, and a file that crashes or stalls the
+decoder leaves the card of any other file. Killing the helper is what stops
+playback. mpv opens only the file itself: none it names, none on a server.
+A video filmed upright is turned before its first picture is decoded, so
+its window has the size it is shown at.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 71ebd84..a9a6482 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -165,6 +165,8 @@ add_library(fm-ui STATIC
+     src/chooser/filechooser.cpp
+     src/preview/fontpreview.cpp
+     src/preview/helperprocess.cpp
++    src/preview/mediaplayer.cpp
++    src/preview/mediaview.cpp
+     src/preview/pdfdocument.cpp
+     src/preview/pdfview.cpp
+     src/preview/previewcontroller.cpp
+@@ -180,7 +182,12 @@ target_compile_definitions(fm-ui PRIVATE FM_QUICKLOOK_DIR="${CMAKE_INSTALL_FULL_
+ # ---------------------------------------------------------------------------
+ add_executable(cutefish-quicklook-pdf quicklook/pdf.cpp)
+ target_link_libraries(cutefish-quicklook-pdf PRIVATE Cutefish::Pdf Cutefish::ToolkitBase)
+-install(TARGETS cutefish-quicklook-pdf RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
++
++# Video and sound, with libmpv and everything it loads.
++pkg_check_modules(Mpv REQUIRED IMPORTED_TARGET mpv>=2.0)
++add_executable(cutefish-quicklook-media quicklook/media.cpp)
++target_link_libraries(cutefish-quicklook-media PRIVATE Cutefish::ToolkitBase PkgConfig::Mpv)
++install(TARGETS cutefish-quicklook-pdf cutefish-quicklook-media RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
+ 
+ add_executable(cutefish-filemanager
+     src/app/application.cpp
+diff --git a/po/de.po b/po/de.po
+index b14c934..5978e09 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1374,3 +1374,14 @@ msgstr "Dieses PDF konnte nicht gelesen werden."
+ #: src/preview/previewcontroller.cpp
+ msgid "This file could not be previewed."
+ msgstr "Für diese Datei kann keine Vorschau angezeigt werden."
++
++#: src/preview/previewcontroller.cpp
++msgid "This file could not be played."
++msgstr "Diese Datei konnte nicht wiedergegeben werden."
++
++#. TRANSLATORS: under a previewed video or song: how far it has played and how long it is, such as
++#. "0:42 / 3:15".
++#: src/preview/mediaview.cpp
++#, python-brace-format
++msgid "{position} / {duration}"
++msgstr "{position} / {duration}"
+diff --git a/quicklook/media.cpp b/quicklook/media.cpp
+new file mode 100644
+index 0000000..c2b9645
+--- /dev/null
++++ b/quicklook/media.cpp
+@@ -0,0 +1,490 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++// cutefish-quicklook-media <file>: plays a video or audio file for the file
++// manager's Quick Look with libmpv. Sound goes out from here; pictures are
++// drawn into the memory the file manager hands over, one at a time.
++//
++//   to the file manager   {"event":"loaded","video":b,"cover":b,"width":w,"height":h,
++//                          "duration":s,"title":"","artist":"","album":""}
++//                         {"event":"failed"}
++//                         {"event":"state","position":s,"duration":s,"paused":b,"ended":b}
++//                         {"event":"frame","buffer":n}
++//   from it               {"op":"buffer","id":n,"width":w,"height":h,"fd":true}
++//                         {"op":"taken"}  the picture is copied, the next may be drawn
++//                         {"op":"pause","value":b}  {"op":"seek","position":s}
++//                         {"op":"volume","value":0..100}
++//
++// The process ends when the file manager closes the socket or kills it, which
++// is how playback stops.
++
++#include "channel.h"
++
++#include <mpv/client.h>
++#include <mpv/render.h>
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cmath>
++#include <cstdlib>
++#include <poll.h>
++#include <string>
++#include <sys/eventfd.h>
++
++using namespace cutefish;
++using base::json::Value;
++
++namespace {
++
++int s_wake = -1;
++
++// From mpv's threads: there are events, or a picture is due.
++void wake(void*)
++{
++    const uint64_t one = 1;
++    [[maybe_unused]] const ssize_t written = ::write(s_wake, &one, sizeof(one));
++}
++
++// mpv has a picture to show. It says so once; when the loop was busy for a
++// while it shows it itself and update() no longer mentions it.
++std::atomic<bool> s_pictureReady {false};
++
++void wakeForPicture(void* context)
++{
++    s_pictureReady.store(true);
++    wake(context);
++}
++
++bool validUtf8(const std::string& text)
++{
++    size_t i = 0;
++    while (i < text.size()) {
++        const unsigned char c = static_cast<unsigned char>(text[i]);
++        const size_t length = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
++        if (length == 0 || i + length > text.size() || (length == 1 && c < 0x20))
++            return false;
++        for (size_t k = 1; k < length; ++k) {
++            if ((static_cast<unsigned char>(text[i + k]) & 0xc0) != 0x80)
++                return false;
++        }
++        i += length;
++    }
++    return true;
++}
++
++class Player
++{
++public:
++    explicit Player(std::string path) : m_path(std::move(path)) {}
++
++    ~Player()
++    {
++        if (m_render)
++            mpv_render_context_free(m_render);
++        if (m_mpv)
++            mpv_terminate_destroy(m_mpv);
++    }
++
++    int run()
++    {
++        s_wake = ::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
++        if (s_wake < 0 || !start())
++            return fail();
++
++        for (;;) {
++            pollfd fds[2] = {{m_channel.fd(), POLLIN, 0}, {s_wake, POLLIN, 0}};
++            ::poll(fds, 2, 200);
++            if (fds[1].revents & POLLIN) {
++                uint64_t count = 0;
++                [[maybe_unused]] const ssize_t got = ::read(s_wake, &count, sizeof(count));
++            }
++            if (fds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
++                if (!m_channel.receive(false))
++                    return 0;
++                while (std::optional<quicklook::Message> message = m_channel.next())
++                    handle(*message);
++            }
++            if (!handleEvents())
++                return m_announced ? 0 : fail();
++            if (!m_announced && !announce())
++                return fail();
++            draw();
++            if (m_announced && !reportState())
++                return 0;
++        }
++    }
++
++private:
++    bool option(const char* name, const char* value) { return mpv_set_option_string(m_mpv, name, value) >= 0; }
++
++    bool start()
++    {
++        m_mpv = mpv_create();
++        if (!m_mpv)
++            return false;
++        // Nothing of the user's mpv: no configuration, scripts, key bindings or on-screen display.
++        option("config", "no");
++        option("terminal", "no");
++        option("load-scripts", "no");
++        option("osc", "no");
++        option("osd-level", "0");
++        option("input-default-bindings", "no");
++        option("input-vo-keyboard", "no");
++        option("ytdl", "no");
++        // Only the file itself: none it names (playlists, reference movies,
++        // segments on a server) and none beside it.
++        option("access-references", "no");
++        option("load-unsafe-playlists", "no");
++        option("sub-auto", "no");
++        option("audio-file-auto", "no");
++        option("cover-art-auto", "no");
++        option("autoload-files", "no");
++        option("sid", "no");
++        option("resume-playback", "no");
++        option("demuxer-max-bytes", "32MiB");
++        option("demuxer-max-back-bytes", "8MiB");
++        // The picture is drawn by this process into memory, so the decoder's
++        // pictures have to come back from the graphics card when it decodes.
++        option("vo", "libmpv");
++        // That output claims to turn pictures and its software renderer does
++        // not: a video filmed upright is turned by a filter, see turn().
++        option("video-rotate", "no");
++        if (!option("hwdec", "auto-copy-safe"))
++            option("hwdec", "auto-copy");
++        // The end stays on screen, paused.
++        option("keep-open", "yes");
++        option("idle", "yes");
++        option("image-display-duration", "inf");
++        option("audio-client-name", "Quick Look");
++        option("volume-max", "100");
++        // Tests have no sound card.
++        if (const char* output = std::getenv("CUTEFISH_QUICKLOOK_AO"))
++            option("ao", output);
++        if (mpv_initialize(m_mpv) < 0)
++            return false;
++
++        mpv_render_param params[] = {
++            {MPV_RENDER_PARAM_API_TYPE, const_cast<char*>(MPV_RENDER_API_TYPE_SW)},
++            {MPV_RENDER_PARAM_INVALID, nullptr},
++        };
++        if (mpv_render_context_create(&m_render, m_mpv, params) < 0) {
++            m_render = nullptr;
++            return false;
++        }
++        mpv_set_wakeup_callback(m_mpv, wake, nullptr);
++        mpv_render_context_set_update_callback(m_render, wakeForPicture, nullptr);
++        // The file is open and nothing of it decoded yet: the moment to turn its pictures.
++        mpv_hook_add(m_mpv, 0, "on_preloaded", 0);
++        mpv_observe_property(m_mpv, 0, "pause", MPV_FORMAT_FLAG);
++        mpv_observe_property(m_mpv, 0, "eof-reached", MPV_FORMAT_FLAG);
++        mpv_observe_property(m_mpv, 0, "duration", MPV_FORMAT_DOUBLE);
++
++        const char* load[] = {"loadfile", m_path.c_str(), nullptr};
++        return mpv_command(m_mpv, load) >= 0;
++    }
++
++    int fail()
++    {
++        m_channel.send(Value::object({{"event", "failed"}}));
++        return 0;
++    }
++
++    void handle(const quicklook::Message& message)
++    {
++        const Value& value = message.value;
++        const std::string op = value["op"].toString();
++        if (op == "buffer") {
++            m_pixels = quicklook::Pixels(message.fd, int(value["width"].toInt()), int(value["height"].toInt()));
++            m_buffer = value["id"].toInt();
++            m_taken = true;
++            m_due = true;
++            return;
++        }
++        if (message.fd >= 0)
++            ::close(message.fd);
++        if (!m_mpv)
++            return;
++        if (op == "taken") {
++            m_taken = true;
++        } else if (op == "pause") {
++            int paused = value["value"].toBool() ? 1 : 0;
++            // Play at the end starts over.
++            if (!paused && m_ended) {
++                const char* rewind[] = {"seek", "0", "absolute", nullptr};
++                mpv_command(m_mpv, rewind);
++            }
++            mpv_set_property(m_mpv, "pause", MPV_FORMAT_FLAG, &paused);
++        } else if (op == "seek") {
++            const double position = value["position"].toDouble();
++            if (std::isfinite(position) && position >= 0) {
++                const std::string seconds = std::to_string(position);
++                const char* seek[] = {"seek", seconds.c_str(), "absolute", nullptr};
++                mpv_command_async(m_mpv, 0, seek);
++            }
++        } else if (op == "volume") {
++            double volume = std::clamp(value["value"].toDouble(100), 0.0, 100.0);
++            mpv_set_property(m_mpv, "volume", MPV_FORMAT_DOUBLE, &volume);
++        }
++    }
++
++    // False when there is nothing more to play.
++    bool handleEvents()
++    {
++        for (;;) {
++            const mpv_event* event = mpv_wait_event(m_mpv, 0);
++            switch (event->event_id) {
++            case MPV_EVENT_NONE:
++                return true;
++            case MPV_EVENT_SHUTDOWN:
++                return false;
++            case MPV_EVENT_HOOK: {
++                const auto* hook = static_cast<const mpv_event_hook*>(event->data);
++                turn();
++                mpv_hook_continue(m_mpv, hook->id);
++                break;
++            }
++            case MPV_EVENT_FILE_LOADED:
++                // Had the hook not come.
++                turn();
++                m_loaded = true;
++                m_loadedAt = std::chrono::steady_clock::now();
++                break;
++            case MPV_EVENT_END_FILE:
++                // With keep-open the end of the file does not end it: this is a file that cannot be played.
++                return false;
++            case MPV_EVENT_PROPERTY_CHANGE: {
++                const auto* property = static_cast<const mpv_event_property*>(event->data);
++                const std::string name = property->name;
++                if (name == "pause" && property->format == MPV_FORMAT_FLAG)
++                    m_paused = *static_cast<const int*>(property->data) != 0;
++                else if (name == "eof-reached" && property->format == MPV_FORMAT_FLAG)
++                    m_ended = *static_cast<const int*>(property->data) != 0;
++                else if (name == "duration" && property->format == MPV_FORMAT_DOUBLE)
++                    m_duration = *static_cast<const double*>(property->data);
++                m_stateChanged = true;
++                break;
++            }
++            default:
++                break;
++            }
++        }
++    }
++
++    // Phones film upright as a picture lying on its side and a note to turn
++    // it. The filter does the turning before the picture is drawn, and the
++    // size mpv reports is the turned one. It is set before the first picture
++    // is decoded, so that no unturned one is ever shown or measured.
++    void turn()
++    {
++        if (m_turnKnown)
++            return;
++        int64_t rotation = 0;
++        const int64_t tracks = integer("track-list/count");
++        for (int64_t i = 0; i < tracks && i < 100; ++i) {
++            const std::string track = "track-list/" + std::to_string(i);
++            char* type = mpv_get_property_string(m_mpv, (track + "/type").c_str());
++            const bool video = type && std::string(type) == "video";
++            mpv_free(type);
++            // The first is the one mpv plays.
++            if (video) {
++                rotation = integer((track + "/demux-rotation").c_str());
++                m_turnKnown = true;
++                break;
++            }
++        }
++        if (!m_turnKnown)
++            return;
++        rotation = (rotation % 360 + 360) % 360;
++        const char* filter = rotation == 90    ? "lavfi=[transpose=clock]"
++                             : rotation == 270 ? "lavfi=[transpose=cclock]"
++                             : rotation == 180 ? "lavfi=[hflip,vflip]"
++                                               : nullptr;
++        m_quarterTurn = rotation == 90 || rotation == 270;
++        if (filter)
++            mpv_set_property_string(m_mpv, "vf", filter);
++    }
++
++    int64_t integer(const char* name, int64_t fallback = 0)
++    {
++        int64_t value = 0;
++        return mpv_get_property(m_mpv, name, MPV_FORMAT_INT64, &value) >= 0 ? value : fallback;
++    }
++
++    bool flag(const char* name)
++    {
++        int value = 0;
++        return mpv_get_property(m_mpv, name, MPV_FORMAT_FLAG, &value) >= 0 && value;
++    }
++
++    // Tags come from the file: only text that is text, and not much of it.
++    std::string tag(const char* name)
++    {
++        char* value = mpv_get_property_string(m_mpv, name);
++        if (!value)
++            return {};
++        std::string text = value;
++        mpv_free(value);
++        if (text.size() > 300 || !validUtf8(text))
++            return {};
++        // One line of a title; and no character that takes six to write, so
++        // that the three of them stay well within a line to the file manager.
++        for (char& c : text) {
++            if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f)
++                c = ' ';
++        }
++        return text;
++    }
++
++    // Tells the file manager what the file is, once that is known: a track
++    // counts when its decoder has given something, and a video's size comes
++    // with its first picture. False when it is nothing to play.
++    bool announce()
++    {
++        if (!m_loaded)
++            return true;
++        const bool hasVideo = integer("current-tracks/video/id", -1) >= 0;
++        const bool hasAudio = integer("current-tracks/audio/id", -1) >= 0;
++        if (!hasVideo && !hasAudio)
++            return false;
++        // The file named others to play after all.
++        if (integer("playlist-count", 1) > 1)
++            return false;
++        int64_t width = hasVideo ? integer("video-out-params/dw") : 0;
++        int64_t height = hasVideo ? integer("video-out-params/dh") : 0;
++        const bool decoded = width > 0 && height > 0;
++        // A picture that is to be turned and still has the decoder's size has
++        // not been through the filter: its size is not the one shown.
++        const bool unturned = decoded && m_quarterTurn && width != height
++                && integer("video-out-params/w") == integer("video-params/w")
++                && integer("video-out-params/h") == integer("video-params/h");
++        const bool pictures = decoded && !unturned;
++        const bool sound = hasAudio && integer("audio-params/samplerate") > 0;
++        if ((hasVideo && !pictures) || (hasAudio && !sound)) {
++            // Still decoding its first: wait, but not for ever, and not past the end.
++            const bool waited = std::chrono::steady_clock::now() - m_loadedAt > std::chrono::seconds(5);
++            if (!waited && !m_ended)
++                return true;
++            if (!decoded && !sound)
++                return false;
++        }
++        if (!decoded)
++            width = height = 0;
++        const bool picture = width > 0 && height > 0 && width <= quicklook::kMaximumExtent
++                && height <= quicklook::kMaximumExtent;
++        const bool cover = picture && (flag("current-tracks/video/albumart") || flag("current-tracks/video/image"));
++        double duration = 0;
++        if (mpv_get_property(m_mpv, "duration", MPV_FORMAT_DOUBLE, &duration) >= 0)
++            m_duration = duration;
++        m_announced = true;
++        m_stateChanged = true;
++        return m_channel.send(Value::object({
++                {"event", "loaded"},
++                {"video", picture && !cover},
++                {"cover", cover},
++                {"width", picture ? width : 0},
++                {"height", picture ? height : 0},
++                {"duration", std::isfinite(m_duration) && m_duration > 0 ? m_duration : 0.0},
++                {"title", tag("metadata/by-key/title")},
++                {"artist", tag("metadata/by-key/artist")},
++                {"album", tag("metadata/by-key/album")},
++        }));
++    }
++
++    // Draws the picture that is due when the file manager has taken the one
++    // before; otherwise mpv is told it was shown, so that it keeps its time.
++    void draw()
++    {
++        const uint64_t update = mpv_render_context_update(m_render);
++        const bool ready = s_pictureReady.exchange(false);
++        const bool fresh = (update & MPV_RENDER_UPDATE_FRAME) || ready;
++        if (fresh)
++            m_due = true;
++        if (m_due && m_taken && !m_pixels.isNull() && m_announced) {
++            int size[2] = {m_pixels.width(), m_pixels.height()};
++            size_t stride = size_t(m_pixels.width()) * 4;
++            mpv_render_param params[] = {
++                {MPV_RENDER_PARAM_SW_SIZE, size},
++                // B, G, R, X in memory: 0x00RRGGBB words.
++                {MPV_RENDER_PARAM_SW_FORMAT, const_cast<char*>("bgr0")},
++                {MPV_RENDER_PARAM_SW_STRIDE, &stride},
++                {MPV_RENDER_PARAM_SW_POINTER, m_pixels.data()},
++                {MPV_RENDER_PARAM_INVALID, nullptr},
++            };
++            if (mpv_render_context_render(m_render, params) >= 0) {
++                mpv_render_context_report_swap(m_render);
++                m_due = false;
++                m_taken = false;
++                m_channel.send(Value::object({{"event", "frame"}, {"buffer", m_buffer}}));
++                return;
++            }
++        }
++        if (fresh) {
++            int skip = 1;
++            mpv_render_param params[] = {
++                {MPV_RENDER_PARAM_SKIP_RENDERING, &skip},
++                {MPV_RENDER_PARAM_INVALID, nullptr},
++            };
++            mpv_render_context_render(m_render, params);
++            mpv_render_context_report_swap(m_render);
++        }
++    }
++
++    // The position five times a second, and a change of the rest at once.
++    bool reportState()
++    {
++        const auto now = std::chrono::steady_clock::now();
++        if (!m_stateChanged && now - m_reported < std::chrono::milliseconds(200))
++            return true;
++        double position = 0;
++        if (mpv_get_property(m_mpv, "time-pos", MPV_FORMAT_DOUBLE, &position) < 0 || !std::isfinite(position))
++            position = m_position;
++        position = std::max(0.0, position);
++        if (!m_stateChanged && position == m_position)
++            return true;
++        m_position = position;
++        m_stateChanged = false;
++        m_reported = now;
++        return m_channel.send(Value::object({
++                {"event", "state"},
++                {"position", position},
++                {"duration", std::isfinite(m_duration) && m_duration > 0 ? m_duration : 0.0},
++                {"paused", m_paused},
++                {"ended", m_ended},
++        }));
++    }
++
++    std::string m_path;
++    quicklook::Channel m_channel;
++    mpv_handle* m_mpv = nullptr;
++    mpv_render_context* m_render = nullptr;
++    quicklook::Pixels m_pixels;
++    int64_t m_buffer = 0;
++    // The file manager has copied the last picture sent.
++    bool m_taken = false;
++    // There is a picture the file manager has not got.
++    bool m_due = false;
++    bool m_loaded = false;
++    bool m_turnKnown = false;
++    bool m_quarterTurn = false;
++    bool m_announced = false;
++    bool m_paused = false;
++    bool m_ended = false;
++    bool m_stateChanged = false;
++    double m_duration = 0;
++    double m_position = 0;
++    std::chrono::steady_clock::time_point m_loadedAt;
++    std::chrono::steady_clock::time_point m_reported;
++};
++
++} // namespace
++
++int main(int argc, char** argv)
++{
++    // The decoders' threads and pictures of a large video fit several times;
++    // the graphics card's memory does not count.
++    quicklook::confine(rlim_t(4) << 30);
++    if (argc != 2)
++        return 2;
++    return Player(argv[1]).run();
++}
+diff --git a/src/preview/mediaplayer.cpp b/src/preview/mediaplayer.cpp
+new file mode 100644
+index 0000000..da5d7b5
+--- /dev/null
++++ b/src/preview/mediaplayer.cpp
+@@ -0,0 +1,187 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "preview/mediaplayer.h"
++
++#include "base/event_loop.h"
++
++#include <algorithm>
++#include <chrono>
++#include <cmath>
++
++namespace fm {
++
++using base::json::Value;
++
++// A helper that has not said what the file is by then has stalled on it.
++static constexpr auto kPatience = std::chrono::seconds(15);
++// A picture is drawn at most this large; a larger view scales it up.
++static constexpr int kMaximumPicture = 4096;
++static constexpr size_t kMaximumTag = 300;
++
++static double seconds(const Value& value)
++{
++    const double number = value.toDouble();
++    return std::isfinite(number) && number > 0 ? std::min(number, 1e7) : 0;
++}
++
++static std::string tag(const Value& value)
++{
++    std::string text = value.toString();
++    return text.size() <= kMaximumTag ? text : std::string();
++}
++
++MediaPlayer::MediaPlayer(const std::string& path, double volume)
++    : m_volume(std::clamp(volume, 0.0, 100.0))
++{
++    m_helper.onMessage = [this](const Value& message) { handle(message); };
++    m_helper.onStopped = [this] { fail(Failure::Stopped); };
++    m_patience.setSingleShot(true);
++    m_patience.setInterval(kPatience);
++    m_patience.onTimeout = [this] { fail(Failure::Stopped); };
++    if (m_helper.start("cutefish-quicklook-media", {path})) {
++        m_patience.start();
++        m_helper.send(Value::object({{"op", "volume"}, {"value", m_volume}}));
++    } else if (base::EventLoop* loop = base::EventLoop::current()) {
++        // Not from the constructor: nobody listens yet.
++        loop->post([weak = weakPtr()] {
++            if (weak)
++                weak->fail(Failure::Stopped);
++        });
++    }
++}
++
++MediaPlayer::~MediaPlayer() = default;
++
++void MediaPlayer::stop()
++{
++    m_patience.stop();
++    m_helper.stop();
++    m_pixels = {};
++    m_pictureDue = false;
++}
++
++void MediaPlayer::fail(Failure failure)
++{
++    if (m_state == State::Failed)
++        return;
++    stop();
++    m_state = State::Failed;
++    m_failure = failure;
++    failed.emit();
++}
++
++void MediaPlayer::setPaused(bool paused)
++{
++    if (m_state != State::Ready)
++        return;
++    m_helper.send(Value::object({{"op", "pause"}, {"value", paused}}));
++    if (m_paused == paused)
++        return;
++    m_paused = paused;
++    changed.emit();
++}
++
++void MediaPlayer::seek(double position)
++{
++    if (m_state != State::Ready || !std::isfinite(position))
++        return;
++    position = std::max(0.0, m_duration > 0 ? std::min(position, m_duration) : position);
++    m_helper.send(Value::object({{"op", "seek"}, {"position", position}}));
++    m_position = position;
++    changed.emit();
++}
++
++void MediaPlayer::setVolume(double volume)
++{
++    volume = std::clamp(volume, 0.0, 100.0);
++    if (volume == m_volume)
++        return;
++    m_volume = volume;
++    if (m_state != State::Failed)
++        m_helper.send(Value::object({{"op", "volume"}, {"value", m_volume}}));
++    changed.emit();
++}
++
++void MediaPlayer::setPictureSize(int width, int height)
++{
++    if (m_state != State::Ready || (!m_video && !m_cover))
++        return;
++    width = std::clamp(width, 1, kMaximumPicture);
++    height = std::clamp(height, 1, kMaximumPicture);
++    if (!m_pixels.isNull() && m_pixels.width() == width && m_pixels.height() == height)
++        return;
++    SharedPixels pixels(width, height);
++    if (pixels.isNull())
++        return;
++    m_pixels = std::move(pixels);
++    m_pictureDue = true;
++    m_helper.send(Value::object({{"op", "buffer"}, {"id", ++m_buffer}, {"width", width}, {"height", height}}),
++                  m_pixels.fd());
++}
++
++void MediaPlayer::pictureShown()
++{
++    if (m_state != State::Ready || m_pictureDue || m_pixels.isNull())
++        return;
++    m_pictureDue = true;
++    m_helper.send(Value::object({{"op", "taken"}}));
++}
++
++void MediaPlayer::handle(const Value& message)
++{
++    const std::string event = message["event"].toString();
++    if (m_state == State::Opening && event == "loaded") {
++        const bool video = message["video"].toBool();
++        const bool cover = message["cover"].toBool();
++        const int64_t width = message["width"].toInt();
++        const int64_t height = message["height"].toInt();
++        const bool picture = video || cover;
++        if ((video && cover) || (picture && (width < 1 || height < 1 || width > SharedPixels::kMaximumExtent
++                                             || height > SharedPixels::kMaximumExtent))) {
++            fail(Failure::Stopped);
++            return;
++        }
++        m_patience.stop();
++        m_video = video;
++        m_cover = cover;
++        m_width = picture ? int(width) : 0;
++        m_height = picture ? int(height) : 0;
++        m_duration = seconds(message["duration"]);
++        m_title = tag(message["title"]);
++        m_artist = tag(message["artist"]);
++        m_album = tag(message["album"]);
++        m_state = State::Ready;
++        opened.emit();
++    } else if (m_state == State::Opening && event == "failed") {
++        fail(Failure::Unplayable);
++    } else if (m_state == State::Ready && event == "state") {
++        const double duration = seconds(message["duration"]);
++        const double position = seconds(message["position"]);
++        const bool paused = message["paused"].toBool();
++        const bool ended = message["ended"].toBool();
++        if (duration == m_duration && position == m_position && paused == m_paused && ended == m_ended)
++            return;
++        m_duration = duration;
++        m_position = position;
++        m_paused = paused;
++        m_ended = ended;
++        changed.emit();
++    } else if (m_state == State::Ready && event == "frame") {
++        // Drawn into memory that has been replaced since.
++        if (message["buffer"].toInt() != m_buffer)
++            return;
++        // One picture for each that was taken: more is not the helper's voice.
++        if (!m_pictureDue || m_pixels.isNull()) {
++            fail(Failure::Stopped);
++            return;
++        }
++        m_pictureDue = false;
++        m_picture = ui::RasterImage(m_pixels.width(), m_pixels.height(), m_pixels.opaqueCopy(), true);
++        pictureChanged.emit();
++    } else {
++        fail(Failure::Stopped);
++    }
++}
++
++} // namespace fm
+diff --git a/src/preview/mediaplayer.h b/src/preview/mediaplayer.h
+new file mode 100644
+index 0000000..3f9cef7
+--- /dev/null
++++ b/src/preview/mediaplayer.h
+@@ -0,0 +1,118 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "core/common.h"
++#include "preview/helperprocess.h"
++
++#include "base/signal.h"
++#include "base/timer.h"
++#include "base/weak_ptr.h"
++#include "ui/raster_image.h"
++
++#include <string>
++
++namespace fm {
++
++// A video or audio file played in Quick Look. cutefish-quicklook-media plays
++// it with libmpv: the sound goes out from there, the pictures come back
++// through shared memory, one at a time. Playback starts by itself and ends
++// with the helper, which is killed when the player stops or goes.
++class MediaPlayer
++{
++public:
++    enum class State {
++        Opening,
++        Ready,
++        Failed,
++    };
++    enum class Failure {
++        None,
++        // Nothing mpv can play.
++        Unplayable,
++        // The helper could not be started, crashed or took too long.
++        Stopped,
++    };
++
++    // `volume` from 0 to 100.
++    MediaPlayer(const std::string& path, double volume);
++    ~MediaPlayer();
++
++    State state() const { return m_state; }
++    Failure failure() const { return m_failure; }
++
++    // A moving picture; a sound file's cover is none.
++    bool hasVideo() const { return m_video; }
++    bool hasCover() const { return m_cover; }
++    // The video's or the cover's pixels as shown; 0 without one.
++    int pictureWidth() const { return m_width; }
++    int pictureHeight() const { return m_height; }
++    const std::string& title() const { return m_title; }
++    const std::string& artist() const { return m_artist; }
++    const std::string& album() const { return m_album; }
++
++    // Seconds; a duration of 0 is unknown.
++    double duration() const { return m_duration; }
++    double position() const { return m_position; }
++    bool isPaused() const { return m_paused; }
++    // Played to its end, where it stays paused; play starts over.
++    bool hasEnded() const { return m_ended; }
++    double volume() const { return m_volume; }
++
++    void setPaused(bool paused);
++    void togglePaused() { setPaused(!m_paused); }
++    void seek(double seconds);
++    void setVolume(double volume);
++
++    // The device pixels the picture is shown at: the helper draws at that size.
++    void setPictureSize(int width, int height);
++    // The picture drawn last; null before the first.
++    const ui::RasterImage& picture() const { return m_picture; }
++    // The picture is on screen: the helper may draw the next. Pictures come no
++    // faster than they are shown, and none while nothing shows them.
++    void pictureShown();
++
++    // Kills the helper now, and with it the sound; nothing is emitted for it.
++    void stop();
++    // The helper's process id, or -1.
++    pid_t helper() const { return m_helper.pid(); }
++
++    base::WeakPtr<MediaPlayer> weakPtr() { return m_weakFactory.getWeakPtr(); }
++
++    base::Signal<> opened;
++    // For good: failure() says why.
++    base::Signal<> failed;
++    // Position, duration, paused or ended.
++    base::Signal<> changed;
++    base::Signal<> pictureChanged;
++
++private:
++    void handle(const base::json::Value& message);
++    void fail(Failure failure);
++
++    HelperProcess m_helper;
++    State m_state = State::Opening;
++    Failure m_failure = Failure::None;
++    bool m_video = false;
++    bool m_cover = false;
++    int m_width = 0;
++    int m_height = 0;
++    std::string m_title;
++    std::string m_artist;
++    std::string m_album;
++    double m_duration = 0;
++    double m_position = 0;
++    bool m_paused = false;
++    bool m_ended = false;
++    double m_volume = 100;
++    SharedPixels m_pixels;
++    int64_t m_buffer = 0;
++    // The helper may send a picture: it has the memory and the last one was shown.
++    bool m_pictureDue = false;
++    ui::RasterImage m_picture;
++    base::Timer m_patience;
++    base::WeakPtrFactory<MediaPlayer> m_weakFactory {this};
++};
++
++} // namespace fm
+diff --git a/src/preview/mediaview.cpp b/src/preview/mediaview.cpp
+new file mode 100644
+index 0000000..1ba0e88
+--- /dev/null
++++ b/src/preview/mediaview.cpp
+@@ -0,0 +1,382 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "preview/mediaview.h"
++
++#include "base/event_loop.h"
++#include "base/i18n.h"
++#include "ui/cell_layout.h"
++#include "ui/icon.h"
++#include "ui/label.h"
++#include "ui/painter.h"
++#include "ui/path.h"
++#include "ui/slider.h"
++#include "ui/theme.h"
++#include "ui/window.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstdio>
++#include <functional>
++
++using cutefish::i18n::format;
++using cutefish::i18n::tr;
++
++namespace fm {
++
++using ui::rounding::centeredStart;
++
++std::string formatPlaybackTime(double seconds)
++{
++    const long total = std::isfinite(seconds) && seconds > 0 ? std::lround(std::floor(seconds)) : 0;
++    char text[32];
++    if (total >= 3600)
++        std::snprintf(text, sizeof(text), "%ld:%02ld:%02ld", total / 3600, total / 60 % 60, total % 60);
++    else
++        std::snprintf(text, sizeof(text), "%ld:%02ld", total / 60, total % 60);
++    return text;
++}
++
++// A slider that leaves the keyboard to the window: the arrow keys move
++// through the files, and space closes the preview.
++class PreviewSlider : public ui::Slider
++{
++public:
++    bool acceptsFocus() const override { return false; }
++};
++
++// Play, or pause while it plays.
++class PreviewMediaView::PlayButton : public ui::View
++{
++public:
++    PlayButton() { setTracksHover(true); }
++
++    void setPlaying(bool playing)
++    {
++        if (m_playing == playing)
++            return;
++        m_playing = playing;
++        requestPaint();
++    }
++
++    bool isPlaying() const { return m_playing; }
++    bool acceptsPointer() const override { return true; }
++    ui::SizeF sizeHint() const override { return {30, 30}; }
++
++    std::function<void()> onClicked;
++
++protected:
++    void paint(ui::Painter& painter) override
++    {
++        const ui::Theme& theme = ui::Theme::current();
++        const ui::RectF bounds = localRect();
++        if (m_pressed || isHovered())
++            painter.fillEllipse(bounds, theme.text.withAlpha(m_pressed ? 0.16 : 0.08));
++        const double x = bounds.width / 2;
++        const double y = bounds.height / 2;
++        ui::Path glyph;
++        if (m_playing) {
++            glyph.addRoundedRect({x - 6, y - 7, 4, 14}, 1, 1);
++            glyph.addRoundedRect({x + 2, y - 7, 4, 14}, 1, 1);
++        } else {
++            glyph.addPolygon({{x - 4.5, y - 7.5}, {x + 7, y}, {x - 4.5, y + 7.5}});
++        }
++        painter.fillPath(glyph, theme.text);
++    }
++
++    void hoverChanged() override { requestPaint(); }
++
++    void pointerPress(const ui::PointerEvent&) override
++    {
++        m_pressed = true;
++        requestPaint();
++    }
++
++    void pointerRelease(const ui::PointerEvent& event) override
++    {
++        m_pressed = false;
++        requestPaint();
++        if (localRect().contains(event.position) && onClicked)
++            onClicked();
++    }
++
++private:
++    bool m_playing = false;
++    bool m_pressed = false;
++};
++
++// A loudspeaker before the volume.
++class PreviewMediaView::Speaker : public ui::View
++{
++public:
++    ui::SizeF sizeHint() const override { return {16, 16}; }
++
++protected:
++    void paint(ui::Painter& painter) override
++    {
++        const ui::Color color = ui::Theme::current().text.withAlpha(0.7);
++        const double y = geometry().height / 2;
++        ui::Path body;
++        body.addPolygon({{1, y - 2.5}, {4, y - 2.5}, {8, y - 6}, {8, y + 6}, {4, y + 2.5}, {1, y + 2.5}});
++        painter.fillPath(body, color);
++        ui::Path wave;
++        wave.moveTo(10.5, y - 3.5);
++        wave.quadTo(13.5, y, 10.5, y + 3.5);
++        painter.strokePath(wave, color, 1.4);
++    }
++};
++
++PreviewMediaView::PreviewMediaView()
++{
++    m_icon = addChild<ui::ThemeIcon>(std::string(), kCoverSize);
++    m_icon->setImageProviderLookup(true);
++    m_title = addChild<ui::Label>();
++    m_title->setWeight(700);
++    m_title->setFontSize(16);
++    m_title->setElide(ui::Label::Elide::Right);
++    m_detail = addChild<ui::Label>();
++    m_detail->setWrap(true);
++
++    m_play = addChild<PlayButton>();
++    m_play->onClicked = [this] { togglePlayback(); };
++    m_position = addChild<PreviewSlider>();
++    m_position->onMoved = [this](double value) {
++        if (MediaPlayer* player = m_player.get())
++            player->seek(value);
++    };
++    m_position->setValueToolTip([](double value) { return formatPlaybackTime(value); });
++    m_time = addChild<ui::Label>();
++    m_speaker = addChild<Speaker>();
++    m_volume = addChild<PreviewSlider>();
++    m_volume->setRange(0, 100);
++    m_volume->onMoved = [this](double value) {
++        if (MediaPlayer* player = m_player.get())
++            player->setVolume(value);
++    };
++}
++
++PreviewMediaView::~PreviewMediaView() = default;
++
++void PreviewMediaView::setPlayer(MediaPlayer* player, const PreviewFile& file, double ratio)
++{
++    m_sourceRatio = ratio > 0 ? ratio : 1;
++    if (player == m_player.get() && (player || m_picture.isNull()))
++        return;
++    m_changed = {};
++    m_pictureChanged = {};
++    m_picture = {};
++    m_shownPending = false;
++    m_player = player ? player->weakPtr() : base::WeakPtr<MediaPlayer>();
++    m_video = player && player->hasVideo();
++    m_cover = player && player->hasCover();
++    m_pictureWidth = player ? player->pictureWidth() : 0;
++    m_pictureHeight = player ? player->pictureHeight() : 0;
++    if (player) {
++        m_icon->setIconName(file.icon.empty() ? "audio-x-generic" : file.icon);
++        m_title->setText(player->title().empty() ? file.name : player->title());
++        std::string detail = player->artist();
++        if (!player->album().empty())
++            detail += (detail.empty() ? "" : "\n") + player->album();
++        m_detail->setText(std::move(detail));
++        m_volume->setValue(player->volume());
++        m_changed = player->changed.connect([this] { update(); });
++        m_pictureChanged = player->pictureChanged.connect([this] {
++            if (MediaPlayer* current = m_player.get())
++                m_picture = current->picture();
++            requestPaint();
++        });
++    }
++    update();
++    requestLayout();
++    requestPaint();
++}
++
++void PreviewMediaView::retranslate()
++{
++    update();
++}
++
++double PreviewMediaView::ratio() const
++{
++    const ui::Window* window = this->window();
++    return window && window->scale() > 0 ? window->scale() : m_sourceRatio;
++}
++
++const std::string& PreviewMediaView::timeText() const
++{
++    return m_time->text();
++}
++
++const std::string& PreviewMediaView::titleText() const
++{
++    return m_title->text();
++}
++
++const std::string& PreviewMediaView::detailText() const
++{
++    return m_detail->text();
++}
++
++void PreviewMediaView::togglePlayback()
++{
++    if (MediaPlayer* player = m_player.get())
++        player->togglePaused();
++}
++
++// The controls follow the player; a slider in the user's hand stays there.
++void PreviewMediaView::update()
++{
++    const MediaPlayer* player = m_player.get();
++    const bool ready = player && player->state() == MediaPlayer::State::Ready;
++    const double duration = ready ? player->duration() : 0;
++    const double position = ready ? player->position() : 0;
++    m_play->setPlaying(ready && !player->isPaused());
++    m_play->setEnabled(ready);
++    m_position->setEnabled(ready && duration > 0);
++    m_volume->setEnabled(ready);
++    if (!m_position->isPressed()) {
++        m_position->setRange(0, duration > 0 ? duration : 1);
++        m_position->setValue(duration > 0 ? std::min(position, duration) : 0);
++    }
++    if (player && !m_volume->isPressed())
++        m_volume->setValue(player->volume());
++    std::string time = formatPlaybackTime(position);
++    if (duration > 0) {
++        // TRANSLATORS: under a previewed video or song: how far it has played and how long it is, such as
++        // "0:42 / 3:15".
++        time = format(tr("{position} / {duration}"),
++                      {{"position", time}, {"duration", formatPlaybackTime(duration)}});
++    }
++    if (time != m_time->text()) {
++        m_time->setText(std::move(time));
++        requestLayout();
++    }
++}
++
++ui::RectF PreviewMediaView::pictureRect() const
++{
++    const ui::RectF rect = localRect();
++    if (m_video)
++        return {0, 0, rect.width, std::max(0.0, rect.height - kControlsHeight)};
++    const double area = std::max(0.0, rect.height - kControlsHeight);
++    return {kAudioMargin, centeredStart(area, kCoverSize), kCoverSize, kCoverSize};
++}
++
++// The picture at the device pixels it is shown at, and never larger than the
++// file has it: scaling up is the painter's work.
++void PreviewMediaView::requestPicture()
++{
++    MediaPlayer* player = m_player.get();
++    if (!player || (!m_video && !m_cover) || m_pictureWidth <= 0 || m_pictureHeight <= 0)
++        return;
++    const ui::RectF rect = pictureRect();
++    const double scale = std::min({1.0, rect.width * ratio() / m_pictureWidth, rect.height * ratio() / m_pictureHeight});
++    if (scale <= 0)
++        return;
++    player->setPictureSize(std::max(1, int(std::lround(m_pictureWidth * scale))),
++                           std::max(1, int(std::lround(m_pictureHeight * scale))));
++}
++
++void PreviewMediaView::layout()
++{
++    const ui::Theme& theme = ui::Theme::current();
++    const ui::RectF rect = localRect();
++    const double top = rect.height - kControlsHeight;
++
++    // The row: play, the position as wide as there is room, the time, the volume.
++    m_time->setColor(theme.text);
++    const ui::SizeF time = m_time->sizeHint();
++    const ui::SizeF play = m_play->sizeHint();
++    const double volumeWidth = rect.width >= 420 ? 72 : 0;
++    double x = 10;
++    m_play->setGeometry({x, top + centeredStart(kControlsHeight, play.height), play.width, play.height});
++    x += play.width + 8;
++    double right = rect.width - 14;
++    m_volume->setVisible(volumeWidth > 0);
++    m_speaker->setVisible(volumeWidth > 0);
++    if (volumeWidth > 0) {
++        const double height = m_volume->sizeHint().height;
++        m_volume->setGeometry({right - volumeWidth, top + centeredStart(kControlsHeight, height), volumeWidth, height});
++        right -= volumeWidth + 4;
++        m_speaker->setGeometry({right - 16, top + centeredStart(kControlsHeight, 16), 16, 16});
++        right -= 16 + 12;
++    }
++    m_time->setGeometry({right - time.width, top + centeredStart(kControlsHeight, time.height), time.width,
++                         time.height});
++    right -= time.width + 10;
++    const double height = m_position->sizeHint().height;
++    m_position->setGeometry({x, top + centeredStart(kControlsHeight, height), std::max(0.0, right - x), height});
++
++    // A sound file: the cover or the file's icon, and what it is called.
++    const bool audio = !m_video;
++    const ui::RectF cover = pictureRect();
++    m_icon->setVisible(audio && !m_cover);
++    m_title->setVisible(audio);
++    m_detail->setVisible(audio && !m_detail->text().empty());
++    if (audio) {
++        m_icon->setGeometry(cover);
++        m_title->setColor(theme.text);
++        m_detail->setColor(theme.disabledText);
++        const double left = cover.x + cover.width + kAudioMargin;
++        const double width = std::max(0.0, rect.width - left - kAudioMargin);
++        const double titleHeight = m_title->sizeHint().height;
++        const double detailHeight = m_detail->isVisible() ? m_detail->heightForWidth(width) : 0;
++        const double column = titleHeight + (detailHeight > 0 ? 6 + detailHeight : 0);
++        const double y = centeredStart(top, column);
++        m_title->setGeometry({left, y, width, titleHeight});
++        m_detail->setGeometry({left, y + titleHeight + 6, width, detailHeight});
++    }
++    requestPicture();
++}
++
++void PreviewMediaView::paint(ui::Painter& painter)
++{
++    const ui::Theme& theme = ui::Theme::current();
++    const ui::RectF rect = localRect();
++    const ui::RectF area = pictureRect();
++    if (m_video) {
++        painter.fillRect(area, ui::Color::rgb(0x000000));
++        painter.fillRect({0, area.height, rect.width, rect.height - area.height}, theme.secondBackground);
++    } else {
++        painter.fillRect(rect, theme.secondBackground);
++    }
++    if (!m_picture.isNull() && (m_video || m_cover)) {
++        // Fitted, with the black of the area or the page around it.
++        const double scale = std::min(area.width / m_picture.width(), area.height / m_picture.height());
++        const double width = std::round(m_picture.width() * scale);
++        const double height = std::round(m_picture.height() * scale);
++        const ui::RectF target {area.x + centeredStart(area.width, width), area.y + centeredStart(area.height, height),
++                                width, height};
++        if (m_cover) {
++            painter.save();
++            painter.clipRoundedRect(target, 8);
++            painter.drawImage(m_picture.skImage(), target);
++            painter.restore();
++        } else {
++            painter.drawImage(m_picture.skImage(), target);
++        }
++    }
++    // The helper draws the next picture once this one is on screen. Told
++    // after the frame, not from inside it: the answer may change the views.
++    if (!m_shownPending && m_player) {
++        if (base::EventLoop* loop = base::EventLoop::current()) {
++            m_shownPending = true;
++            loop->post([weak = m_weakFactory.getWeakPtr()] {
++                if (!weak)
++                    return;
++                weak->m_shownPending = false;
++                if (MediaPlayer* player = weak->m_player.get())
++                    player->pictureShown();
++            });
++        }
++    }
++}
++
++// A click on the video plays or pauses, as its button does.
++void PreviewMediaView::pointerRelease(const ui::PointerEvent& event)
++{
++    if (m_video && pictureRect().contains(event.position))
++        togglePlayback();
++}
++
++} // namespace fm
+diff --git a/src/preview/mediaview.h b/src/preview/mediaview.h
+new file mode 100644
+index 0000000..9fe1d1f
+--- /dev/null
++++ b/src/preview/mediaview.h
+@@ -0,0 +1,91 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "core/common.h"
++#include "preview/mediaplayer.h"
++#include "preview/previewcontroller.h"
++
++#include "base/signal.h"
++#include "base/weak_ptr.h"
++#include "ui/view.h"
++
++#include <string>
++
++namespace cutefish::ui {
++class Label;
++class Slider;
++class ThemeIcon;
++}
++
++namespace fm {
++
++// Seconds as "1:05" or "1:02:03".
++std::string formatPlaybackTime(double seconds);
++
++// Quick Look's page for a video or a sound file: the picture, or the cover
++// with title, artist and album, over a row with play and pause, the position
++// and the volume.
++class PreviewMediaView : public ui::View
++{
++public:
++    static constexpr double kControlsHeight = 44;
++    static constexpr double kCoverSize = 128;
++    static constexpr double kAudioWidth = 480;
++    static constexpr double kAudioMargin = 20;
++
++    PreviewMediaView();
++    ~PreviewMediaView() override;
++
++    // The player may go while its last picture is still shown; null shows nothing.
++    // `ratio` is the device pixels per logical pixel until the window knows its own.
++    void setPlayer(MediaPlayer* player, const PreviewFile& file, double ratio);
++    void retranslate();
++
++    MediaPlayer* player() const { return m_player.get(); }
++    // Where the video is drawn, in the view.
++    ui::RectF pictureRect() const;
++    const std::string& timeText() const;
++    const std::string& titleText() const;
++    const std::string& detailText() const;
++    // As the play button: play or pause.
++    void togglePlayback();
++
++protected:
++    void layout() override;
++    void paint(ui::Painter& painter) override;
++    bool acceptsPointer() const override { return true; }
++    void pointerRelease(const ui::PointerEvent& event) override;
++
++private:
++    class PlayButton;
++    class Speaker;
++
++    double ratio() const;
++    void update();
++    void requestPicture();
++
++    PlayButton* m_play;
++    ui::Slider* m_position;
++    ui::Label* m_time;
++    Speaker* m_speaker;
++    ui::Slider* m_volume;
++    ui::ThemeIcon* m_icon;
++    ui::Label* m_title;
++    ui::Label* m_detail;
++    base::WeakPtr<MediaPlayer> m_player;
++    base::Subscription m_changed;
++    base::Subscription m_pictureChanged;
++    ui::RasterImage m_picture;
++    bool m_video = false;
++    bool m_cover = false;
++    int m_pictureWidth = 0;
++    int m_pictureHeight = 0;
++    double m_sourceRatio = 1;
++    // A picture was painted that the player has not been told of.
++    bool m_shownPending = false;
++    base::WeakPtrFactory<PreviewMediaView> m_weakFactory {this};
++};
++
++} // namespace fm
+diff --git a/src/preview/previewcontroller.cpp b/src/preview/previewcontroller.cpp
+index 18ee578..1429b9a 100644
+--- a/src/preview/previewcontroller.cpp
++++ b/src/preview/previewcontroller.cpp
+@@ -4,6 +4,7 @@
+ #include "preview/previewcontroller.h"
+ #include "core/fileitem.h"
+ #include "core/standardfolders.h"
++#include "preview/mediaplayer.h"
+ #include "preview/pdfdocument.h"
+ 
+ #include "base/application_registry.h"
+@@ -169,6 +170,21 @@ static std::optional<std::string> readText(const std::string& path, bool* trunca
+     return normalized;
+ }
+ 
++// What libmpv is asked to play. Playlists are text and shown as that: they
++// name other files and servers, which a preview does not open.
++static bool isMediaType(const std::string& mime)
++{
++    if (mime.starts_with("video/") || mime.starts_with("audio/"))
++        return true;
++    for (const char* type : {"application/ogg", "application/x-ogg", "application/x-matroska",
++                             "application/vnd.rn-realmedia", "application/vnd.ms-asf", "application/mxf",
++                             "application/x-flac"}) {
++        if (mime == type || base::mime::inherits(mime, type))
++            return true;
++    }
++    return false;
++}
++
+ PreviewFile describeFile(const std::string& url)
+ {
+     PreviewFile result;
+@@ -233,6 +249,9 @@ PreviewFile describeFile(const std::string& url)
+             result.text = std::move(*text);
+             result.truncated = truncated;
+         }
++    } else if (isMediaType(mime)) {
++        // A guess from the type: the helper says whether it has a moving picture.
++        result.kind = mime.starts_with("video/") ? PreviewFile::Kind::Video : PreviewFile::Kind::Audio;
+     }
+     result.mimeType = mime;
+     return result;
+@@ -299,6 +318,7 @@ PreviewController::~PreviewController()
+ {
+     stopFolderSize();
+     dropPdf();
++    dropMedia();
+ }
+ 
+ void PreviewController::close()
+@@ -315,6 +335,7 @@ void PreviewController::close()
+     m_describe = {};
+     stopFolderSize();
+     dropPdf();
++    dropMedia();
+     m_loading = false;
+     changed.emit();
+     fileChanged.emit();
+@@ -420,6 +441,7 @@ void PreviewController::load()
+ {
+     stopFolderSize();
+     dropPdf();
++    dropMedia();
+     m_cardTimer.stop();
+     m_helperTimer.stop();
+     m_card = false;
+@@ -443,7 +465,9 @@ void PreviewController::load()
+                                                         return;
+                                                     m_file = std::move(file);
+                                                     updateApplication();
+-                                                    if (m_file.kind == PreviewFile::Kind::Pdf)
++                                                    if (m_file.kind == PreviewFile::Kind::Pdf
++                                                        || m_file.kind == PreviewFile::Kind::Video
++                                                        || m_file.kind == PreviewFile::Kind::Audio)
+                                                         awaitHelper();
+                                                     else
+                                                         described();
+@@ -477,8 +501,8 @@ void PreviewController::awaitHelper()
+     m_helperKind = m_file.kind;
+     m_file.kind = PreviewFile::Kind::Generic;
+     m_cardTimer.start();
+-    // Someone holding an arrow key passes this file by: no helper for what
+-    // is gone in a moment. A single step starts it at once.
++    // Someone holding an arrow key passes this file by: no helper, and no
++    // sound, for what is gone in a moment. A single step starts it at once.
+     if (m_hurried)
+         m_helperTimer.start();
+     else
+@@ -489,6 +513,8 @@ void PreviewController::startHelper()
+ {
+     if (m_helperKind == PreviewFile::Kind::Pdf)
+         openPdf();
++    else
++        openMedia();
+ }
+ 
+ // A PDF is read by a helper; one it cannot open becomes a file like any
+@@ -532,6 +558,52 @@ void PreviewController::dropPdf()
+         loop->post([gone] {});
+ }
+ 
++// A video or a sound file is played by a helper, and starts by itself. The
++// item stays loading until the helper knows what the file is; one it cannot
++// play becomes a file like any other with the reason below it.
++void PreviewController::openMedia()
++{
++    m_media = std::make_unique<MediaPlayer>(base::url::toLocalFile(m_file.url).value_or(std::string()), m_volume);
++    m_mediaOpened = m_media->opened.connect([this] {
++        m_file.kind = m_media->hasVideo() ? PreviewFile::Kind::Video : PreviewFile::Kind::Audio;
++        m_file.width = m_media->hasVideo() ? m_media->pictureWidth() : 0;
++        m_file.height = m_media->hasVideo() ? m_media->pictureHeight() : 0;
++        m_file.cover = m_media->hasCover();
++        m_file.duration = m_media->duration();
++        m_file.title = m_media->title();
++        m_file.artist = m_media->artist();
++        m_file.album = m_media->album();
++        described();
++    });
++    m_mediaFailed = m_media->failed.connect([this] {
++        const MediaPlayer::Failure failure = m_media->failure();
++        m_file.kind = PreviewFile::Kind::Generic;
++        m_file.width = m_file.height = 0;
++        m_file.message = failure == MediaPlayer::Failure::Unplayable ? tr("This file could not be played.")
++                                                                     : tr("This file could not be previewed.");
++        dropMedia();
++        if (m_loading)
++            described();
++        else
++            fileChanged.emit();
++    });
++}
++
++// Stops the helper, and with it the sound, now. The player itself may be the
++// caller, so it goes later.
++void PreviewController::dropMedia()
++{
++    m_mediaOpened = {};
++    m_mediaFailed = {};
++    if (!m_media)
++        return;
++    m_volume = m_media->volume();
++    m_media->stop();
++    std::shared_ptr<MediaPlayer> gone(std::move(m_media));
++    if (base::EventLoop* loop = base::EventLoop::current())
++        loop->post([gone] {});
++}
++
+ // The application registry belongs to this thread, not the describing one.
+ bool PreviewController::updateApplication()
+ {
+diff --git a/src/preview/previewcontroller.h b/src/preview/previewcontroller.h
+index 695deaf..b8af2a8 100644
+--- a/src/preview/previewcontroller.h
++++ b/src/preview/previewcontroller.h
+@@ -22,6 +22,7 @@
+ 
+ namespace fm {
+ 
++class MediaPlayer;
+ class PdfDocument;
+ 
+ // One item a source asked to preview, as its snapshot lists them.
+@@ -44,6 +45,8 @@ struct PreviewFile
+         Text,
+         Font,
+         Pdf,
++        Video,
++        Audio,
+     };
+ 
+     std::string url;
+@@ -70,6 +73,14 @@ struct PreviewFile
+     int pageCount = 0;
+     double pageWidth = 0;
+     double pageHeight = 0;
++    // Video and audio: seconds, 0 when unknown, and the file's tags. A
++    // video's pixels are in width and height.
++    double duration = 0;
++    std::string title;
++    std::string artist;
++    std::string album;
++    // Audio: the file brings a cover.
++    bool cover = false;
+     // The "Open with" button's application; a font has Install in its place.
+     std::optional<launcher::Application> application;
+ 
+@@ -88,11 +99,14 @@ public:
+     const std::vector<PreviewItem>& items() const { return m_items; }
+     int currentIndex() const { return m_index; }
+     const PreviewFile& file() const { return m_file; }
+-    // True until the item is described and, for a PDF, its helper has opened it.
++    // True until the item is described and, for a PDF, a video or a sound
++    // file, its helper has opened it.
+     bool isLoading() const { return m_loading; }
+     // While loading: the helper takes long, and file() is to be shown as it
+     // is meanwhile, a file like any other, in place of the one before it.
+     bool showsCard() const { return m_card; }
++    // What plays, while its helper runs; null otherwise.
++    MediaPlayer* media() const { return m_media.get(); }
+     // The PDF shown, while its helper runs; null otherwise.
+     PdfDocument* pdf() const { return m_pdf.get(); }
+     // The requesting window's device pixel ratio; 0 when it gave none.
+@@ -125,6 +139,8 @@ private:
+     void startHelper();
+     void openPdf();
+     void dropPdf();
++    void openMedia();
++    void dropMedia();
+     bool updateApplication();
+     void stopFolderSize();
+     void loadFolderSize(const std::string& path);
+@@ -155,6 +171,11 @@ private:
+     std::unique_ptr<PdfDocument> m_pdf;
+     base::Subscription m_pdfOpened;
+     base::Subscription m_pdfFailed;
++    std::unique_ptr<MediaPlayer> m_media;
++    base::Subscription m_mediaOpened;
++    base::Subscription m_mediaFailed;
++    // The volume the user left, from 0 to 100, for the next file.
++    double m_volume = 100;
+ };
+ 
+ // The description of a file, read now; any thread.
+diff --git a/src/preview/previewwindow.cpp b/src/preview/previewwindow.cpp
+index f5f6652..9c1f5fa 100644
+--- a/src/preview/previewwindow.cpp
++++ b/src/preview/previewwindow.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
+ #include "preview/previewwindow.h"
++#include "preview/mediaview.h"
+ #include "preview/pdfview.h"
+ 
+ #include "base/event_loop.h"
+@@ -648,6 +649,7 @@ public:
+         font = addChild<PreviewFontPage>();
+         pdf = addChild<PreviewPdfView>();
+         pdf->setBottomCornerRadius(ui::Theme::current().windowRadius);
++        media = addChild<PreviewMediaView>();
+         message = addChild<ui::Label>();
+         message->setWrap(true);
+         message->setTextAlignment(ui::Label::TextAlignment::Center);
+@@ -669,13 +671,16 @@ public:
+         const bool textMode = file.kind == PreviewFile::Kind::Text;
+         const bool fontMode = file.kind == PreviewFile::Kind::Font;
+         const bool pdfMode = file.kind == PreviewFile::Kind::Pdf;
+-        m_pageMode = imageMode || textMode || fontMode || pdfMode;
++        const bool mediaMode = file.kind == PreviewFile::Kind::Video || file.kind == PreviewFile::Kind::Audio;
++        m_pageMode = imageMode || textMode || fontMode || pdfMode || mediaMode;
+         card->setVisible(!m_pageMode);
+         image->setVisible(imageMode);
+         text->setVisible(textMode);
+         font->setVisible(fontMode);
+         pdf->setVisible(pdfMode);
+         pdf->setDocument(pdfMode ? m_preview->m_controller.pdf() : nullptr, m_preview->displayRatio());
++        media->setVisible(mediaMode);
++        media->setPlayer(mediaMode ? m_preview->m_controller.media() : nullptr, file, m_preview->displayRatio());
+         if (fontMode)
+             font->setFile(file);
+         else
+@@ -704,6 +709,7 @@ public:
+         image->failed->setText(tr("This image could not be displayed."));
+         text->retranslate();
+         pdf->retranslate();
++        media->retranslate();
+         updateHeader();
+         requestLayout();
+     }
+@@ -716,6 +722,7 @@ public:
+     PreviewTextPage* text;
+     PreviewFontPage* font;
+     PreviewPdfView* pdf;
++    PreviewMediaView* media;
+     ui::Label* message;
+     ui::WindowHeader* header;
+     PreviewHeaderRow* row;
+@@ -741,6 +748,7 @@ protected:
+         text->setGeometry(content);
+         font->setGeometry(content);
+         pdf->setGeometry(content);
++        media->setGeometry(content);
+         header->setGeometry({0, 0, rect.width, kHeaderHeight});
+         preloader->setGeometry({0, 0, 1, 1});
+         if (window())
+@@ -892,6 +900,22 @@ ui::SizeF PreviewWindow::sizeFor(const PreviewFile& file) const
+         return {width, std::clamp(height, kMinimumImageHeight, std::max(kMinimumImageHeight, maximumHeight))
+                                + kHeaderHeight};
+     }
++    if (file.kind == PreviewFile::Kind::Audio) {
++        return {PreviewMediaView::kAudioWidth, kHeaderHeight + PreviewMediaView::kCoverSize
++                                                       + 2 * PreviewMediaView::kAudioMargin
++                                                       + PreviewMediaView::kControlsHeight};
++    }
++    if (file.kind == PreviewFile::Kind::Video && file.width > 0 && file.height > 0) {
++        // A video at its own pixels, shrunk to fit a large share of the screen, over its controls.
++        const double ratio = displayRatio();
++        const double w = file.width / ratio;
++        const double h = file.height / ratio;
++        const double chrome = kHeaderHeight + PreviewMediaView::kControlsHeight;
++        const double scale =
++                std::min({1.0, std::floor(screen.width * 0.75) / w, (std::floor(screen.height * 0.8) - chrome) / h});
++        return {std::max(kMinimumImageWidth, std::round(w * scale)),
++                std::max(kMinimumImageHeight, std::round(h * scale)) + chrome};
++    }
+     if (file.kind != PreviewFile::Kind::Image)
+         return {480, multiple() ? 168.0 : 144.0};
+     if (!file.isImage())
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 0f2cd4d..46a7fcc 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -39,7 +39,7 @@ target_compile_definitions(filemanager-tests PRIVATE
+     FILEMANAGER_DAEMON="$<TARGET_FILE:cutefish-filemanager-daemon>"
+     FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
+     QUICKLOOK_HELPER_DIR="$<TARGET_FILE_DIR:cutefish-quicklook-pdf>")
+-add_dependencies(filemanager-tests cutefish-filemanager-daemon cutefish-quicklook-pdf)
++add_dependencies(filemanager-tests cutefish-filemanager-daemon cutefish-quicklook-pdf cutefish-quicklook-media)
+ add_test(NAME filemanager
+          COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/dbus-session.conf
+                  -- $<TARGET_FILE:filemanager-tests>)
+diff --git a/tests/quicklook_test.cpp b/tests/quicklook_test.cpp
+index 9ee4482..f01006c 100644
+--- a/tests/quicklook_test.cpp
++++ b/tests/quicklook_test.cpp
+@@ -4,6 +4,8 @@
+ #include "testutil.h"
+ 
+ #include "preview/helperprocess.h"
++#include "preview/mediaplayer.h"
++#include "preview/mediaview.h"
+ #include "preview/pdfdocument.h"
+ #include "preview/pdfview.h"
+ #include "preview/previewcontroller.h"
+@@ -81,6 +83,169 @@ std::string pdfWithPages(int pages, int width, int height)
+     return pdfOf(objects);
+ }
+ 
++std::string le(uint32_t value, int bytes)
++{
++    std::string out;
++    for (int i = 0; i < bytes; ++i)
++        out += char(value >> (8 * i) & 0xff);
++    return out;
++}
++
++std::string be(uint32_t value, int bytes)
++{
++    std::string out;
++    for (int i = bytes - 1; i >= 0; --i)
++        out += char(value >> (8 * i) & 0xff);
++    return out;
++}
++
++// A RIFF chunk, padded to an even length.
++std::string chunk(const std::string& id, const std::string& data)
++{
++    return id + le(uint32_t(data.size()), 4) + data + (data.size() % 2 ? std::string(1, '\0') : std::string());
++}
++
++// Silence: 16 bits, one channel, 8000 samples a second, with its title and artist.
++std::string wavOf(double seconds, const std::string& title = {}, const std::string& artist = {})
++{
++    const uint32_t rate = 8000;
++    const std::string samples(size_t(seconds * rate) * 2, '\0');
++    std::string body = "WAVE" + chunk("fmt ", le(1, 2) + le(1, 2) + le(rate, 4) + le(rate * 2, 4) + le(2, 2) + le(16, 2));
++    if (!title.empty())
++        body += chunk("LIST", "INFO" + chunk("INAM", title + '\0') + chunk("IART", artist + '\0'));
++    body += chunk("data", samples);
++    return "RIFF" + le(uint32_t(body.size()), 4) + body;
++}
++
++// Uncompressed pictures as YUV4MPEG2: no encoder is needed to write it, and
++// FFmpeg knows it by its first bytes whatever the name says.
++std::string videoOf(int width, int height, int frames, int perSecond = 25)
++{
++    std::string out = "YUV4MPEG2 W" + std::to_string(width) + " H" + std::to_string(height) + " F"
++            + std::to_string(perSecond) + ":1 Ip A1:1 C420jpeg\n";
++    for (int i = 0; i < frames; ++i) {
++        out += "FRAME\n";
++        // A grey that grows lighter, and no colour.
++        out += std::string(size_t(width) * size_t(height), char(40 + i % 160));
++        out += std::string(size_t(width / 2) * size_t(height / 2) * 2, char(128));
++    }
++    return out;
++}
++
++// An atom of a QuickTime file.
++std::string atom(const std::string& type, const std::string& data)
++{
++    return be(uint32_t(8 + data.size()), 4) + type + data;
++}
++
++// Uncompressed pictures in a QuickTime file, ten a second, whose track says
++// to turn them a quarter clockwise, as a phone held upright writes it. Each
++// is red on its left half and blue on its right: shown as meant, red is on top.
++std::string uprightMovie(int width, int height, int frames)
++{
++    std::string picture;
++    for (int y = 0; y < height; ++y) {
++        for (int x = 0; x < width; ++x)
++            picture += x < width / 2 ? std::string("\xff\x00\x00", 3) : std::string("\x00\x00\xff", 3);
++    }
++    std::string pictures;
++    for (int i = 0; i < frames; ++i)
++        pictures += picture;
++    const uint32_t count = uint32_t(frames);
++    const std::string none(4, '\0');
++    const std::string one = be(0x10000, 4);
++    const std::string unit = be(0x40000000, 4);
++    const std::string identity = one + none + none + none + one + none + none + none + unit;
++    // x' = height - y, y' = x.
++    const std::string quarter =
++            none + one + none + be(0xffff0000u, 4) + none + none + be(uint32_t(height) << 16, 4) + none + unit;
++
++    const std::string type = atom("ftyp", "qt  " + none + "qt  ");
++    const uint32_t first = uint32_t(type.size() + 8);
++    const std::string movie = atom("mvhd", none + none + none + be(10, 4) + be(count, 4) + one + be(0x100, 2)
++                                                   + std::string(10, '\0') + identity + std::string(24, '\0')
++                                                   + be(2, 4));
++    const std::string track = atom("tkhd", be(7, 4) + none + none + be(1, 4) + none + be(count, 4)
++                                                   + std::string(8, '\0') + std::string(8, '\0') + quarter
++                                                   + be(uint32_t(width) << 16, 4) + be(uint32_t(height) << 16, 4));
++    const std::string media = atom("mdhd", none + none + none + be(10, 4) + be(count, 4) + be(0, 2) + be(0, 2));
++    const std::string handler = atom("hdlr", none + "mhlr" + "vide" + none + none + none + std::string(1, '\0'));
++    const std::string video = atom("vmhd", be(1, 4) + std::string(8, '\0'));
++    const std::string data = atom("dinf", atom("dref", none + be(1, 4) + atom("url ", be(1, 4))));
++    const std::string entry =
++            atom("raw ", std::string(6, '\0') + be(1, 2) + std::string(16, '\0') + be(uint32_t(width), 2)
++                                 + be(uint32_t(height), 2) + be(0x480000, 4) + be(0x480000, 4) + none + be(1, 2)
++                                 + std::string(32, '\0') + be(24, 2) + be(0xffff, 2));
++    const std::string table = atom("stsd", none + be(1, 4) + entry) + atom("stts", none + be(1, 4) + be(count, 4) + be(1, 4))
++            + atom("stsc", none + be(1, 4) + be(1, 4) + be(count, 4) + be(1, 4))
++            + atom("stsz", none + be(uint32_t(picture.size()), 4) + be(count, 4))
++            + atom("stco", none + be(1, 4) + be(first, 4));
++    return type + atom("mdat", pictures)
++            + atom("moov", movie + atom("trak", track + atom("mdia", media + handler
++                                                                             + atom("minf", video + data
++                                                                                                    + atom("stbl", table)))));
++}
++
++uint32_t crc32Of(const std::string& data)
++{
++    uint32_t crc = 0xffffffffu;
++    for (const unsigned char c : data) {
++        crc ^= c;
++        for (int k = 0; k < 8; ++k)
++            crc = crc & 1 ? 0xedb88320u ^ (crc >> 1) : crc >> 1;
++    }
++    return ~crc;
++}
++
++// A red PNG of size x size pixels, its data stored without compression.
++std::string pngOf(int size)
++{
++    const auto part = [](const std::string& type, const std::string& data) {
++        return be(uint32_t(data.size()), 4) + type + data + be(crc32Of(type + data), 4);
++    };
++    std::string rows;
++    for (int y = 0; y < size; ++y) {
++        rows += '\0';
++        for (int x = 0; x < size; ++x)
++            rows += std::string("\xff\x00\x00", 3);
++    }
++    uint32_t a = 1;
++    uint32_t b = 0;
++    for (const unsigned char c : rows) {
++        a = (a + c) % 65521;
++        b = (b + a) % 65521;
++    }
++    const std::string deflated = std::string("\x78\x01\x01", 3) + le(uint32_t(rows.size()), 2)
++            + le(uint32_t(~rows.size()) & 0xffff, 2) + rows + be(b << 16 | a, 4);
++    return std::string("\x89PNG\r\n\x1a\n", 8)
++            + part("IHDR", be(uint32_t(size), 4) + be(uint32_t(size), 4) + std::string("\x08\x02\x00\x00\x00", 5))
++            + part("IDAT", deflated) + part("IEND", {});
++}
++
++// Silence as AIFF with an ID3 tag: a title, an artist and a cover.
++std::string aiffWithCover(double seconds, const std::string& title, const std::string& artist)
++{
++    const uint32_t rate = 8000;
++    const uint32_t frames = uint32_t(seconds * rate);
++    const auto part = [](const std::string& id, const std::string& data) {
++        return id + be(uint32_t(data.size()), 4) + data + (data.size() % 2 ? std::string(1, '\0') : std::string());
++    };
++    const auto frame = [](const std::string& id, const std::string& data) {
++        return id + be(uint32_t(data.size()), 4) + std::string(2, '\0') + data;
++    };
++    const std::string tags = frame("TIT2", '\0' + title) + frame("TPE1", '\0' + artist)
++            + frame("APIC", std::string("\0image/png\0\x03\0", 13) + pngOf(8));
++    std::string size;
++    for (int shift = 21; shift >= 0; shift -= 7)
++        size += char(tags.size() >> shift & 0x7f);
++    const std::string id3 = std::string("ID3\x03\x00\x00", 6) + size + tags;
++    // 8000 as an 80-bit extended number.
++    const std::string extended("\x40\x0b\xfa\x00\x00\x00\x00\x00\x00\x00", 10);
++    const std::string body = "AIFF" + part("COMM", be(1, 2) + be(frames, 4) + be(16, 2) + extended)
++            + part("SSND", be(0, 4) + be(0, 4) + std::string(size_t(frames) * 2, '\0')) + part("ID3 ", id3);
++    return "FORM" + be(uint32_t(body.size()), 4) + body;
++}
++
+ fm::PreviewItem item(const std::string& path)
+ {
+     return {base::url::fromLocalFile(path), std::filesystem::path(path).filename().string(), {}, {}};
+@@ -127,11 +292,22 @@ bool red(ui::Color colour)
+     return colour.r > 200 && colour.g < 60 && colour.b < 60;
+ }
+ 
++bool blue(ui::Color colour)
++{
++    return colour.b > 200 && colour.r < 60 && colour.g < 60;
++}
++
+ bool white(ui::Color colour)
+ {
+     return colour.r > 240 && colour.g > 240 && colour.b > 240;
+ }
+ 
++// Neither black nor white, and no colour.
++bool grey(ui::Color colour)
++{
++    return std::abs(colour.r - colour.g) < 12 && std::abs(colour.g - colour.b) < 12 && colour.r > 15 && colour.r < 240;
++}
++
+ // A helper of the given name that is a shell script, in a directory of its own.
+ void writeHelper(const TemporaryDir& directory, const std::string& name, const std::string& script)
+ {
+@@ -157,7 +333,12 @@ T* find(ui::View* view)
+ class QuickLookTest : public ::testing::Test
+ {
+ protected:
+-    void SetUp() override { fm::setPreviewHelperDirectory(QUICKLOOK_HELPER_DIR); }
++    void SetUp() override
++    {
++        fm::setPreviewHelperDirectory(QUICKLOOK_HELPER_DIR);
++        // No sound card here: mpv keeps time without one.
++        ::setenv("CUTEFISH_QUICKLOOK_AO", "null", 1);
++    }
+     void TearDown() override
+     {
+         fm::setPreviewHelperDirectory(QUICKLOOK_HELPER_DIR);
+@@ -594,3 +775,381 @@ TEST_F(QuickLookTest, AFileWhoseHelperTakesLongDoesNotLeaveTheOneBeforeInTheWind
+     EXPECT_EQ(find<fm::PreviewPdfView>(preview.window()->contentView()), nullptr);
+     controller.close();
+ }
++
++TEST_F(QuickLookTest, VideoAndSoundAreToldFromTheType)
++{
++    EXPECT_EQ(fm::describeFile(base::url::fromLocalFile(write("song.wav", wavOf(1)))).kind, PreviewFile::Kind::Audio);
++    EXPECT_EQ(fm::describeFile(base::url::fromLocalFile(write("song.mp3", "no music\n"))).kind,
++              PreviewFile::Kind::Audio);
++    EXPECT_EQ(fm::describeFile(base::url::fromLocalFile(write("clip.mp4", videoOf(16, 16, 1)))).kind,
++              PreviewFile::Kind::Video);
++    // A playlist names other files and servers: it is shown as the text it is.
++    EXPECT_EQ(fm::describeFile(base::url::fromLocalFile(write("list.m3u", "#EXTM3U\nhttp://example.invalid/a.mp3\n")))
++                      .kind,
++              PreviewFile::Kind::Text);
++}
++
++TEST_F(QuickLookTest, PlaybackTimesAreMinutesAndSeconds)
++{
++    EXPECT_EQ(fm::formatPlaybackTime(0), "0:00");
++    EXPECT_EQ(fm::formatPlaybackTime(65.9), "1:05");
++    EXPECT_EQ(fm::formatPlaybackTime(3723), "1:02:03");
++    EXPECT_EQ(fm::formatPlaybackTime(-1), "0:00");
++}
++
++TEST_F(QuickLookTest, ASoundFilePlaysByItselfAndFollowsItsControls)
++{
++    fm::PreviewController controller;
++    ASSERT_TRUE(present(controller, {write("song.wav", wavOf(3, "Song", "Singer"))}));
++    const PreviewFile& file = controller.file();
++    ASSERT_EQ(file.kind, PreviewFile::Kind::Audio) << file.message;
++    EXPECT_EQ(file.title, "Song");
++    EXPECT_EQ(file.artist, "Singer");
++    EXPECT_FALSE(file.cover);
++    EXPECT_NEAR(file.duration, 3, 0.1);
++
++    fm::MediaPlayer* player = controller.media();
++    ASSERT_NE(player, nullptr);
++    EXPECT_FALSE(player->hasVideo());
++    // Nobody pressed play.
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return player->position() > 0.2; }, 20000));
++    EXPECT_FALSE(player->isPaused());
++
++    player->setPaused(true);
++    EXPECT_TRUE(player->isPaused());
++    fmtest::runFor(s_app->loop(), 500);
++    const double held = player->position();
++    fmtest::runFor(s_app->loop(), 500);
++    EXPECT_TRUE(player->isPaused());
++    EXPECT_NEAR(player->position(), held, 0.05);
++
++    player->seek(2.5);
++    fmtest::runFor(s_app->loop(), 500);
++    // To the packet, and less what the sound output still holds.
++    EXPECT_NEAR(player->position(), 2.5, 0.3);
++
++    // At its end it stays, paused; play starts over.
++    player->setPaused(false);
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return player->hasEnded() && player->isPaused(); }, 20000));
++    EXPECT_TRUE(running(player->helper()));
++    player->setPaused(false);
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return !player->hasEnded() && player->position() < 1.5; },
++                                 20000));
++    controller.close();
++}
++
++TEST_F(QuickLookTest, AVideoComesAsPicturesOfTheSizeAskedFor)
++{
++    fm::PreviewController controller;
++    ASSERT_TRUE(present(controller, {write("clip.mp4", videoOf(64, 48, 100))}));
++    const PreviewFile& file = controller.file();
++    ASSERT_EQ(file.kind, PreviewFile::Kind::Video) << file.message;
++    EXPECT_EQ(file.width, 64);
++    EXPECT_EQ(file.height, 48);
++
++    fm::MediaPlayer* player = controller.media();
++    ASSERT_NE(player, nullptr);
++    EXPECT_TRUE(player->hasVideo());
++    EXPECT_TRUE(player->picture().isNull());
++    int pictures = 0;
++    const base::Subscription subscription = player->pictureChanged.connect([&] { ++pictures; });
++    player->setPictureSize(32, 24);
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return pictures == 1; }, 20000));
++    EXPECT_EQ(player->picture().width(), 32);
++    EXPECT_EQ(player->picture().height(), 24);
++    // No more come than are shown.
++    fmtest::runFor(s_app->loop(), 300);
++    EXPECT_EQ(pictures, 1);
++    player->pictureShown();
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return pictures == 2; }, 20000));
++
++    // Another size, as when the window moves to another screen.
++    player->setPictureSize(64, 48);
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return player->picture().width() == 64; }, 20000));
++    EXPECT_EQ(player->picture().height(), 48);
++    controller.close();
++}
++
++TEST_F(QuickLookTest, ASoundFileBringsItsCover)
++{
++    fm::PreviewController controller;
++    ASSERT_TRUE(present(controller, {write("song.aiff", aiffWithCover(2, "Cover Song", "Painter"))}));
++    const PreviewFile& file = controller.file();
++    ASSERT_EQ(file.kind, PreviewFile::Kind::Audio) << file.message;
++    EXPECT_EQ(file.title, "Cover Song");
++    EXPECT_EQ(file.artist, "Painter");
++    EXPECT_TRUE(file.cover);
++
++    fm::MediaPlayer* player = controller.media();
++    ASSERT_NE(player, nullptr);
++    EXPECT_FALSE(player->hasVideo());
++    EXPECT_EQ(player->pictureWidth(), 8);
++    EXPECT_EQ(player->pictureHeight(), 8);
++    player->setPictureSize(8, 8);
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return !player->picture().isNull(); }, 20000));
++    EXPECT_EQ(player->picture().width(), 8);
++    controller.close();
++}
++
++TEST_F(QuickLookTest, WhatCannotBePlayedShowsTheGenericViewWithTheReason)
++{
++    for (const char* name : {"song.mp3", "clip.mp4", "clip.mkv"}) {
++        fm::PreviewController controller;
++        ASSERT_TRUE(present(controller, {write(name, "Neither music nor pictures, only these words.\n")})) << name;
++        EXPECT_EQ(controller.file().kind, PreviewFile::Kind::Generic) << name;
++        EXPECT_EQ(controller.file().message, "This file could not be played.") << name;
++        EXPECT_EQ(controller.file().name, name);
++        EXPECT_EQ(controller.media(), nullptr);
++        controller.close();
++    }
++}
++
++TEST_F(QuickLookTest, AMediaHelperThatFailsLeavesTheGenericView)
++{
++    const std::string path = write("song.wav", wavOf(1));
++    const char* scripts[] = {
++        "kill -SEGV $$\n",
++        "exit 0\n",
++        "echo 'this is no message' >&3\nexec sleep 30\n",
++        // A picture larger than any, and a picture and a cover at once.
++        "echo '{\"event\":\"loaded\",\"video\":true,\"cover\":false,\"width\":999999,\"height\":48}' >&3\nexec sleep 30\n",
++        "echo '{\"event\":\"loaded\",\"video\":true,\"cover\":true,\"width\":64,\"height\":48}' >&3\nexec sleep 30\n",
++    };
++    for (const char* script : scripts) {
++        TemporaryDir helpers;
++        writeHelper(helpers, "cutefish-quicklook-media", script);
++        fm::setPreviewHelperDirectory(helpers.path());
++        fm::PreviewController controller;
++        ASSERT_TRUE(present(controller, {path})) << script;
++        EXPECT_EQ(controller.file().kind, PreviewFile::Kind::Generic) << script;
++        EXPECT_EQ(controller.file().message, "This file could not be previewed.") << script;
++        EXPECT_EQ(controller.media(), nullptr);
++        controller.close();
++    }
++
++    // Opens as a video would, then sends pictures nobody gave it the memory
++    // for, or dies: the page becomes the card.
++    const char* later[] = {
++        "echo '{\"event\":\"loaded\",\"video\":true,\"cover\":false,\"width\":64,\"height\":48}' >&3\n"
++        "echo '{\"event\":\"frame\",\"buffer\":0}' >&3\nexec sleep 30\n",
++        "echo '{\"event\":\"loaded\",\"video\":true,\"cover\":false,\"width\":64,\"height\":48}' >&3\n"
++        "sleep 1\nkill -SEGV $$\n",
++    };
++    for (const char* script : later) {
++        TemporaryDir helpers;
++        writeHelper(helpers, "cutefish-quicklook-media", script);
++        fm::setPreviewHelperDirectory(helpers.path());
++        fm::PreviewController controller;
++        ASSERT_TRUE(present(controller, {path})) << script;
++        ASSERT_TRUE(fmtest::runUntil(s_app->loop(),
++                                     [&] { return controller.file().kind == PreviewFile::Kind::Generic; }, 20000))
++                << script;
++        EXPECT_EQ(controller.file().message, "This file could not be previewed.") << script;
++        EXPECT_EQ(controller.media(), nullptr);
++        controller.close();
++    }
++}
++
++TEST_F(QuickLookTest, MovingOnAndClosingStopPlaybackAtOnce)
++{
++    fm::PreviewController controller;
++    ASSERT_TRUE(present(controller, {write("one.wav", wavOf(30)), write("clip.mp4", videoOf(64, 48, 250)),
++                                     write("two.wav", wavOf(30)), write("notes.txt", "Words.\n")}));
++    fm::MediaPlayer* player = controller.media();
++    ASSERT_NE(player, nullptr);
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return player->position() > 0.2; }, 20000));
++    const pid_t first = player->helper();
++    ASSERT_TRUE(running(first));
++    player->setVolume(40);
++
++    // The next file while the first plays: its helper is gone before step() returns.
++    controller.step(1);
++    EXPECT_TRUE(gone(first));
++    EXPECT_EQ(controller.media(), nullptr);
++    ASSERT_TRUE(loaded(controller));
++    ASSERT_EQ(controller.file().kind, PreviewFile::Kind::Video) << controller.file().message;
++    player = controller.media();
++    ASSERT_NE(player, nullptr);
++    // The volume stays what the user set.
++    EXPECT_DOUBLE_EQ(player->volume(), 40);
++    const pid_t second = player->helper();
++    ASSERT_TRUE(running(second));
++    EXPECT_NE(second, first);
++
++    // On, and on again while that one's helper has only just started.
++    controller.step(1);
++    EXPECT_TRUE(gone(second));
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return controller.media() != nullptr; }, 20000));
++    const pid_t third = controller.media()->helper();
++    ASSERT_TRUE(running(third));
++    controller.step(1);
++    EXPECT_TRUE(gone(third));
++    ASSERT_TRUE(loaded(controller));
++    EXPECT_EQ(controller.file().kind, PreviewFile::Kind::Text);
++    EXPECT_EQ(controller.media(), nullptr);
++
++    controller.step(-1);
++    ASSERT_TRUE(loaded(controller));
++    ASSERT_NE(controller.media(), nullptr);
++    const pid_t fourth = controller.media()->helper();
++    ASSERT_TRUE(running(fourth));
++    controller.close();
++    EXPECT_TRUE(gone(fourth));
++    EXPECT_EQ(controller.media(), nullptr);
++}
++
++TEST_F(QuickLookTest, AVideoFilmedUprightIsShownUpright)
++{
++    fm::PreviewController controller;
++    fm::PreviewWindow preview(controller);
++    ASSERT_TRUE(present(controller, {write("upright.mov", uprightMovie(320, 160, 10))}));
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return preview.isShown(); }));
++    const PreviewFile& file = controller.file();
++    ASSERT_EQ(file.kind, PreviewFile::Kind::Video) << file.message;
++    // The size is the one it is shown at, not the one it is stored at.
++    EXPECT_EQ(file.width, 160);
++    EXPECT_EQ(file.height, 320);
++    preview.window()->grab();
++
++    fm::PreviewMediaView* view = find<fm::PreviewMediaView>(preview.window()->contentView());
++    ASSERT_NE(view, nullptr);
++    fm::MediaPlayer* player = controller.media();
++    ASSERT_NE(player, nullptr);
++    for (int i = 0; i < 300 && player->picture().isNull(); ++i) {
++        fmtest::runFor(s_app->loop(), 20);
++        preview.window()->grab();
++    }
++    ASSERT_FALSE(player->picture().isNull());
++    EXPECT_EQ(player->picture().height(), 2 * player->picture().width());
++    // Fitted into the window, taller than wide: red above, blue below.
++    const ui::RectF area = view->pictureRect();
++    const double scale = std::min(area.width / 160, area.height / 320);
++    const double middle = area.x + area.width / 2;
++    const double top = area.y + (area.height - 320 * scale) / 2;
++    const ui::Color upper = colourAt(preview.window(), view, {middle, top + 80 * scale});
++    const ui::Color lower = colourAt(preview.window(), view, {middle, top + 240 * scale});
++    EXPECT_TRUE(red(upper)) << int(upper.r) << ' ' << int(upper.g) << ' ' << int(upper.b);
++    EXPECT_TRUE(blue(lower)) << int(lower.r) << ' ' << int(lower.g) << ' ' << int(lower.b);
++    controller.close();
++}
++
++TEST_F(QuickLookTest, HoldingAnArrowKeyStartsNoHelperForWhatIsPassedBy)
++{
++    fm::PreviewController controller;
++    ASSERT_TRUE(present(controller, {write("one.wav", wavOf(30)), write("two.wav", wavOf(30)),
++                                     write("three.wav", wavOf(30)), write("four.wav", wavOf(30))}));
++    ASSERT_NE(controller.media(), nullptr);
++    const pid_t first = controller.media()->helper();
++
++    // Two files on in no time: what was playing stops, and nothing starts yet.
++    controller.step(1);
++    controller.step(1);
++    EXPECT_TRUE(gone(first));
++    fmtest::runFor(s_app->loop(), 100);
++    EXPECT_EQ(controller.media(), nullptr);
++    EXPECT_TRUE(controller.isLoading());
++    controller.step(1);
++    fmtest::runFor(s_app->loop(), 100);
++    EXPECT_EQ(controller.media(), nullptr);
++    // Where the key is let go, the file plays.
++    ASSERT_TRUE(loaded(controller));
++    EXPECT_EQ(controller.currentIndex(), 3);
++    ASSERT_EQ(controller.file().kind, PreviewFile::Kind::Audio) << controller.file().message;
++    ASSERT_NE(controller.media(), nullptr);
++    EXPECT_TRUE(running(controller.media()->helper()));
++    controller.close();
++}
++
++TEST_F(QuickLookTest, TheVideoWindowSuitsThePictureOverItsControls)
++{
++    fm::PreviewController controller;
++    fm::PreviewWindow preview(controller);
++    ASSERT_TRUE(present(controller, {write("clip.mp4", videoOf(480, 270, 40, 5)), write("notes.txt", "Words.\n")}));
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return preview.isShown(); }));
++    ASSERT_EQ(controller.file().kind, PreviewFile::Kind::Video) << controller.file().message;
++    preview.window()->grab();
++
++    fm::PreviewMediaView* view = find<fm::PreviewMediaView>(preview.window()->contentView());
++    ASSERT_NE(view, nullptr);
++    const ui::SizeF window = preview.window()->size();
++    EXPECT_DOUBLE_EQ(window.width, 480);
++    EXPECT_DOUBLE_EQ(window.height, 40 + 270 + fm::PreviewMediaView::kControlsHeight);
++    EXPECT_EQ(view->pictureRect(), (ui::RectF {0, 0, 480, 270}));
++    EXPECT_FALSE(view->timeText().empty());
++
++    // Each picture comes once the one before was painted.
++    fm::MediaPlayer* player = controller.media();
++    ASSERT_NE(player, nullptr);
++    int pictures = 0;
++    const base::Subscription subscription = player->pictureChanged.connect([&] { ++pictures; });
++    for (int i = 0; i < 300 && pictures < 3; ++i) {
++        fmtest::runFor(s_app->loop(), 20);
++        preview.window()->grab();
++    }
++    EXPECT_GE(pictures, 3);
++    EXPECT_EQ(player->picture().width(), 480);
++    EXPECT_EQ(player->picture().height(), 270);
++    // The film's grey from edge to edge, over the controls.
++    const ui::RectF area = view->pictureRect();
++    const ui::Color middle = colourAt(preview.window(), view, {area.x + area.width / 2, area.y + area.height / 2});
++    EXPECT_TRUE(grey(middle)) << int(middle.r) << ' ' << int(middle.g) << ' ' << int(middle.b);
++    EXPECT_TRUE(grey(colourAt(preview.window(), view, {area.x + 3, area.y + 3})));
++    EXPECT_TRUE(grey(colourAt(preview.window(), view, {area.x + area.width - 4, area.y + area.height - 4})));
++
++    EXPECT_FALSE(player->isPaused());
++    view->togglePlayback();
++    EXPECT_TRUE(player->isPaused());
++
++    // The arrow key moves on with the preview open, and the video is gone.
++    const pid_t helper = player->helper();
++    preview.sendKey(ui::key::Right, ui::NoModifier);
++    EXPECT_TRUE(gone(helper));
++    ASSERT_TRUE(loaded(controller));
++    EXPECT_TRUE(preview.isShown());
++    preview.window()->grab();
++    EXPECT_EQ(find<fm::PreviewMediaView>(preview.window()->contentView()), nullptr);
++
++    // Back, and Escape closes it while it plays.
++    preview.sendKey(ui::key::Left, ui::NoModifier);
++    ASSERT_TRUE(loaded(controller));
++    ASSERT_NE(controller.media(), nullptr);
++    const pid_t again = controller.media()->helper();
++    ASSERT_TRUE(running(again));
++    preview.sendKey(ui::key::Escape, ui::NoModifier);
++    EXPECT_TRUE(gone(again));
++    EXPECT_FALSE(controller.isVisible());
++}
++
++TEST_F(QuickLookTest, TheSoundWindowNamesTheSongBesideItsCover)
++{
++    fm::PreviewController controller;
++    fm::PreviewWindow preview(controller);
++    ASSERT_TRUE(present(controller, {write("song.aiff", aiffWithCover(5, "Cover Song", "Painter"))}));
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return preview.isShown(); }));
++    ASSERT_EQ(controller.file().kind, PreviewFile::Kind::Audio) << controller.file().message;
++    preview.window()->grab();
++
++    fm::PreviewMediaView* view = find<fm::PreviewMediaView>(preview.window()->contentView());
++    ASSERT_NE(view, nullptr);
++    EXPECT_EQ(view->titleText(), "Cover Song");
++    EXPECT_EQ(view->detailText(), "Painter");
++    const ui::SizeF window = preview.window()->size();
++    EXPECT_DOUBLE_EQ(window.width, fm::PreviewMediaView::kAudioWidth);
++    EXPECT_DOUBLE_EQ(window.height, 40 + fm::PreviewMediaView::kCoverSize + 2 * fm::PreviewMediaView::kAudioMargin
++                                            + fm::PreviewMediaView::kControlsHeight);
++    EXPECT_DOUBLE_EQ(view->pictureRect().width, fm::PreviewMediaView::kCoverSize);
++
++    fm::MediaPlayer* player = controller.media();
++    ASSERT_NE(player, nullptr);
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return !player->picture().isNull(); }, 20000));
++    // The cover is the red picture the file brings.
++    const ui::RectF cover = view->pictureRect();
++    EXPECT_TRUE(red(colourAt(preview.window(), view, {cover.x + cover.width / 2, cover.y + cover.height / 2})));
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return view->timeText().ends_with(" / 0:05"); }, 20000));
++
++    // Space closes the preview and the song with it.
++    const pid_t helper = player->helper();
++    preview.sendKey(ui::key::Space, ui::NoModifier);
++    EXPECT_TRUE(gone(helper));
++    EXPECT_FALSE(controller.isVisible());
++}
