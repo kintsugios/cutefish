@@ -1,0 +1,35 @@
+Settings show printers and scanners
+
+The page reads CUPS through libcups, changes it through cups-pk-helper and lists
+scanners with scanimage of sane-utils. Linux Mint installs all of them, and the
+programs it opens for the rest, by itself.
+
+diff --git a/debian/settings/debian/control b/debian/settings/debian/control
+index 7c315b7..62446bb 100644
+--- a/debian/settings/debian/control
++++ b/debian/settings/debian/control
+@@ -8,6 +8,7 @@ Build-Depends: cmake,
+                cutefish-framework,
+                libicu-dev,
+                libcrypt-dev,
++               libcups2-dev,
+                libexpat1-dev,
+                libfontconfig-dev,
+                libpipewire-0.3-dev,
+@@ -25,8 +26,16 @@ Depends: power-profiles-daemon,
+          cutefish-toolkit,
+          cutefish-framework,
+          cutefish-wallpapers,
++         cups-pk-helper,
++         sane-utils,
+          ${misc:Depends},
+          ${shlibs:Depends}
++Recommends: avahi-daemon,
++            cups,
++            ipp-usb,
++            sane-airscan,
++            simple-scan,
++            system-config-printer
+ Description: system settings for the Cutefish desktop
+  Configure displays, sound, network connections, appearance and other
+  desktop preferences.
