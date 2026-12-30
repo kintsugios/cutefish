@@ -1,0 +1,12 @@
+diff --git a/debian/cutefish-compositor/debian/control b/debian/cutefish-compositor/debian/control
+index 0b3bf82..7f912e3 100644
+--- a/debian/cutefish-compositor/debian/control
++++ b/debian/cutefish-compositor/debian/control
+@@ -38,6 +38,7 @@ Package: cutefish-compositor
+ Architecture: any
+ Depends: cutefish-toolkit,
+          cutefish-framework,
++         plocate,
+          ${misc:Depends},
+          ${shlibs:Depends}
+ Recommends: appmenu-gtk3-module,

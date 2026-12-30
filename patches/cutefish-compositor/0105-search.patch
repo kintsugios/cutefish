@@ -1,0 +1,3025 @@
+diff --git a/po/de.po b/po/de.po
+index d0f03e3..2ed9762 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -761,3 +761,83 @@ msgstr "Bildschirm, ein Fenster oder einen ausgewählten Bereich aufnehmen oder
+ #: data/cutefish-screenshot.desktop
+ msgid "screenshot;screen recording;capture;record;"
+ msgstr "Bildschirmfoto;Screenshot;Bildschirmaufnahme;aufnehmen;aufzeichnen;"
++
++#: src/shell/search/search_panel.cpp
++msgid "Top Hit"
++msgstr "Top-Treffer"
++
++#: src/shell/search/search_panel.cpp
++msgid "Applications"
++msgstr "Programme"
++
++#: src/shell/search/search_panel.cpp
++msgid "System Settings"
++msgstr "Systemeinstellungen"
++
++#: src/shell/search/search_panel.cpp
++msgid "Commands"
++msgstr "Befehle"
++
++#: src/shell/search/search_panel.cpp
++msgid "Files & Folders"
++msgstr "Dateien & Ordner"
++
++#: src/shell/search/search_sources.cpp
++msgid "lock, screen, password"
++msgstr "sperren, Bildschirm, Passwort"
++
++#: src/shell/search/search_sources.cpp
++msgid "log out, sign out, session"
++msgstr "abmelden, ausloggen, Sitzung"
++
++#: src/shell/search/search_sources.cpp
++msgid "sleep, suspend, standby"
++msgstr "Ruhezustand, Bereitschaft, Standby, schlafen"
++
++#: src/shell/search/search_sources.cpp
++msgid "restart, reboot"
++msgstr "Neustart, neu starten"
++
++#: src/shell/search/search_sources.cpp
++msgid "shut down, power off, turn off"
++msgstr "ausschalten, herunterfahren"
++
++#: src/shell/search/search_sources.cpp
++msgid "trash, bin, deleted files"
++msgstr "Papierkorb, Müll, gelöschte Dateien"
++
++#: src/shell/search/search_calculator.cpp
++msgid "Length"
++msgstr "Länge"
++
++#: src/shell/search/search_calculator.cpp
++msgid "Weight"
++msgstr "Gewicht"
++
++#: src/shell/search/search_calculator.cpp
++msgid "Volume"
++msgstr "Volumen"
++
++#: src/shell/search/search_calculator.cpp
++msgid "Area"
++msgstr "Fläche"
++
++#: src/shell/search/search_calculator.cpp
++msgid "Time"
++msgstr "Zeit"
++
++#: src/shell/search/search_calculator.cpp
++msgid "Speed"
++msgstr "Geschwindigkeit"
++
++#: src/shell/search/search_calculator.cpp
++msgid "Data Size"
++msgstr "Datenmenge"
++
++#: src/shell/search/search_calculator.cpp
++msgid "Energy"
++msgstr "Energie"
++
++#: src/shell/search/search_calculator.cpp
++msgid "Temperature"
++msgstr "Temperatur"
+diff --git a/src/accelerators/accelerator_actions.cpp b/src/accelerators/accelerator_actions.cpp
+index 79ecebe..0455ece 100644
+--- a/src/accelerators/accelerator_actions.cpp
++++ b/src/accelerators/accelerator_actions.cpp
+@@ -15,7 +15,7 @@ namespace cutefish::accelerators {
+ 
+ namespace {
+ 
+-constexpr std::array<std::pair<AcceleratorAction, const char *>, 51> kActionNames = {{
++constexpr std::array<std::pair<AcceleratorAction, const char *>, 52> kActionNames = {{
+         {AcceleratorAction::ToggleAppList, "toggle-app-list"},
+         {AcceleratorAction::LockScreen, "lock-screen"},
+         {AcceleratorAction::CycleForwardMru, "cycle-forward-mru"},
+@@ -55,6 +55,7 @@ constexpr std::array<std::pair<AcceleratorAction, const char *>, 51> kActionName
+         {AcceleratorAction::StartCaptureMode, "start-capture-mode"},
+         {AcceleratorAction::StopScreenRecording, "stop-screen-recording"},
+         {AcceleratorAction::ToggleClipboardHistory, "toggle-clipboard-history"},
++        {AcceleratorAction::ToggleSearch, "toggle-search"},
+         {AcceleratorAction::MediaPlayPause, "media-play-pause"},
+         {AcceleratorAction::MediaPause, "media-pause"},
+         {AcceleratorAction::MediaPrevious, "media-previous"},
+diff --git a/src/accelerators/accelerator_actions.h b/src/accelerators/accelerator_actions.h
+index 58faf92..6e82c00 100644
+--- a/src/accelerators/accelerator_actions.h
++++ b/src/accelerators/accelerator_actions.h
+@@ -61,6 +61,7 @@ enum class AcceleratorAction : uint32_t {
+     StopScreenRecording,
+ 
+     ToggleClipboardHistory,
++    ToggleSearch,
+ 
+     MediaPlayPause,
+     MediaPause,
+diff --git a/src/accelerators/accelerator_commands.cpp b/src/accelerators/accelerator_commands.cpp
+index 08f2d99..7edee4a 100644
+--- a/src/accelerators/accelerator_commands.cpp
++++ b/src/accelerators/accelerator_commands.cpp
+@@ -248,6 +248,11 @@ void toggleClipboardHistory(const CommandContext &context)
+     context.delegate->toggleClipboardHistory();
+ }
+ 
++void toggleSearch(const CommandContext &context)
++{
++    context.delegate->toggleSearch();
++}
++
+ void mediaPlayPause(const CommandContext &context)
+ {
+     context.delegate->mediaPlayPause();
+diff --git a/src/accelerators/accelerator_commands.h b/src/accelerators/accelerator_commands.h
+index 3003de9..d93b185 100644
+--- a/src/accelerators/accelerator_commands.h
++++ b/src/accelerators/accelerator_commands.h
+@@ -74,6 +74,7 @@ void takePartialScreenshot(const CommandContext &context, bool toClipboard);
+ void startCaptureMode(const CommandContext &context);
+ void stopScreenRecording(const CommandContext &context);
+ void toggleClipboardHistory(const CommandContext &context);
++void toggleSearch(const CommandContext &context);
+ void mediaPlayPause(const CommandContext &context);
+ void mediaPause(const CommandContext &context);
+ void mediaPrevious(const CommandContext &context);
+diff --git a/src/accelerators/accelerator_controller.cpp b/src/accelerators/accelerator_controller.cpp
+index 2f907b5..a897688 100644
+--- a/src/accelerators/accelerator_controller.cpp
++++ b/src/accelerators/accelerator_controller.cpp
+@@ -199,6 +199,7 @@ bool AcceleratorController::canPerformAction(AcceleratorAction action,
+     case AcceleratorAction::StartCaptureMode:
+     case AcceleratorAction::StopScreenRecording:
+     case AcceleratorAction::ToggleClipboardHistory:
++    case AcceleratorAction::ToggleSearch:
+     case AcceleratorAction::MediaPlayPause:
+     case AcceleratorAction::MediaPause:
+     case AcceleratorAction::MediaPrevious:
+@@ -323,6 +324,9 @@ void AcceleratorController::performAction(AcceleratorAction action, const Accele
+     case AcceleratorAction::ToggleClipboardHistory:
+         commands::toggleClipboardHistory(m_context);
+         break;
++    case AcceleratorAction::ToggleSearch:
++        commands::toggleSearch(m_context);
++        break;
+     case AcceleratorAction::MediaPlayPause:
+         commands::mediaPlayPause(m_context);
+         break;
+diff --git a/src/accelerators/accelerator_delegate.cpp b/src/accelerators/accelerator_delegate.cpp
+index e23b75b..6238aa4 100644
+--- a/src/accelerators/accelerator_delegate.cpp
++++ b/src/accelerators/accelerator_delegate.cpp
+@@ -64,6 +64,12 @@ void DBusAcceleratorDelegate::toggleClipboardHistory()
+     call("org.cutefish.ClipboardHistory", "/ClipboardHistory", "toggle");
+ }
+ 
++void DBusAcceleratorDelegate::toggleSearch()
++{
++    if (searchToggle)
++        searchToggle();
++}
++
+ void DBusAcceleratorDelegate::mediaPlayPause()
+ {
+     call("org.cutefish.MenuBar", "/MenuBar", "mediaPlayPause");
+diff --git a/src/accelerators/accelerator_delegate.h b/src/accelerators/accelerator_delegate.h
+index e2239dc..7425588 100644
+--- a/src/accelerators/accelerator_delegate.h
++++ b/src/accelerators/accelerator_delegate.h
+@@ -28,6 +28,9 @@ public:
+     // org.cutefish.ClipboardHistory.toggle.
+     virtual void toggleClipboardHistory() = 0;
+ 
++    // The search panel of the shell.
++    virtual void toggleSearch() = 0;
++
+     // org.cutefish.MenuBar: control the current MPRIS player.
+     virtual void mediaPlayPause() = 0;
+     virtual void mediaPause() = 0;
+@@ -54,6 +57,7 @@ class DBusAcceleratorDelegate : public AcceleratorDelegate
+ public:
+     // The launchpad drawn in this process; unset, the call goes over D-Bus.
+     std::function<void()> launchpadToggle;
++    std::function<void()> searchToggle;
+     // Starts a command the way the shell starts applications; unset, custom
+     // shortcuts run nothing.
+     std::function<void(const std::vector<std::string> &command)> launchCommand;
+@@ -64,6 +68,7 @@ public:
+     void startCaptureMode() override;
+     void stopScreenRecording() override;
+     void toggleClipboardHistory() override;
++    void toggleSearch() override;
+     void mediaPlayPause() override;
+     void mediaPause() override;
+     void mediaPrevious() override;
+diff --git a/src/accelerators/accelerator_table.h b/src/accelerators/accelerator_table.h
+index 1fa63c3..3967edb 100644
+--- a/src/accelerators/accelerator_table.h
++++ b/src/accelerators/accelerator_table.h
+@@ -76,6 +76,7 @@ inline constexpr auto kAcceleratorData = std::to_array<AcceleratorData>({
+         {true, XKB_KEY_Escape, ControlDown | MetaDown, AcceleratorAction::StopScreenRecording},
+ 
+         {true, XKB_KEY_v, MetaDown, AcceleratorAction::ToggleClipboardHistory},
++        {true, XKB_KEY_space, MetaDown, AcceleratorAction::ToggleSearch},
+ 
+         {true, XKB_KEY_XF86AudioPlay, NoModifier, AcceleratorAction::MediaPlayPause},
+         {true, XKB_KEY_XF86AudioPause, NoModifier, AcceleratorAction::MediaPause},
+@@ -146,6 +147,7 @@ inline constexpr auto kCommandAcceleratorData = std::to_array<AcceleratorData>({
+         {true, XKB_KEY_Escape, ControlDown | MetaDown, AcceleratorAction::StopScreenRecording},
+ 
+         {true, XKB_KEY_v, ControlDown | MetaDown, AcceleratorAction::ToggleClipboardHistory},
++        {true, XKB_KEY_space, MetaDown, AcceleratorAction::ToggleSearch},
+ 
+         {true, XKB_KEY_XF86AudioPlay, NoModifier, AcceleratorAction::MediaPlayPause},
+         {true, XKB_KEY_XF86AudioPause, NoModifier, AcceleratorAction::MediaPause},
+diff --git a/src/core/compositor_shell.cpp b/src/core/compositor_shell.cpp
+index 0b2e56b..be23d11 100644
+--- a/src/core/compositor_shell.cpp
++++ b/src/core/compositor_shell.cpp
+@@ -72,6 +72,7 @@
+ #include "shell/menubar/app_menus_view.h"
+ #include "shell/osd/osd.h"
+ #include "shell/screenshot/screen_capture.h"
++#include "shell/search/search_panel.h"
+ #include "shell/screenshot/screen_grabber.h"
+ #include "shell/secrets/secret_prompts.h"
+ #include "shell/shell.h"
+@@ -880,6 +881,15 @@ void CompositorShell::initShell()
+                 usage->applicationsChanged.connect([controlCenter] { controlCenter->deviceUsersChanged(); }));
+     }
+     bar->addPanels(notifications);
++    auto *search = m_shell->addComponent(
++            std::make_unique<shell::SearchPanel>(m_shell.get(), &bar->menuBar().powerActions()));
++    bar->onSearch = [search] { search->toggle(); };
++    if (m_acceleratorDelegate) {
++        m_acceleratorDelegate->searchToggle = [search, launchpadService] {
++            launchpadService->hide();
++            search->toggle();
++        };
++    }
+     if (!m_options.noDrm) {
+         osd->registerService();
+         dockService->registerService();
+diff --git a/src/shell/components.cmake b/src/shell/components.cmake
+index c7c1621..bb56046 100644
+--- a/src/shell/components.cmake
++++ b/src/shell/components.cmake
+@@ -190,3 +190,17 @@ target_link_libraries(cutefish-shell-menubar-view PUBLIC cutefish-shell cutefish
+     cutefish-shell-menubar cutefish-shell-wallpaper Cutefish::AudioClient)
+ target_link_libraries(cutefish-compositor PRIVATE cutefish-shell-menubar-view)
+ include(src/shell/menubar/app_menus.cmake)
++add_library(cutefish-shell-search STATIC
++    src/shell/search/search_calculator.cpp
++    src/shell/search/search_calculator.h
++    src/shell/search/search_match.cpp
++    src/shell/search/search_match.h
++    src/shell/search/search_panel.cpp
++    src/shell/search/search_panel.h
++    src/shell/search/search_sources.cpp
++    src/shell/search/search_sources.h
++    src/shell/search/search_view.cpp
++    src/shell/search/search_view.h
++)
++target_link_libraries(cutefish-shell-search PUBLIC cutefish-shell cutefish-shell-dock cutefish-shell-menubar)
++target_link_libraries(cutefish-compositor PRIVATE cutefish-shell-search)
+diff --git a/src/shell/menubar/menu_bar_window.cpp b/src/shell/menubar/menu_bar_window.cpp
+index 1bf2fc3..ea0340b 100644
+--- a/src/shell/menubar/menu_bar_window.cpp
++++ b/src/shell/menubar/menu_bar_window.cpp
+@@ -192,6 +192,15 @@ MenuBarWindow::MenuBarWindow(Shell *shell, std::unique_ptr<MenuBar> menuBar, Men
+     m_network = statusIcon("network", Panel::Network, MenuBar::Control::WiFi);
+     m_battery = statusIcon("battery", Panel::Battery, MenuBar::Control::Battery);
+     m_battery->setIconWidth(BarContext::kIconSize + 6);
++    // As on a Mac, before the control centre.
++    m_search = m_root->addChild<StatusIcon>(this);
++    m_search->setName("search");
++    m_search->setGlyph("search");
++    m_search->onClicked = [this](const ui::PointerEvent &) {
++        closePopups();
++        if (primaryBar().onSearch)
++            primaryBar().onSearch();
++    };
+     m_control = statusIcon("control", Panel::ControlCenter, std::nullopt);
+     m_control->setIconName("control");
+     m_clock = m_root->addChild<ClockItem>(this);
+@@ -461,7 +470,7 @@ void MenuBarWindow::updateLook()
+     if (items && !m_primaryBar) {
+         items->setAppearance(light, textColor().argb());
+     }
+-    for (StatusIcon *icon : {m_volume, m_bluetooth, m_network, m_battery, m_control})
++    for (StatusIcon *icon : {m_volume, m_bluetooth, m_network, m_battery, m_search, m_control})
+         icon->updateLook();
+     m_clock->updateLook();
+     m_recording->updateLook();
+@@ -623,7 +632,7 @@ void MenuBarWindow::layoutRow()
+     preferred(m_statusItems, m_statusItems->preferredWidth());
+     m_tray->setVisible(m_tray->count() > 0);
+     preferred(m_tray, m_tray->preferredWidth());
+-    for (StatusIcon *icon : {m_volume, m_bluetooth, m_network, m_battery, m_control})
++    for (StatusIcon *icon : {m_volume, m_bluetooth, m_network, m_battery, m_search, m_control})
+         preferred(icon, icon->preferredWidth());
+     preferred(m_clock, m_clock->preferredWidth());
+     m_root->requestLayout();
+diff --git a/src/shell/menubar/menu_bar_window.h b/src/shell/menubar/menu_bar_window.h
+index 4ee6a69..ebfaf08 100644
+--- a/src/shell/menubar/menu_bar_window.h
++++ b/src/shell/menubar/menu_bar_window.h
+@@ -84,6 +84,8 @@ public:
+     std::function<void()> onStopRecording;
+     void setAgentControl(bool active);
+     std::function<void()> onStopAgentControl;
++    // The magnifying glass was pressed.
++    std::function<void()> onSearch;
+ 
+     SystemTrayView *tray() const { return m_tray; }
+     StatusItemsView *statusItems() const { return m_statusItems; }
+@@ -91,6 +93,7 @@ public:
+     StatusIcon *bluetoothIcon() const { return m_bluetooth; }
+     StatusIcon *networkIcon() const { return m_network; }
+     StatusIcon *batteryIcon() const { return m_battery; }
++    StatusIcon *searchIcon() const { return m_search; }
+     StatusIcon *controlIcon() const { return m_control; }
+     ClockItem *clock() const { return m_clock; }
+     ui::Menu *controlMenu() const { return m_controlMenu.get(); }
+@@ -154,6 +157,7 @@ private:
+     StatusIcon *m_bluetooth = nullptr;
+     StatusIcon *m_network = nullptr;
+     StatusIcon *m_battery = nullptr;
++    StatusIcon *m_search = nullptr;
+     StatusIcon *m_control = nullptr;
+     ClockItem *m_clock = nullptr;
+     std::unique_ptr<ui::Menu> m_controlMenu;
+diff --git a/src/shell/search/search_calculator.cpp b/src/shell/search/search_calculator.cpp
+new file mode 100644
+index 0000000..e4b5a0b
+--- /dev/null
++++ b/src/shell/search/search_calculator.cpp
+@@ -0,0 +1,494 @@
++// Copyright 2026 KintsugiOS
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "shell/search/search_calculator.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstdio>
++#include <limits>
++#include <numbers>
++#include <vector>
++
++#include "base/i18n.h"
++#include "base/locale.h"
++#include "base/strings.h"
++
++using cutefish::i18n::trNoop;
++
++namespace cutefish::shell {
++
++namespace strings = base::strings;
++
++// The parser recurses once per bracket or sign.
++static constexpr size_t kMaximumLength = 256;
++
++namespace {
++
++struct Token {
++    enum class Type { Number, Name, Operator };
++    Type type;
++    double number = 0;
++    std::string name;
++    char op = 0;
++};
++
++struct Function {
++    const char *name;
++    double (*call)(double);
++};
++
++constexpr double kNotANumber = std::numeric_limits<double>::quiet_NaN();
++
++const Function kFunctions[] = {
++        {"sqrt", [](double v) { return std::sqrt(v); }},   {"cbrt", [](double v) { return std::cbrt(v); }},
++        {"sin", [](double v) { return std::sin(v); }},     {"cos", [](double v) { return std::cos(v); }},
++        {"tan", [](double v) { return std::tan(v); }},     {"asin", [](double v) { return std::asin(v); }},
++        {"acos", [](double v) { return std::acos(v); }},   {"atan", [](double v) { return std::atan(v); }},
++        {"ln", [](double v) { return std::log(v); }},      {"log", [](double v) { return std::log10(v); }},
++        {"lg", [](double v) { return std::log10(v); }},    {"log2", [](double v) { return std::log2(v); }},
++        {"exp", [](double v) { return std::exp(v); }},     {"abs", [](double v) { return std::fabs(v); }},
++        {"round", [](double v) { return std::round(v); }}, {"floor", [](double v) { return std::floor(v); }},
++        {"ceil", [](double v) { return std::ceil(v); }},
++};
++
++std::optional<double> constant(const std::string &name)
++{
++    if (name == "pi")
++        return std::numbers::pi;
++    if (name == "e")
++        return std::numbers::e;
++    if (name == "tau")
++        return 2 * std::numbers::pi;
++    return std::nullopt;
++}
++
++double factorial(double value)
++{
++    if (value < 0 || value > 170 || value != std::floor(value))
++        return kNotANumber;
++    double result = 1;
++    for (int i = 2; i <= int(value); ++i)
++        result *= i;
++    return result;
++}
++
++std::optional<std::vector<Token>> tokenize(std::string_view text)
++{
++    std::vector<Token> tokens;
++    const auto take = [&text](std::string_view prefix) {
++        if (!text.starts_with(prefix))
++            return false;
++        text.remove_prefix(prefix.size());
++        return true;
++    };
++    const auto addOperator = [&tokens](char op) { tokens.push_back({.type = Token::Type::Operator, .op = op}); };
++    const auto addName = [&tokens](std::string name) {
++        tokens.push_back({.type = Token::Type::Name, .name = std::move(name)});
++    };
++    while (!text.empty()) {
++        const char c = text.front();
++        if (strings::isAsciiWhitespace(c)) {
++            text.remove_prefix(1);
++        } else if (strings::isAsciiDigit(c)
++                   || ((c == '.' || c == ',') && text.size() > 1 && strings::isAsciiDigit(text[1]))) {
++            std::string number;
++            bool point = false;
++            size_t i = 0;
++            for (; i < text.size(); ++i) {
++                const bool separator = text[i] == '.' || text[i] == ',';
++                if (separator && (point || i + 1 >= text.size() || !strings::isAsciiDigit(text[i + 1])))
++                    break;
++                if (!separator && !strings::isAsciiDigit(text[i]))
++                    break;
++                point = point || separator;
++                number += separator ? '.' : text[i];
++            }
++            text.remove_prefix(i);
++            const std::optional<double> value = strings::toDouble(number.front() == '.' ? "0" + number : number);
++            if (!value)
++                return std::nullopt;
++            tokens.push_back({.type = Token::Type::Number, .number = *value});
++        } else if (strings::isAsciiAlpha(c)) {
++            size_t i = 1;
++            while (i < text.size() && (strings::isAsciiAlpha(text[i]) || strings::isAsciiDigit(text[i])))
++                ++i;
++            addName(strings::toAsciiLower(text.substr(0, i)));
++            text.remove_prefix(i);
++        } else if (take("π")) {
++            addName("pi");
++        } else if (take("√")) {
++            addName("sqrt");
++        } else if (take("**")) {
++            addOperator('^');
++        } else if (take("×") || take("·")) {
++            addOperator('*');
++        } else if (take("÷") || take(":")) {
++            addOperator('/');
++        } else if (take("−")) {
++            addOperator('-');
++        } else if (std::string_view("+-*/^%()!").find(c) != std::string_view::npos) {
++            addOperator(c);
++            text.remove_prefix(1);
++        } else {
++            return std::nullopt;
++        }
++    }
++    return tokens;
++}
++
++// A syntax error clears m_valid, and what is left of the parsing gives nonsense.
++class Parser
++{
++public:
++    explicit Parser(std::vector<Token> tokens)
++        : m_tokens(std::move(tokens))
++    {
++    }
++
++    std::optional<double> parse()
++    {
++        const double value = sum();
++        if (!m_valid || m_next != m_tokens.size() || !std::isfinite(value))
++            return std::nullopt;
++        return value;
++    }
++
++    // A number or constant on its own is no calculation.
++    bool calculates() const { return m_calculates; }
++
++private:
++    bool isOperator(char op) const
++    {
++        return m_next < m_tokens.size() && m_tokens[m_next].type == Token::Type::Operator && m_tokens[m_next].op == op;
++    }
++
++    bool isName() const { return m_next < m_tokens.size() && m_tokens[m_next].type == Token::Type::Name; }
++
++    bool take(char op)
++    {
++        if (!isOperator(op))
++            return false;
++        ++m_next;
++        return true;
++    }
++
++    double fail()
++    {
++        m_valid = false;
++        m_next = m_tokens.size();
++        return kNotANumber;
++    }
++
++    double sum()
++    {
++        double value = product();
++        while (true) {
++            if (take('+'))
++                value += product();
++            else if (take('-'))
++                value -= product();
++            else
++                return value;
++            m_calculates = true;
++        }
++    }
++
++    double product()
++    {
++        double value = sign();
++        while (true) {
++            if (take('*'))
++                value *= sign();
++            else if (take('/'))
++                value /= sign();
++            else if (isName() || isOperator('('))
++                value *= sign(); // "2pi", "3(4+1)"
++            else
++                return value;
++            m_calculates = true;
++        }
++    }
++
++    double sign()
++    {
++        if (take('-'))
++            return -sign();
++        if (take('+'))
++            return sign();
++        const double base = postfix();
++        if (!take('^'))
++            return base;
++        m_calculates = true;
++        return std::pow(base, sign());
++    }
++
++    double postfix()
++    {
++        double value = atom();
++        while (true) {
++            if (take('%'))
++                value /= 100;
++            else if (take('!'))
++                value = factorial(value);
++            else
++                return value;
++            m_calculates = true;
++        }
++    }
++
++    double atom()
++    {
++        if (take('(')) {
++            const double value = sum();
++            return take(')') ? value : fail();
++        }
++        if (m_next >= m_tokens.size() || m_tokens[m_next].type == Token::Type::Operator)
++            return fail();
++        const Token &token = m_tokens[m_next++];
++        if (token.type == Token::Type::Number)
++            return token.number;
++        if (const std::optional<double> value = constant(token.name))
++            return *value;
++        for (const Function &function : kFunctions) {
++            if (token.name == function.name) {
++                m_calculates = true;
++                return function.call(isOperator('(') ? atom() : sign());
++            }
++        }
++        return fail();
++    }
++
++    const std::vector<Token> m_tokens;
++    size_t m_next = 0;
++    bool m_valid = true;
++    bool m_calculates = false;
++};
++
++struct Unit {
++    const char *quantity;
++    // To the quantity's base unit; 0 for temperatures.
++    double factor;
++    // As results show it.
++    const char *symbol;
++    // In lower case; the symbol's own is one as well.
++    std::vector<const char *> names;
++};
++
++const char *const kLength = trNoop("Length");
++const char *const kWeight = trNoop("Weight");
++const char *const kVolume = trNoop("Volume");
++const char *const kArea = trNoop("Area");
++const char *const kTime = trNoop("Time");
++const char *const kSpeed = trNoop("Speed");
++const char *const kData = trNoop("Data Size");
++const char *const kEnergy = trNoop("Energy");
++const char *const kTemperature = trNoop("Temperature");
++
++const std::vector<Unit> &units()
++{
++    static const std::vector<Unit> list = {
++            {kLength, 1e-3, "mm", {"millimeter", "millimetre", "millimeters"}},
++            {kLength, 1e-2, "cm", {"zentimeter", "centimeter", "centimetre", "centimeters"}},
++            {kLength, 0.1, "dm", {}},
++            {kLength, 1, "m", {"meter", "metre", "meters"}},
++            {kLength, 1000, "km", {"kilometer", "kilometre", "kilometers"}},
++            {kLength, 0.0254, "in", {"inch", "inches", "zoll", "\""}},
++            {kLength, 0.3048, "ft", {"foot", "feet", "fuß", "fuss"}},
++            {kLength, 0.9144, "yd", {"yard", "yards"}},
++            {kLength, 1609.344, "mi", {"mile", "miles", "meile", "meilen"}},
++            {kLength, 1852, "nmi", {"sm", "seemeile", "seemeilen"}},
++
++            {kWeight, 1e-6, "mg", {"milligramm", "milligram"}},
++            {kWeight, 1e-3, "g", {"gramm", "gram", "grams"}},
++            {kWeight, 1, "kg", {"kilo", "kilogramm", "kilogram", "kilograms"}},
++            {kWeight, 1000, "t", {"tonne", "tonnen", "ton"}},
++            {kWeight, 0.028349523125, "oz", {"ounce", "ounces", "unze", "unzen"}},
++            {kWeight, 0.45359237, "lb", {"lbs", "pound", "pounds", "pfund"}},
++            {kWeight, 6.35029318, "st", {"stone"}},
++
++            {kVolume, 1e-3, "ml", {"milliliter"}},
++            {kVolume, 1e-2, "cl", {"zentiliter"}},
++            {kVolume, 0.1, "dl", {"deziliter"}},
++            {kVolume, 1, "l", {"liter", "litre", "liters"}},
++            {kVolume, 1000, "m³", {"m3", "kubikmeter"}},
++            {kVolume, 3.785411784, "gal", {"gallon", "gallons", "gallone", "gallonen"}},
++            {kVolume, 0.946352946, "qt", {"quart"}},
++            {kVolume, 0.473176473, "pt", {"pint", "pints"}},
++            {kVolume, 0.2365882365, "cup", {"cups", "tasse", "tassen"}},
++            {kVolume, 0.0295735295625, "fl.oz", {"floz"}},
++            {kVolume, 0.01478676478125, "tbsp", {"el", "esslöffel"}},
++            {kVolume, 0.00492892159375, "tsp", {"tl", "teelöffel"}},
++
++            {kArea, 1e-4, "cm²", {"cm2"}},
++            {kArea, 1, "m²", {"m2", "qm", "quadratmeter"}},
++            {kArea, 1e4, "ha", {"hektar", "hectare"}},
++            {kArea, 1e6, "km²", {"km2"}},
++            {kArea, 0.09290304, "ft²", {"ft2", "sqft"}},
++            {kArea, 4046.8564224, "ac", {"acre", "acres"}},
++
++            {kTime, 1e-3, "ms", {}},
++            {kTime, 1, "s", {"sec", "sek", "sekunde", "sekunden", "second", "seconds"}},
++            {kTime, 60, "min", {"minute", "minuten", "minutes"}},
++            {kTime, 3600, "h", {"std", "stunde", "stunden", "hour", "hours"}},
++            {kTime, 86400, "d", {"tag", "tage", "tagen", "day", "days"}},
++            {kTime, 604800, "wk", {"woche", "wochen", "week", "weeks"}},
++            {kTime, 31557600, "y", {"jahr", "jahre", "jahren", "year", "years"}},
++
++            {kSpeed, 1, "m/s", {"mps"}},
++            {kSpeed, 1 / 3.6, "km/h", {"kmh", "kph"}},
++            {kSpeed, 0.44704, "mph", {}},
++            {kSpeed, 1852.0 / 3600, "kn", {"knoten", "knots"}},
++
++            {kData, 1 / 8.0, "bit", {"bits"}},
++            {kData, 1, "B", {"byte", "bytes"}},
++            {kData, 1e3, "KB", {}},
++            {kData, 1e6, "MB", {}},
++            {kData, 1e9, "GB", {}},
++            {kData, 1e12, "TB", {}},
++            {kData, 1024, "KiB", {}},
++            {kData, 1048576, "MiB", {}},
++            {kData, 1073741824, "GiB", {}},
++            {kData, 1099511627776, "TiB", {}},
++
++            {kEnergy, 1, "J", {"joule"}},
++            {kEnergy, 1000, "kJ", {}},
++            {kEnergy, 4.184, "cal", {}},
++            {kEnergy, 4184, "kcal", {}},
++            {kEnergy, 3.6e6, "kWh", {}},
++
++            {kTemperature, 0, "°C", {"c", "celsius"}},
++            {kTemperature, 0, "°F", {"f", "fahrenheit"}},
++            {kTemperature, 0, "K", {"kelvin"}},
++    };
++    return list;
++}
++
++const Unit *findUnit(std::string_view text)
++{
++    const std::string name = strings::toAsciiLower(text);
++    for (const Unit &unit : units()) {
++        if (name == strings::toAsciiLower(unit.symbol))
++            return &unit;
++        for (const char *other : unit.names) {
++            if (name == other)
++                return &unit;
++        }
++    }
++    return nullptr;
++}
++
++double toKelvin(double value, char scale)
++{
++    return scale == 'C' ? value + 273.15 : scale == 'F' ? (value - 32) * 5 / 9 + 273.15 : value;
++}
++
++double fromKelvin(double value, char scale)
++{
++    return scale == 'C' ? value - 273.15 : scale == 'F' ? (value - 273.15) * 9 / 5 + 32 : value;
++}
++
++std::optional<Calculation> convert(std::string_view query, const base::Locale &locale)
++{
++    std::string_view amountText;
++    const Unit *to = nullptr;
++    const std::string lower = strings::toAsciiLower(query);
++    for (const std::string_view word : {" in ", " to ", " nach ", " zu ", " = ", " -> ", " → "}) {
++        const size_t at = lower.rfind(word);
++        if (at == std::string::npos)
++            continue;
++        to = findUnit(strings::trimmed(query.substr(at + word.size())));
++        amountText = strings::trimmed(query.substr(0, at));
++        if (to)
++            break;
++    }
++    if (!to)
++        return std::nullopt;
++
++    // The longest unit that ends the text, with an amount before it.
++    for (size_t i = 1; i < amountText.size(); ++i) {
++        const Unit *from = findUnit(amountText.substr(i));
++        if (!from || from->quantity != to->quantity)
++            continue;
++        std::optional<std::vector<Token>> tokens = tokenize(amountText.substr(0, i));
++        const std::optional<double> amount = tokens ? Parser(std::move(*tokens)).parse() : std::nullopt;
++        if (!amount)
++            continue;
++        Calculation result;
++        if (from->quantity == kTemperature) {
++            // The scale is the symbol's last letter.
++            result.value = fromKelvin(toKelvin(*amount, std::string_view(from->symbol).back()),
++                                      std::string_view(to->symbol).back());
++        } else {
++            result.value = *amount * from->factor / to->factor;
++        }
++        if (!std::isfinite(result.value))
++            return std::nullopt;
++        result.unit = to->symbol;
++        result.from = formatNumber(*amount, locale, true) + " " + from->symbol;
++        result.quantity = from->quantity;
++        return result;
++    }
++    return std::nullopt;
++}
++
++} // namespace
++
++std::optional<Calculation> calculate(std::string_view query, const base::Locale &locale)
++{
++    query = strings::trimmed(query);
++    if (query.empty() || query.size() > kMaximumLength)
++        return std::nullopt;
++    if (std::optional<Calculation> conversion = convert(query, locale))
++        return conversion;
++    std::optional<std::vector<Token>> tokens = tokenize(query);
++    if (!tokens)
++        return std::nullopt;
++    Parser parser(std::move(*tokens));
++    const std::optional<double> value = parser.parse();
++    if (!value || !parser.calculates())
++        return std::nullopt;
++    Calculation result;
++    result.value = *value;
++    return result;
++}
++
++std::string formatNumber(double value, const base::Locale &locale, bool grouped)
++{
++    // Ten significant digits, for a double with up to 15 before the point.
++    char buffer[64];
++    snprintf(buffer, sizeof(buffer), "%.9e", value);
++    const double rounded = strings::toDouble(buffer).value_or(value);
++    std::string digits = buffer;
++    std::string exponent;
++    const size_t e = digits.find('e');
++    const int power = e == std::string::npos ? 0 : strings::toNumber<int>(digits.substr(e + 1)).value_or(0);
++    if (value != 0 && (power >= 15 || power < -9)) {
++        exponent = digits.substr(e);
++        digits.resize(e);
++    } else {
++        snprintf(buffer, sizeof(buffer), "%.*f", std::max(0, 9 - power), rounded);
++        digits = buffer;
++    }
++    std::string sign;
++    if (digits.front() == '-') {
++        sign = "-";
++        digits.erase(0, 1);
++    }
++    std::string fraction;
++    if (const size_t point = digits.find('.'); point != std::string::npos) {
++        fraction = digits.substr(point + 1);
++        digits.resize(point);
++        fraction.erase(fraction.find_last_not_of('0') + 1);
++    }
++    if (digits == "0" && fraction.empty())
++        sign.clear();
++    if (grouped) {
++        for (int i = int(digits.size()) - 3; i > 0; i -= 3)
++            digits.insert(size_t(i), locale.groupSeparator());
++    }
++    return sign + digits + (fraction.empty() ? std::string() : locale.decimalPoint() + fraction) + exponent;
++}
++
++} // namespace cutefish::shell
+diff --git a/src/shell/search/search_calculator.h b/src/shell/search/search_calculator.h
+new file mode 100644
+index 0000000..a68b2c6
+--- /dev/null
++++ b/src/shell/search/search_calculator.h
+@@ -0,0 +1,37 @@
++// Copyright 2026 KintsugiOS
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CUTEFISH_SHELL_SEARCH_SEARCH_CALCULATOR_H_
++#define CUTEFISH_SHELL_SEARCH_SEARCH_CALCULATOR_H_
++
++#include <optional>
++#include <string>
++#include <string_view>
++
++namespace cutefish::base {
++class Locale;
++}
++
++namespace cutefish::shell {
++
++struct Calculation {
++    double value = 0;
++    // Of a conversion, such as "km"; empty for a plain calculation.
++    std::string unit;
++    // Of a conversion: what was converted, such as "3 mi", and the untranslated
++    // name of the quantity, such as "Length".
++    std::string from;
++    const char *quantity = nullptr;
++};
++
++// "12*7,5", "sqrt(2)", "20% * 80" or "3 km in mi". Nothing for other text, nor
++// for a number on its own.
++std::optional<Calculation> calculate(std::string_view query, const base::Locale &locale);
++
++// In the locale's format, with at most ten significant digits.
++std::string formatNumber(double value, const base::Locale &locale, bool grouped);
++
++} // namespace cutefish::shell
++
++#endif // CUTEFISH_SHELL_SEARCH_SEARCH_CALCULATOR_H_
+diff --git a/src/shell/search/search_match.cpp b/src/shell/search/search_match.cpp
+new file mode 100644
+index 0000000..ca7996c
+--- /dev/null
++++ b/src/shell/search/search_match.cpp
+@@ -0,0 +1,97 @@
++// Copyright 2026 KintsugiOS
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "shell/search/search_match.h"
++
++#include <algorithm>
++
++#include <unicode/uchar.h>
++#include <unicode/unorm2.h>
++
++#include "base/strings.h"
++
++namespace cutefish::shell {
++
++namespace strings = base::strings;
++
++std::string searchFold(std::string_view text)
++{
++    std::u16string source = strings::utf8ToUtf16(text);
++    UErrorCode status = U_ZERO_ERROR;
++    if (const UNormalizer2 *normalizer = unorm2_getNFDInstance(&status); U_SUCCESS(status)) {
++        // No character decomposes into more than four UTF-16 units.
++        std::u16string decomposed(source.size() * 4 + 1, u'\0');
++        const int32_t length = unorm2_normalize(normalizer, source.data(), int32_t(source.size()), decomposed.data(),
++                                                int32_t(decomposed.size()), &status);
++        if (U_SUCCESS(status)) {
++            decomposed.resize(size_t(length));
++            source = std::move(decomposed);
++        }
++    }
++    std::u32string folded;
++    for (const char32_t c : strings::utf8ToUtf32(strings::utf16ToUtf8(source))) {
++        if (u_charType(UChar32(c)) != U_NON_SPACING_MARK)
++            folded.push_back(char32_t(u_foldCase(UChar32(c), U_FOLD_CASE_DEFAULT)));
++    }
++    return strings::utf32ToUtf8(folded);
++}
++
++std::vector<std::string> searchTerms(std::string_view query)
++{
++    return strings::splitWhitespace(searchFold(query));
++}
++
++static bool isSeparator(char c)
++{
++    return strings::isAsciiWhitespace(c) || std::string_view("-_.,:;/()").find(c) != std::string_view::npos;
++}
++
++static double termScore(const std::string &text, const std::string &term)
++{
++    if (text.empty())
++        return 0;
++    if (text == term)
++        return 100;
++    if (text.starts_with(term))
++        return 90;
++    std::string initials;
++    for (size_t i = 0; i < text.size(); ++i) {
++        if (isSeparator(text[i]) || (i > 0 && !isSeparator(text[i - 1])))
++            continue;
++        if (text.compare(i, term.size(), term) == 0)
++            return 80;
++        initials += text[i];
++    }
++    // "vsc" for Visual Studio Code.
++    if (initials.size() > 1 && initials.starts_with(term))
++        return 72;
++    if (text.find(term) != std::string::npos)
++        return 60;
++    if (term.size() >= 3) {
++        size_t matched = 0;
++        for (const char c : text) {
++            if (c == term[matched] && ++matched == term.size())
++                return 30;
++        }
++    }
++    return 0;
++}
++
++double searchScore(const std::vector<SearchText> &texts, const std::vector<std::string> &terms)
++{
++    if (terms.empty())
++        return 0;
++    double total = 0;
++    for (const std::string &term : terms) {
++        double best = 0;
++        for (const SearchText &text : texts)
++            best = std::max(best, termScore(text.text, term) * text.weight);
++        if (best == 0)
++            return 0;
++        total += best;
++    }
++    return total / double(terms.size());
++}
++
++} // namespace cutefish::shell
+diff --git a/src/shell/search/search_match.h b/src/shell/search/search_match.h
+new file mode 100644
+index 0000000..e18430b
+--- /dev/null
++++ b/src/shell/search/search_match.h
+@@ -0,0 +1,33 @@
++// Copyright 2026 KintsugiOS
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CUTEFISH_SHELL_SEARCH_SEARCH_MATCH_H_
++#define CUTEFISH_SHELL_SEARCH_SEARCH_MATCH_H_
++
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace cutefish::shell {
++
++// Without case and accents.
++std::string searchFold(std::string_view text);
++// The words of a query, folded.
++std::vector<std::string> searchTerms(std::string_view query);
++
++struct SearchText {
++    // Folded.
++    std::string text;
++    double weight = 1;
++};
++
++// 0 for no match to 100 for the same text. Every term has to match one of the texts.
++double searchScore(const std::vector<SearchText> &texts, const std::vector<std::string> &terms);
++
++// Weaker matches are noise.
++inline constexpr double kMinimumSearchScore = 25;
++
++} // namespace cutefish::shell
++
++#endif // CUTEFISH_SHELL_SEARCH_SEARCH_MATCH_H_
+diff --git a/src/shell/search/search_panel.cpp b/src/shell/search/search_panel.cpp
+new file mode 100644
+index 0000000..3e850c2
+--- /dev/null
++++ b/src/shell/search/search_panel.cpp
+@@ -0,0 +1,313 @@
++// Copyright 2026 KintsugiOS
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "shell/search/search_panel.h"
++
++#include <cmath>
++#include <filesystem>
++#include <optional>
++
++#include "base/i18n.h"
++#include "base/paths.h"
++#include "base/strings.h"
++#include "base/url.h"
++#include "clipboard/selection.h"
++#include "clipboard/stored_source.h"
++#include "input/seat.h"
++#include "shell/common/app_launcher.h"
++#include "shell/common/applications.h"
++#include "shell/common/task_manager.h"
++#include "shell/common/task_windows.h"
++#include "shell/dock/trash_monitor.h"
++#include "shell/menubar/power_actions.h"
++#include "shell/search/search_match.h"
++#include "shell/search/search_view.h"
++#include "shell/shell_data.h"
++#include "shell/shell_window.h"
++#include "ui/theme.h"
++
++using cutefish::i18n::trNoop;
++
++namespace cutefish::shell {
++
++static constexpr double kTopFraction = 0.2;
++static constexpr int kBottomMargin = 24;
++static constexpr int kFieldRadius = SearchView::kFieldHeight / 2;
++static constexpr int kPanelRadius = 24;
++static constexpr size_t kMaximumApplications = 5;
++static constexpr size_t kMaximumSettings = 3;
++static constexpr size_t kMaximumCommands = 3;
++static constexpr size_t kMaximumFiles = 6;
++// Files arrive later: they do not push a match this good off the top.
++static constexpr double kCertainScore = 60;
++
++SearchPanel::Paths SearchPanel::Paths::defaults()
++{
++    return {base::paths::home(), base::paths::cacheHome() + "/kintsugi-search/home.db",
++            base::paths::dataHome() + "/kintsugi-search/usage.json"};
++}
++
++SearchPanel::SearchPanel(Shell *shell, PowerActions *power, Paths paths)
++    : m_shell(shell)
++    , m_power(power)
++    , m_usage(std::move(paths.usage))
++    , m_fileSearch(m_usage, std::move(paths.home), std::move(paths.index))
++{
++    m_window = std::make_unique<ShellWindow>(shell, wm::WindowRole::Picker);
++    auto view = std::make_unique<SearchView>();
++    m_view = view.get();
++    m_view->onQueryChanged = [this] { queryChanged(); };
++    m_view->onCloseRequested = [this] { close(); };
++    m_view->onActivated = [this](const SearchResult &result, bool alternative) { activate(result, alternative); };
++    m_view->onPainted = [this] { applyGlass(); };
++    m_window->setContentView(std::move(view));
++    m_window->setSize(base::Size(SearchView::kWidth, SearchView::kFieldHeight));
++    m_window->onKeyboardFocusChanged = [this](bool focused) {
++        if (focused) {
++            m_hadKeyboard = true;
++        } else if (m_hadKeyboard && isOpen()) {
++            close();
++        }
++    };
++    m_window->onCloseRequested = [this] { close(); };
++    m_fileSearch.onIndexed = [this] {
++        if (isOpen())
++            searchFiles();
++    };
++    m_subscriptions.push_back(m_shell->outputsChanged.connect([this] {
++        if (isOpen())
++            place();
++    }));
++}
++
++SearchPanel::~SearchPanel()
++{
++    m_subscriptions.clear();
++    m_window.reset();
++}
++
++bool SearchPanel::isOpen() const
++{
++    return m_window->isShown();
++}
++
++void SearchPanel::open()
++{
++    if (isOpen())
++        return;
++    m_hadKeyboard = false;
++    const base::PointF pointer = m_shell->seat()->pointerLocation();
++    const Shell::Output *output =
++            m_shell->outputAt(base::Point(int(std::floor(pointer.x())), int(std::floor(pointer.y()))));
++    m_outputName = output ? output->name : std::string();
++    m_fileSearch.refresh();
++    m_view->reset();
++    place();
++    // Programs and files may have come and gone since.
++    updateResults(false);
++    searchFiles();
++    // Mapping a picker takes the keyboard grab.
++    m_window->show();
++}
++
++void SearchPanel::close()
++{
++    m_hadKeyboard = false;
++    m_fileSearch.cancel();
++    m_window->hide();
++}
++
++void SearchPanel::toggle()
++{
++    if (isOpen())
++        close();
++    else
++        open();
++}
++
++void SearchPanel::place()
++{
++    const Shell::Output *output = m_shell->output(m_outputName);
++    if (!output)
++        return;
++    const base::Rect &bounds = output->bounds;
++    const int top = bounds.y() + int(std::lround(bounds.height() * kTopFraction));
++    m_view->setMaximumHeight(bounds.y() + bounds.height() - top - kBottomMargin);
++    m_window->setPosition(base::Point(bounds.x() + (bounds.width() - SearchView::kWidth) / 2, top));
++}
++
++void SearchPanel::applyGlass()
++{
++    const bool dark = ui::Theme::current().darkMode;
++    const int height = m_window->size().height();
++    if (m_glass == std::pair<int, int>(dark, height))
++        return;
++    m_glass = {dark, height};
++    const render::GlassParams glass = dark ? popupGlass(0.10, 0.10, 0.11, 0.75) : popupGlass(0.96, 0.96, 0.97, 0.78);
++    m_window->setBackgroundBlur(base::Rect(0, 0, SearchView::kWidth, height),
++                                height == SearchView::kFieldHeight ? kFieldRadius : kPanelRadius, glass);
++}
++
++void SearchPanel::queryChanged()
++{
++    // Until the new ones are found, those of the files that still match stay.
++    const std::vector<std::string> terms = searchTerms(m_view->query());
++    std::erase_if(m_files, [&terms](const SearchResult &file) {
++        return searchScore({{searchFold(file.title), 1}}, terms) == 0;
++    });
++    updateResults(false);
++    searchFiles();
++}
++
++void SearchPanel::searchFiles()
++{
++    m_fileSearch.search(m_view->query(), [this](std::vector<SearchResult> files) {
++        m_files = std::move(files);
++        updateResults(true);
++    });
++}
++
++static void limit(std::vector<SearchResult> &results, size_t count)
++{
++    if (results.size() > count)
++        results.resize(count);
++}
++
++void SearchPanel::updateResults(bool keepSelection)
++{
++    const std::string &query = m_view->query();
++    const std::vector<std::string> terms = searchTerms(query);
++    std::vector<SearchSection> sections;
++    if (!terms.empty()) {
++        Applications &applications = m_shell->applications();
++        std::vector<SearchResult> programs = searchApplications(applications, terms, m_usage);
++        std::vector<SearchResult> settings = searchSettings(applications, terms, m_usage);
++        std::vector<SearchResult> commands = searchCommands(terms, m_usage);
++        std::vector<SearchResult> files = m_files;
++
++        std::vector<SearchResult> top;
++        if (std::optional<SearchResult> calculation = searchCalculation(query)) {
++            top.push_back(std::move(*calculation));
++        } else {
++            std::vector<SearchResult> *best = nullptr;
++            for (std::vector<SearchResult> *list : {&programs, &settings, &commands, &files}) {
++                if (list->empty() || (list == &files && best && best->front().score >= kCertainScore))
++                    continue;
++                if (!best || list->front().score > best->front().score)
++                    best = list;
++            }
++            if (best) {
++                top.push_back(std::move(best->front()));
++                best->erase(best->begin());
++            }
++        }
++        limit(programs, kMaximumApplications);
++        limit(settings, kMaximumSettings);
++        limit(commands, kMaximumCommands);
++        limit(files, kMaximumFiles);
++        // The view draws the first section's result as the top hit.
++        if (!top.empty()) {
++            sections.push_back({trNoop("Top Hit"), std::move(top)});
++            sections.push_back({trNoop("Applications"), std::move(programs)});
++            sections.push_back({trNoop("System Settings"), std::move(settings)});
++            sections.push_back({trNoop("Commands"), std::move(commands)});
++            sections.push_back({trNoop("Files & Folders"), std::move(files)});
++        }
++    }
++    m_view->setSections(std::move(sections), keepSelection);
++    m_window->setSize(base::Size(SearchView::kWidth, m_view->preferredHeight()));
++    applyGlass();
++}
++
++void SearchPanel::activate(const SearchResult &result, bool alternative)
++{
++    if (result.kind != SearchResult::Kind::Calculation)
++        m_usage.record(result.id);
++    // First, so what opens gets the keyboard.
++    close();
++    switch (result.kind) {
++    case SearchResult::Kind::Calculation: {
++        auto source = std::make_shared<clipboard::StoredSource>();
++        const auto text = std::make_shared<const std::string>(result.value);
++        for (const char *type : {"text/plain;charset=utf-8", "text/plain", "UTF8_STRING"}) {
++            source->offer(type);
++            source->payloads[type] = text;
++        }
++        m_shell->seat()->selection()->setSource(std::move(source));
++        break;
++    }
++    case SearchResult::Kind::Application:
++        launchApplication(result.value);
++        break;
++    case SearchResult::Kind::Setting:
++        m_shell->openSettings({"-m", result.value});
++        break;
++    case SearchResult::Kind::Command:
++        runCommand(result.value);
++        break;
++    case SearchResult::Kind::File:
++        if (alternative)
++            showInFolder(result.value);
++        else
++            m_shell->launcher().openUri(base::url::fromLocalFile(result.value));
++        break;
++    }
++}
++
++void SearchPanel::launchApplication(const std::string &id)
++{
++    // A running one comes to the front.
++    if (const std::vector<uint64_t> windows = m_shell->tasks().windows(id); !windows.empty()) {
++        m_shell->taskWindows().activate(windows.back());
++        return;
++    }
++    const DesktopEntryPtr entry = m_shell->applications().byId(id);
++    if (!entry)
++        return;
++    if (entry->bundle && entry->exec.empty())
++        ApplicationLauncher::openInFileManager(entry->path);
++    else
++        m_shell->launcher().launchCommand(entry->command(), entry->workingDirectory, entry->id);
++}
++
++void SearchPanel::runCommand(const std::string &name)
++{
++    if (name == "trash") {
++        TrashMonitor::openTrash(m_shell->bus());
++        return;
++    }
++    if (!m_power)
++        return;
++    if (name == "lock")
++        m_power->lockScreen();
++    else if (name == "suspend")
++        m_power->suspend();
++    // These ask first.
++    else if (name == "logout")
++        m_power->request(PowerActions::Logout);
++    else if (name == "restart")
++        m_power->request(PowerActions::Reboot);
++    else if (name == "shutdown")
++        m_power->request(PowerActions::Shutdown);
++}
++
++void SearchPanel::showInFolder(const std::string &path)
++{
++    const base::dbus::Proxy fileManager(m_shell->bus(), "org.freedesktop.FileManager1",
++                                        "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1");
++    m_calls.track([&](std::function<void()> finished) {
++        return fileManager.callAsync(
++                "ShowItems",
++                [this, path, finished](const base::dbus::Reply &reply) {
++                    if (reply.isError()) {
++                        m_shell->launcher().openUri(
++                                base::url::fromLocalFile(std::filesystem::path(path).parent_path().string()));
++                    }
++                    finished();
++                },
++                std::vector<std::string> {base::url::fromLocalFile(path)}, std::string());
++    });
++}
++
++} // namespace cutefish::shell
+diff --git a/src/shell/search/search_panel.h b/src/shell/search/search_panel.h
+new file mode 100644
+index 0000000..d87bfd4
+--- /dev/null
++++ b/src/shell/search/search_panel.h
+@@ -0,0 +1,79 @@
++// Copyright 2026 KintsugiOS
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CUTEFISH_SHELL_SEARCH_SEARCH_PANEL_H_
++#define CUTEFISH_SHELL_SEARCH_SEARCH_PANEL_H_
++
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/signal.h"
++#include "shell/common/pending_calls.h"
++#include "shell/search/search_sources.h"
++#include "shell/shell.h"
++
++namespace cutefish::shell {
++
++class PowerActions;
++class SearchView;
++class ShellWindow;
++
++// The search for programs, settings, commands and files, like Spotlight. As a
++// Picker window it only borrows the keyboard; losing it closes the panel.
++class SearchPanel : public Component
++{
++public:
++    struct Paths {
++        std::string home;
++        std::string index;
++        std::string usage;
++
++        static Paths defaults();
++    };
++
++    // `power` may be null.
++    SearchPanel(Shell *shell, PowerActions *power, Paths paths = Paths::defaults());
++    ~SearchPanel() override;
++
++    ShellWindow *window() const { return m_window.get(); }
++    SearchView *view() const { return m_view; }
++
++    bool isOpen() const;
++    void open();
++    void close();
++    void toggle();
++
++private:
++    void queryChanged();
++    void updateResults(bool keepSelection);
++    void searchFiles();
++    void activate(const SearchResult &result, bool alternative);
++    void launchApplication(const std::string &id);
++    void runCommand(const std::string &name);
++    void showInFolder(const std::string &path);
++    void place();
++    void applyGlass();
++
++    Shell *m_shell;
++    PowerActions *m_power;
++    SearchUsage m_usage;
++    FileSearch m_fileSearch;
++    std::vector<SearchResult> m_files;
++    std::unique_ptr<ShellWindow> m_window;
++    SearchView *m_view = nullptr;
++    // The one it opened on.
++    std::string m_outputName;
++    // The keyboard arrives after the window maps; only losing it counts.
++    bool m_hadKeyboard = false;
++    // The dark mode and height the glass was made for.
++    std::pair<int, int> m_glass {-1, -1};
++    PendingCalls m_calls;
++    std::vector<base::Subscription> m_subscriptions;
++};
++
++} // namespace cutefish::shell
++
++#endif // CUTEFISH_SHELL_SEARCH_SEARCH_PANEL_H_
+diff --git a/src/shell/search/search_sources.cpp b/src/shell/search/search_sources.cpp
+new file mode 100644
+index 0000000..343618c
+--- /dev/null
++++ b/src/shell/search/search_sources.cpp
+@@ -0,0 +1,357 @@
++// Copyright 2026 KintsugiOS
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "shell/search/search_sources.h"
++
++#include <algorithm>
++#include <cmath>
++#include <filesystem>
++
++#include <unistd.h>
++
++#include "base/file.h"
++#include "base/i18n.h"
++#include "base/json.h"
++#include "base/locale.h"
++#include "base/paths.h"
++#include "base/strings.h"
++#include "shell/common/applications.h"
++#include "shell/common/file_thread.h"
++#include "shell/common/mime_icons.h"
++#include "shell/search/search_calculator.h"
++#include "shell/search/search_match.h"
++
++using cutefish::i18n::tr;
++using cutefish::i18n::trNoop;
++
++namespace cutefish::shell {
++
++namespace strings = base::strings;
++
++static void sortByScore(std::vector<SearchResult> &results)
++{
++    std::stable_sort(results.begin(), results.end(),
++                     [](const SearchResult &a, const SearchResult &b) { return a.score > b.score; });
++}
++
++static std::map<std::string, int> parseCounts(const std::string &text)
++{
++    std::map<std::string, int> counts;
++    if (const std::optional<base::json::Value> value = base::json::Value::parse(text)) {
++        for (const auto &[id, count] : value->toObject())
++            counts[id] = int(std::clamp<int64_t>(count.toInt(), 0, 1000000));
++    }
++    return counts;
++}
++
++SearchUsage::SearchUsage(std::string path)
++    : m_path(std::move(path))
++{
++    m_load = runOnFileThread([path = m_path] { return parseCounts(base::file::read(path).value_or(std::string())); },
++                             [this](std::map<std::string, int> counts) {
++                                 for (const auto &[id, count] : counts)
++                                     m_counts[id] += count;
++                             });
++}
++
++double SearchUsage::bonus(const std::map<std::string, int> &counts, const std::string &id)
++{
++    const auto it = counts.find(id);
++    return it == counts.end() ? 0 : std::min(15.0, 5 * std::log2(1 + it->second));
++}
++
++void SearchUsage::record(const std::string &id)
++{
++    ++m_counts[id];
++    // Before the file is read, writing would lose what it holds.
++    if (m_load.isPending())
++        return;
++    base::json::Value value = base::json::Value::object();
++    for (const auto &[key, count] : m_counts)
++        value.insert(key, count);
++    runOnFileThread(
++            [path = m_path, text = value.serialize()] {
++                std::error_code error;
++                std::filesystem::create_directories(std::filesystem::path(path).parent_path(), error);
++                base::file::writeAtomically(path, text);
++            },
++            [] {})
++            .detach();
++}
++
++std::vector<SearchResult> searchApplications(const Applications &applications, const std::vector<std::string> &terms,
++                                             const SearchUsage &usage)
++{
++    std::vector<SearchResult> results;
++    for (const DesktopEntryPtr &entry : applications.applications()) {
++        const std::vector<std::string> command = entry->command();
++        const std::string program = command.empty() ? std::string()
++                                                    : std::filesystem::path(command.front()).filename().string();
++        const double score = searchScore({{searchFold(entry->name), 1},
++                                          {searchFold(entry->genericName), 0.75},
++                                          {searchFold(strings::join(entry->keywords, " ")), 0.7},
++                                          {searchFold(program), 0.65},
++                                          {searchFold(entry->comment), 0.35}},
++                                         terms);
++        if (score < kMinimumSearchScore)
++            continue;
++        const std::string id = "app:" + entry->id;
++        results.push_back({id, SearchResult::Kind::Application, entry->name, entry->genericName, entry->icon,
++                           score + usage.bonus(id), entry->id});
++    }
++    sortByScore(results);
++    return results;
++}
++
++namespace {
++
++struct SettingsPage {
++    const char *name;
++    // As in cutefish-settings, whose translations are used.
++    const char *title;
++    const char *keywords;
++};
++
++// The pages of cutefish-settings that `-m` opens, without those for rare hardware.
++constexpr SettingsPage kSettingsPages[] = {
++        {"icloud", "iCloud", "Apple Account, Apple ID, calendar, contacts, cloud, sync"},
++        {"wlan", "Wi-Fi", "wireless, WLAN, network, internet, password, DNS, IP address"},
++        {"ethernet", "Ethernet", "wired, LAN, network, internet, cable, IP address"},
++        {"bluetooth", "Bluetooth", "wireless, devices, pairing, headphones"},
++        {"network", "Network", "VPN, proxy, hotspot, tethering, internet"},
++        {"battery", "Battery", "charge, charging limit, battery health, capacity, history, percentage"},
++        {"general", "General", ""},
++        {"appearance", "Appearance", "theme, dark mode, light mode, accent color, dim wallpaper"},
++        {"dock", "Dock & Desktop", "taskbar, position, size, auto hide, glass effect"},
++        {"display", "Display", "monitor, screen, resolution, refresh rate, scaling, brightness, rotation"},
++        {"menubar", "Menu Bar", "top bar, controls, Wi-Fi, Bluetooth, battery, sound, volume"},
++        {"background", "Wallpaper", "background, desktop picture, image"},
++        {"notifications", "Notifications", "do not disturb, banners, alerts"},
++        {"sound", "Sound", "audio, volume, speakers, headphones, microphone, input, output"},
++        {"privacy", "Privacy",
++         "computer control, agents, allowed apps, permissions, device access, camera, microphone"},
++        {"power", "Power", "energy, performance, power saving, sleep, turn off display"},
++        {"accounts", "Users", "accounts, password, login, administrator, avatar"},
++        {"keyboard", "Keyboard", "input method, key repeat, keyboard style"},
++        {"mouse", "Mouse", "pointer speed, acceleration, natural scrolling, left-handed"},
++        {"touchpad", "Touchpad", "trackpad, tap to click, natural scrolling, secondary click, pointer speed"},
++        {"about", "About", "system, version, kernel, processor, memory, storage, hardware"},
++        {"language", "Language & Region",
++         "region, locale, system language, country, formats, first day of week, measurement system, temperature"},
++        {"datetime", "Date & Time", "clock, time zone, 24-hour time, NTP, sync"},
++        {"defaultapps", "Default Apps", "web browser, email client, terminal"},
++        {"softwareupdate", "Software Update", "updates, upgrade, packages, security, install, restart"},
++        {"vpn", "VPN", "VPN, WireGuard, OpenVPN, tunnel, network"},
++        {"proxy", "Proxy", "HTTP, HTTPS, SOCKS, FTP, PAC, network"},
++        {"hotspot", "Hotspot", "tethering, share internet, access point, Wi-Fi, wireless"},
++        {"hotcorners", "Hot Corners", "screen corners, show desktop, show all windows"},
++};
++
++constexpr const char *kSettingsDomain = "cutefish-settings";
++
++struct Command {
++    const char *name;
++    const char *title;
++    const char *keywords;
++    const char *icon;
++};
++
++constexpr Command kCommands[] = {
++        {"lock", trNoop("Lock screen"), trNoop("lock, screen, password"), "system-lock-screen"},
++        {"logout", trNoop("Log out"), trNoop("log out, sign out, session"), "system-log-out-symbolic"},
++        {"suspend", trNoop("Suspend"), trNoop("sleep, suspend, standby"), "weather-clear-night-symbolic"},
++        {"restart", trNoop("Restart"), trNoop("restart, reboot"), "system-reboot-symbolic"},
++        {"shutdown", trNoop("Shutdown"), trNoop("shut down, power off, turn off"), "system-shutdown-symbolic"},
++        {"trash", trNoop("Trash"), trNoop("trash, bin, deleted files"), "user-trash"},
++};
++
++} // namespace
++
++std::vector<SearchResult> searchSettings(const Applications &applications, const std::vector<std::string> &terms,
++                                         const SearchUsage &usage)
++{
++    i18n::bindDomain(kSettingsDomain);
++    const DesktopEntryPtr settings = applications.byId("cutefish-settings");
++    std::vector<SearchResult> results;
++    for (const SettingsPage &page : kSettingsPages) {
++        const std::string title = i18n::dtr(kSettingsDomain, page.title);
++        const std::string keywords = *page.keywords ? i18n::dtr(kSettingsDomain, page.keywords) : "";
++        const double score = searchScore({{searchFold(title), 1},
++                                          {searchFold(keywords), 0.7},
++                                          {searchFold(page.title), 0.65},
++                                          {searchFold(page.keywords), 0.5}},
++                                         terms);
++        if (score < kMinimumSearchScore)
++            continue;
++        const std::string id = std::string("settings:") + page.name;
++        results.push_back({id, SearchResult::Kind::Setting, title, {},
++                           settings && !settings->icon.empty() ? settings->icon : "preferences-system",
++                           score + usage.bonus(id), page.name});
++    }
++    sortByScore(results);
++    return results;
++}
++
++std::vector<SearchResult> searchCommands(const std::vector<std::string> &terms, const SearchUsage &usage)
++{
++    std::vector<SearchResult> results;
++    for (const Command &command : kCommands) {
++        const std::string title = tr(command.title);
++        const double score = searchScore({{searchFold(title), 1},
++                                          {searchFold(tr(command.keywords)), 0.8},
++                                          {searchFold(command.keywords), 0.65}},
++                                         terms);
++        if (score < kMinimumSearchScore)
++            continue;
++        const std::string id = std::string("cmd:") + command.name;
++        results.push_back({id, SearchResult::Kind::Command, title, {}, command.icon, score + usage.bonus(id),
++                           command.name});
++    }
++    sortByScore(results);
++    return results;
++}
++
++std::optional<SearchResult> searchCalculation(const std::string &query)
++{
++    const base::Locale &locale = base::Locale::system();
++    const std::optional<Calculation> calculation = calculate(query, locale);
++    if (!calculation)
++        return std::nullopt;
++    SearchResult result;
++    result.id = "calculation";
++    result.kind = SearchResult::Kind::Calculation;
++    result.icon = "accessories-calculator";
++    result.value = formatNumber(calculation->value, locale, false);
++    const std::string number = formatNumber(calculation->value, locale, true);
++    if (calculation->unit.empty()) {
++        result.title = "= " + number;
++        result.subtitle = std::string(strings::trimmed(query));
++    } else {
++        result.title = number + " " + calculation->unit;
++        result.subtitle = calculation->from + " · " + tr(calculation->quantity);
++    }
++    return result;
++}
++
++// Folders left out of the index; hidden ones are left out of the results.
++static constexpr const char *kPrunedNames = ".git .hg .svn node_modules .cache .npm .cargo .rustup .local .mozilla "
++                                            ".var .steam .wine __pycache__ .venv venv .gradle .m2 .pnpm-store";
++
++// On a worker.
++static std::vector<SearchResult> rankFiles(const std::string &output, const std::string &home,
++                                           const std::vector<std::string> &terms,
++                                           const std::map<std::string, int> &counts)
++{
++    std::vector<SearchResult> results;
++    const std::string prefix = home + "/";
++    for (const std::string_view path : strings::splitViews(output, '\n', strings::SplitBehavior::SkipEmptyParts)) {
++        if (!path.starts_with(prefix) || path.find("/.", home.size()) != std::string_view::npos)
++            continue;
++        const std::string_view relative = path.substr(prefix.size());
++        const size_t slash = relative.rfind('/');
++        const std::string_view name = slash == std::string_view::npos ? relative : relative.substr(slash + 1);
++        double score = searchScore({{searchFold(name), 1}}, terms);
++        if (score == 0)
++            continue;
++        // ~/Documents/x before ~/a/b/c/x.
++        score -= std::min<double>(15, 2.0 * double(1 + std::count(relative.begin(), relative.end(), '/')));
++        SearchResult result;
++        result.id = "file:" + std::string(path);
++        result.title = strings::sanitizedUtf8(name);
++        result.subtitle = slash == std::string_view::npos ? "~" : "~/" + strings::sanitizedUtf8(relative.substr(0, slash));
++        result.score = score + SearchUsage::bonus(counts, result.id);
++        result.value = path;
++        results.push_back(std::move(result));
++    }
++    sortByScore(results);
++    std::vector<SearchResult> found;
++    for (SearchResult &result : results) {
++        if (found.size() == FileSearch::kMaximumResults)
++            break;
++        // Gone since it was indexed.
++        if (access(result.value.c_str(), F_OK) != 0)
++            continue;
++        result.icon = mimeIconNameForFile(result.value);
++        found.push_back(std::move(result));
++    }
++    return found;
++}
++
++static std::string findProgram(const std::string &name)
++{
++    const std::string path = base::paths::findExecutable(name);
++    const std::string administrative = "/usr/sbin/" + name;
++    return path.empty() && access(administrative.c_str(), X_OK) == 0 ? administrative : path;
++}
++
++FileSearch::FileSearch(const SearchUsage &usage, std::string home, std::string index)
++    : m_usage(usage)
++    , m_home(std::move(home))
++    , m_index(std::move(index))
++    , m_updatedb(findProgram("updatedb.plocate"))
++    , m_plocate(findProgram("plocate"))
++{
++}
++
++void FileSearch::refresh()
++{
++    const auto now = std::chrono::steady_clock::now();
++    if (m_updatedb.empty() || (m_indexer && m_indexer->isRunning()) || (m_indexed && now - *m_indexed < kIndexAge))
++        return;
++    std::error_code error;
++    const std::filesystem::path directory = std::filesystem::path(m_index).parent_path();
++    std::filesystem::create_directories(directory, error);
++    // It lists the names of all files.
++    std::filesystem::permissions(directory, std::filesystem::perms::owner_all, error);
++    m_indexer = std::make_unique<base::Process>();
++    m_indexer->setOomProtectionDropped(true);
++    m_indexer->onFinished = [this](int exitCode, bool crashed) {
++        if (exitCode != 0 || crashed)
++            return;
++        m_indexed = std::chrono::steady_clock::now();
++        if (onIndexed)
++            onIndexed();
++    };
++    m_indexer->start(m_updatedb, {"--require-visibility", "no", "--database-root", m_home, "--output", m_index,
++                                  "--prunepaths", "", "--prunefs", "", "--prunenames", kPrunedNames});
++}
++
++void FileSearch::search(const std::string &query, std::function<void(std::vector<SearchResult>)> done)
++{
++    cancel();
++    const std::vector<std::string> words = strings::splitWhitespace(query);
++    if (m_plocate.empty() || strings::join(words, "").size() < 2 || access(m_index.c_str(), R_OK) != 0)
++        return;
++    std::vector<std::string> arguments {"--database", m_index, "--ignore-case", "--basename", "--limit", "2000", "--"};
++    for (const std::string &word : words) {
++        // Its patterns: what the user types is meant as it is.
++        std::string escaped;
++        for (const char c : word) {
++            if (std::string_view("*?[]\\").find(c) != std::string_view::npos)
++                escaped += '\\';
++            escaped += c;
++        }
++        // With an escape it is a pattern for the whole name.
++        arguments.push_back(escaped == word ? word : "*" + escaped + "*");
++    }
++    m_search = std::make_unique<base::Process>();
++    m_search->setOomProtectionDropped(true);
++    m_search->onFinished = [this, terms = searchTerms(query), done = std::move(done)](int, bool crashed) {
++        // It exits with 1 when nothing matches.
++        if (crashed)
++            return;
++        m_ranking = base::runInThread([output = m_search->standardOutput(), home = m_home, terms,
++                                       counts = m_usage.counts()] { return rankFiles(output, home, terms, counts); },
++                                      done);
++    };
++    m_search->start(m_plocate, arguments);
++}
++
++void FileSearch::cancel()
++{
++    m_search.reset();
++    m_ranking.cancel();
++}
++
++} // namespace cutefish::shell
+diff --git a/src/shell/search/search_sources.h b/src/shell/search/search_sources.h
+new file mode 100644
+index 0000000..58cc314
+--- /dev/null
++++ b/src/shell/search/search_sources.h
+@@ -0,0 +1,96 @@
++// Copyright 2026 KintsugiOS
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CUTEFISH_SHELL_SEARCH_SEARCH_SOURCES_H_
++#define CUTEFISH_SHELL_SEARCH_SEARCH_SOURCES_H_
++
++#include <chrono>
++#include <functional>
++#include <map>
++#include <memory>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/process.h"
++#include "base/thread_pool.h"
++
++namespace cutefish::shell {
++
++class Applications;
++
++struct SearchResult {
++    enum class Kind { Calculation, Application, Setting, Command, File };
++
++    // Under which its uses are counted, such as "app:firefox".
++    std::string id;
++    Kind kind = Kind::File;
++    std::string title;
++    std::string subtitle;
++    // A name from the icon theme or a file.
++    std::string icon;
++    double score = 0;
++    // The text to copy, the desktop id, the settings page, the command or the path.
++    std::string value;
++};
++
++// How often each result was opened, so that the usual ones come first.
++class SearchUsage
++{
++public:
++    explicit SearchUsage(std::string path);
++
++    double bonus(const std::string &id) const { return bonus(m_counts, id); }
++    void record(const std::string &id);
++
++    const std::map<std::string, int> &counts() const { return m_counts; }
++    static double bonus(const std::map<std::string, int> &counts, const std::string &id);
++
++private:
++    std::string m_path;
++    std::map<std::string, int> m_counts;
++    base::Job m_load;
++};
++
++// Each sorted, the best first.
++std::vector<SearchResult> searchApplications(const Applications &applications, const std::vector<std::string> &terms,
++                                             const SearchUsage &usage);
++std::vector<SearchResult> searchSettings(const Applications &applications, const std::vector<std::string> &terms,
++                                         const SearchUsage &usage);
++std::vector<SearchResult> searchCommands(const std::vector<std::string> &terms, const SearchUsage &usage);
++std::optional<SearchResult> searchCalculation(const std::string &query);
++
++// What is in the home folder, by name. plocate keeps the index, one of the user's
++// own: the system's is renewed once a day.
++class FileSearch
++{
++public:
++    static constexpr std::chrono::seconds kIndexAge {120};
++    static constexpr size_t kMaximumResults = 20;
++
++    FileSearch(const SearchUsage &usage, std::string home, std::string index);
++
++    // Unless the index is recent.
++    void refresh();
++    // Drops the search before. `done` is not called when nothing can be found.
++    void search(const std::string &query, std::function<void(std::vector<SearchResult>)> done);
++    void cancel();
++
++    std::function<void()> onIndexed;
++
++private:
++    const SearchUsage &m_usage;
++    std::string m_home;
++    std::string m_index;
++    std::string m_updatedb;
++    std::string m_plocate;
++    std::optional<std::chrono::steady_clock::time_point> m_indexed;
++    std::unique_ptr<base::Process> m_indexer;
++    std::unique_ptr<base::Process> m_search;
++    base::Job m_ranking;
++};
++
++} // namespace cutefish::shell
++
++#endif // CUTEFISH_SHELL_SEARCH_SEARCH_SOURCES_H_
+diff --git a/src/shell/search/search_view.cpp b/src/shell/search/search_view.cpp
+new file mode 100644
+index 0000000..707ee3e
+--- /dev/null
++++ b/src/shell/search/search_view.cpp
+@@ -0,0 +1,395 @@
++// Copyright 2026 KintsugiOS
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "shell/search/search_view.h"
++
++#include <algorithm>
++#include <cmath>
++
++#include "base/i18n.h"
++#include "shell/common/file_theme_icon.h"
++#include "toolkit/compositor_colors.h"
++#include "ui/application.h"
++#include "ui/icon.h"
++#include "ui/keys.h"
++#include "ui/label.h"
++#include "ui/painter.h"
++#include "ui/theme.h"
++#include "ui/window.h"
++
++using cutefish::i18n::tr;
++
++namespace cutefish::shell {
++
++static constexpr double kPadding = 8;
++static constexpr double kRowPadding = 10;
++static constexpr double kRowRadius = 10;
++static constexpr double kGlyphSize = 22;
++static constexpr double kGlyphLeft = 18;
++static constexpr double kFieldTextLeft = kGlyphLeft + kGlyphSize + 12;
++static constexpr double kHeaderHeight = 26;
++static constexpr double kRowHeight = 34;
++static constexpr double kTopRowHeight = 50;
++static constexpr double kIconSize = 24;
++static constexpr double kTopIconSize = 36;
++// A single-colour glyph fills its square, unlike a program's icon.
++static constexpr double kGlyphRatio = 0.75;
++// Smaller artwork is a monochrome glyph in some themes.
++static constexpr int kIconThemeSize = 96;
++
++class SearchView::Field final : public ui::TextField
++{
++public:
++    explicit Field(SearchView *view)
++        : m_view(view)
++    {
++    }
++
++protected:
++    bool keyPress(const ui::KeyEvent &event) override
++    {
++        return m_view->handleKey(event) || ui::TextField::keyPress(event);
++    }
++
++private:
++    SearchView *m_view;
++};
++
++class SearchView::Row final : public ui::View
++{
++public:
++    explicit Row(SearchView *view, int index)
++        : m_view(view)
++        , m_index(index)
++        , m_icon(addChild<FileThemeIcon>())
++        , m_title(addChild<ui::Label>())
++        , m_subtitle(addChild<ui::Label>())
++    {
++        setName("search-row");
++        m_icon->setThemeSize(kIconThemeSize);
++        m_title->setVerticallyCentered(true);
++        m_title->setElide(ui::Label::Elide::Right);
++        m_subtitle->setVerticallyCentered(true);
++        // Keeps the end of a long path.
++        m_subtitle->setElide(ui::Label::Elide::Middle);
++        setTracksHover(true);
++    }
++
++    void show(const SearchResult &result, bool top, bool selected)
++    {
++        const ui::Theme &theme = ui::Theme::current();
++        m_top = top;
++        m_selected = selected;
++        const std::string icon = iconFor(result);
++        const bool glyph = icon.ends_with("-symbolic");
++        m_iconSize = (top ? kTopIconSize : kIconSize) * (glyph ? kGlyphRatio : 1);
++        m_icon->setSize(m_iconSize);
++        m_icon->setIconName(icon);
++        m_icon->setColor(!glyph ? std::optional<ui::ColorRecipe>()
++                                : selected ? ui::ColorId::HighlightedText : ui::ColorId::Text);
++        m_title->setText(result.title);
++        m_title->setFontSize(theme.fontSize() * (top ? 1.15 : 1));
++        m_title->setWeight(top ? 600 : 400);
++        m_title->setColor(selected ? ui::ColorId::HighlightedText : ui::ColorId::Text);
++        m_subtitle->setText(result.subtitle);
++        m_subtitle->setFontSize(theme.fontSize() * 0.9);
++        m_subtitle->setColor(selected ? ui::ColorId::HighlightedText : ui::ColorId::DisabledText);
++        requestLayout();
++        requestPaint();
++    }
++
++    bool acceptsPointer() const override { return true; }
++
++protected:
++    void layout() override
++    {
++        const ui::RectF bounds = localRect();
++        m_icon->setGeometry({kRowPadding + (kTopIconSize - m_iconSize) / 2, (bounds.height - m_iconSize) / 2, m_iconSize,
++                             m_iconSize});
++        const double left = kRowPadding + kTopIconSize + kRowPadding;
++        const double width = std::max(0.0, bounds.width - left - kRowPadding);
++        const ui::SizeF title = m_title->sizeHint();
++        const ui::SizeF subtitle = m_subtitle->sizeHint();
++        if (m_top && !m_subtitle->text().empty()) {
++            const double top = std::round((bounds.height - title.height - subtitle.height) / 2);
++            m_title->setGeometry({left, top, width, title.height});
++            m_subtitle->setGeometry({left, top + title.height, width, subtitle.height});
++            return;
++        }
++        // The path gets what the name leaves, but a long name leaves it a third.
++        const double wanted = m_subtitle->text().empty() ? 0 : std::ceil(subtitle.width) + kRowPadding;
++        const double titleWidth = std::min(std::ceil(title.width), width - std::min(wanted, width / 3));
++        m_title->setGeometry({left, 0, titleWidth, bounds.height});
++        const double subtitleLeft = left + titleWidth + kRowPadding;
++        m_subtitle->setGeometry({subtitleLeft, 0, std::max(0.0, left + width - subtitleLeft), bounds.height});
++    }
++
++    void paint(ui::Painter &painter) override
++    {
++        if (m_selected)
++            painter.drawRoundedRect(localRect(), {kRowRadius, 0, ui::themeCorners()}, ui::Theme::current().highlight);
++    }
++
++    void hoverMove(const ui::PointerEvent &event) override
++    {
++        if (m_view->pointerMoved(mapToWindow(event.position)))
++            m_view->select(m_index);
++    }
++
++    void pointerPress(const ui::PointerEvent &event) override { m_pressed = event.button == ui::MouseButton::Left; }
++
++    void pointerRelease(const ui::PointerEvent &event) override
++    {
++        const bool clicked = m_pressed && localRect().contains(event.position);
++        m_pressed = false;
++        if (clicked)
++            m_view->activate(m_index, event.modifiers & (ui::ControlModifier | ui::SuperModifier));
++    }
++
++private:
++    std::string iconFor(const SearchResult &result) const
++    {
++        if (result.icon.starts_with('/'))
++            return result.icon;
++        const double scale = window() ? window()->scale() : 1;
++        if (!result.icon.empty() && !ui::themeIconPath(result.icon, kIconThemeSize, scale).empty())
++            return result.icon;
++        return result.kind == SearchResult::Kind::File ? "text-x-generic" : "application-x-executable";
++    }
++
++    SearchView *m_view;
++    const int m_index;
++    FileThemeIcon *m_icon;
++    ui::Label *m_title;
++    ui::Label *m_subtitle;
++    double m_iconSize = 0;
++    bool m_top = false;
++    bool m_selected = false;
++    bool m_pressed = false;
++};
++
++SearchView::SearchView()
++    : m_field(addChild<Field>(this))
++    , m_glyph(addChild<ui::Icon>("search", kGlyphSize))
++{
++    setName("search");
++    m_field->setFrameVisible(false);
++    m_field->setTextMargins(kFieldTextLeft, kGlyphLeft);
++    // The calculator's parser and the file search get no more either.
++    m_field->setMaximumLength(200);
++    m_field->setPlaceholder(tr("Search"));
++    m_field->onTextChanged = [this] {
++        if (onQueryChanged)
++            onQueryChanged();
++    };
++    m_glyph->setColor(ui::ColorId::DisabledText);
++    m_languageChanged = ui::Application::instance()->languageChanged.connect([this] { retranslate(); });
++}
++
++SearchView::~SearchView() = default;
++
++ui::TextField *SearchView::field() const
++{
++    return m_field;
++}
++
++const std::string &SearchView::query() const
++{
++    return m_field->text();
++}
++
++void SearchView::setQuery(std::string query)
++{
++    m_field->setText(std::move(query));
++}
++
++void SearchView::reset()
++{
++    m_field->setFontSize(ui::Theme::current().fontSize() * 1.6);
++    m_pointerKnown = false;
++    m_field->setFocus();
++    m_field->selectAll();
++    requestLayout();
++}
++
++void SearchView::retranslate()
++{
++    m_field->setPlaceholder(tr("Search"));
++    // The results' own texts are translated as they are searched.
++    if (onQueryChanged)
++        onQueryChanged();
++}
++
++static double heightOf(const std::vector<SearchSection> &sections)
++{
++    double height = SearchView::kFieldHeight;
++    bool top = true;
++    for (const SearchSection &section : sections) {
++        if (section.results.empty())
++            continue;
++        height += kHeaderHeight + double(section.results.size()) * (top ? kTopRowHeight : kRowHeight);
++        top = false;
++    }
++    return top ? height : height + kPadding;
++}
++
++void SearchView::setSections(std::vector<SearchSection> sections, bool keepSelection)
++{
++    while (m_maximumHeight > 0 && sections.size() > 1 && heightOf(sections) > m_maximumHeight) {
++        const auto longest = std::max_element(sections.begin() + 1, sections.end(),
++                                              [](const SearchSection &a, const SearchSection &b) {
++                                                  return a.results.size() < b.results.size();
++                                              });
++        if (longest->results.empty())
++            break;
++        longest->results.pop_back();
++    }
++
++    const std::string selected = keepSelection && m_current >= 0 ? m_results[size_t(m_current)].id : std::string();
++    m_results.clear();
++    m_headers.clear();
++    for (SearchSection &section : sections) {
++        if (section.results.empty())
++            continue;
++        m_headers.push_back({section.title, m_results.size()});
++        for (SearchResult &result : section.results)
++            m_results.push_back(std::move(result));
++    }
++    m_current = m_results.empty() ? -1 : 0;
++    for (size_t i = 0; i < m_results.size() && !selected.empty(); ++i) {
++        if (m_results[i].id == selected)
++            m_current = int(i);
++    }
++
++    while (m_rows.size() < m_results.size())
++        m_rows.push_back(addChild<Row>(this, int(m_rows.size())));
++    for (size_t i = 0; i < m_rows.size(); ++i) {
++        m_rows[i]->setVisible(i < m_results.size());
++        if (i < m_results.size())
++            m_rows[i]->show(m_results[i], i == 0, int(i) == m_current);
++    }
++    while (m_headerLabels.size() < m_headers.size()) {
++        ui::Label *label = addChild<ui::Label>();
++        label->setVerticallyCentered(true);
++        label->setWeight(600);
++        label->setColor(ui::ColorId::DisabledText);
++        m_headerLabels.push_back(label);
++    }
++    for (size_t i = 0; i < m_headerLabels.size(); ++i) {
++        m_headerLabels[i]->setVisible(i < m_headers.size());
++        if (i < m_headers.size()) {
++            m_headerLabels[i]->setText(tr(m_headers[i].title));
++            m_headerLabels[i]->setFontSize(ui::Theme::current().fontSize() * 0.85);
++        }
++    }
++    requestLayout();
++    requestPaint();
++}
++
++int SearchView::preferredHeight() const
++{
++    if (m_results.empty())
++        return kFieldHeight;
++    const ui::RectF last = rowRect(count() - 1);
++    return int(std::lround(last.y + last.height + kPadding));
++}
++
++ui::RectF SearchView::rowRect(int index) const
++{
++    double y = kFieldHeight;
++    for (const Header &header : m_headers) {
++        if (int(header.row) <= index)
++            y += kHeaderHeight;
++    }
++    if (index > 0)
++        y += kTopRowHeight + (index - 1) * kRowHeight;
++    return {kPadding, y, kWidth - 2 * kPadding, index == 0 ? kTopRowHeight : kRowHeight};
++}
++
++void SearchView::select(int index)
++{
++    if (index == m_current || index < 0 || index >= count())
++        return;
++    const int previous = m_current;
++    m_current = index;
++    for (const int row : {previous, index}) {
++        if (row >= 0)
++            m_rows[size_t(row)]->show(m_results[size_t(row)], row == 0, row == m_current);
++    }
++}
++
++void SearchView::activate(int index, bool alternative)
++{
++    if (index < 0 || index >= count() || !onActivated)
++        return;
++    // Closing may change the results.
++    const SearchResult result = m_results[size_t(index)];
++    onActivated(result, alternative);
++}
++
++bool SearchView::pointerMoved(ui::PointF windowPosition)
++{
++    const bool moved = m_pointerKnown
++                       && (windowPosition.x != m_lastPointer.x || windowPosition.y != m_lastPointer.y);
++    m_pointerKnown = true;
++    m_lastPointer = windowPosition;
++    return moved;
++}
++
++bool SearchView::handleKey(const ui::KeyEvent &event)
++{
++    const auto step = [this](int by) {
++        if (count() > 0)
++            select((m_current + by + count()) % count());
++    };
++    switch (event.key) {
++    case ui::key::Escape:
++        if (!m_field->text().empty())
++            m_field->setText({});
++        else if (onCloseRequested)
++            onCloseRequested();
++        return true;
++    case ui::key::Up:
++        step(-1);
++        return true;
++    case ui::key::Down:
++        step(1);
++        return true;
++    case ui::key::Tab:
++        step(event.modifiers & ui::ShiftModifier ? -1 : 1);
++        return true;
++    case ui::key::Return:
++    case ui::key::KeypadEnter:
++        // Command arrives as either, by the keyboard's convention.
++        activate(m_current, event.modifiers & (ui::ControlModifier | ui::SuperModifier));
++        return true;
++    default:
++        return false;
++    }
++}
++
++void SearchView::layout()
++{
++    m_field->setGeometry({0, 0, geometry().width, double(kFieldHeight)});
++    m_glyph->setGeometry({kGlyphLeft, (kFieldHeight - kGlyphSize) / 2, kGlyphSize, kGlyphSize});
++    for (int i = 0; i < count(); ++i)
++        m_rows[size_t(i)]->setGeometry(rowRect(i));
++    for (size_t i = 0; i < m_headers.size(); ++i) {
++        const ui::RectF row = rowRect(int(m_headers[i].row));
++        m_headerLabels[i]->setGeometry({row.x + kRowPadding, row.y - kHeaderHeight, row.width - 2 * kRowPadding,
++                                        kHeaderHeight});
++    }
++}
++
++void SearchView::paint(ui::Painter &painter)
++{
++    if (onPainted)
++        onPainted();
++    if (!m_results.empty()) {
++        painter.fillRect({kPadding, double(kFieldHeight), geometry().width - 2 * kPadding, 1},
++                         ui::color(toolkit::CompositorColor::ClipboardHairline));
++    }
++}
++
++} // namespace cutefish::shell
+diff --git a/src/shell/search/search_view.h b/src/shell/search/search_view.h
+new file mode 100644
+index 0000000..5a51c4e
+--- /dev/null
++++ b/src/shell/search/search_view.h
+@@ -0,0 +1,102 @@
++// Copyright 2026 KintsugiOS
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CUTEFISH_SHELL_SEARCH_SEARCH_VIEW_H_
++#define CUTEFISH_SHELL_SEARCH_SEARCH_VIEW_H_
++
++#include <functional>
++#include <string>
++#include <vector>
++
++#include "base/signal.h"
++#include "shell/search/search_sources.h"
++#include "ui/text_field.h"
++#include "ui/view.h"
++
++namespace cutefish::ui {
++class Icon;
++class Label;
++} // namespace cutefish::ui
++
++namespace cutefish::shell {
++
++struct SearchSection {
++    // Not translated.
++    const char *title = "";
++    std::vector<SearchResult> results;
++};
++
++// The field, and under it the results in sections. The first section is the top
++// hit's, drawn larger.
++class SearchView : public ui::View
++{
++public:
++    static constexpr int kWidth = 680;
++    static constexpr int kFieldHeight = 56;
++
++    SearchView();
++    ~SearchView() override;
++
++    // As the panel opens: the last query stays, selected, so typing replaces it.
++    void reset();
++    // What does not fit into the height is left out, from the longest section first.
++    void setMaximumHeight(int height) { m_maximumHeight = height; }
++    // Keeps the selected result selected when `keepSelection` is set and it is still there.
++    void setSections(std::vector<SearchSection> sections, bool keepSelection);
++    int preferredHeight() const;
++
++    const std::string &query() const;
++    void setQuery(std::string query);
++
++    // Of the rows shown; -1 for none.
++    int currentIndex() const { return m_current; }
++    int count() const { return int(m_results.size()); }
++    const SearchResult &result(int index) const { return m_results[size_t(index)]; }
++    void select(int index);
++    ui::RectF rowRect(int index) const;
++    ui::TextField *field() const;
++
++    std::function<void()> onQueryChanged;
++    std::function<void()> onCloseRequested;
++    // `alternative` with Command, which shows a file in its folder.
++    std::function<void(const SearchResult &result, bool alternative)> onActivated;
++    // Before each paint, so the window's glass follows the theme.
++    std::function<void()> onPainted;
++
++protected:
++    void layout() override;
++    void paint(ui::Painter &painter) override;
++
++private:
++    class Field;
++    class Row;
++    struct Header {
++        const char *title;
++        // The row it is above.
++        size_t row;
++    };
++
++    bool handleKey(const ui::KeyEvent &event);
++    bool pointerMoved(ui::PointF windowPosition);
++    void activate(int index, bool alternative);
++    void retranslate();
++
++    Field *m_field;
++    ui::Icon *m_glyph;
++    std::vector<SearchResult> m_results;
++    std::vector<Header> m_headers;
++    // Kept for the next results; those past the ones shown are hidden.
++    std::vector<Row *> m_rows;
++    std::vector<ui::Label *> m_headerLabels;
++    int m_current = -1;
++    int m_maximumHeight = 0;
++    // Where the pointer last was, in window coordinates; none since opening.
++    bool m_pointerKnown = false;
++    ui::PointF m_lastPointer;
++    base::Subscription m_languageChanged;
++};
++
++} // namespace cutefish::shell
++
++#endif // CUTEFISH_SHELL_SEARCH_SEARCH_VIEW_H_
+diff --git a/tests/accelerator_dispatch_test.cpp b/tests/accelerator_dispatch_test.cpp
+index 7b7fdc2..55f50cd 100644
+--- a/tests/accelerator_dispatch_test.cpp
++++ b/tests/accelerator_dispatch_test.cpp
+@@ -23,8 +23,8 @@ TEST_F(AcceleratorTest, ALoneMetaOpensTheLaunchpadAndMetaChordsDoNot)
+ 
+     ASSERT_EQ(AcceleratorConfigResult::Success,
+               configuration->addUserAccelerator(toActionId(AcceleratorAction::ToggleAppList),
+-                                                Accelerator(XKB_KEY_space, MetaDown)));
+-    chord({KEY_LEFTMETA}, KEY_SPACE);
++                                                Accelerator(XKB_KEY_j, MetaDown)));
++    chord({KEY_LEFTMETA}, KEY_J);
+     EXPECT_EQ(2, delegate.appListToggles);
+ 
+     chord({KEY_LEFTMETA}, KEY_L);
+@@ -409,11 +409,11 @@ TEST_F(AcceleratorTest, UnderTheCommandConventionApplicationsGetCommandAsCtrl)
+     EXPECT_EQ(expected, keyboardDelegate->keys);
+ 
+     keyboardDelegate->keys.clear();
+-    chord({KEY_LEFTALT}, KEY_SPACE);
++    chord({KEY_LEFTALT}, KEY_J);
+     EXPECT_EQ(0, delegate.appListToggles);
+     const std::vector<std::pair<uint32_t, bool>> space = {{KEY_LEFTCTRL, true},
+-                                                          {KEY_SPACE, true},
+-                                                          {KEY_SPACE, false},
++                                                          {KEY_J, true},
++                                                          {KEY_J, false},
+                                                           {KEY_LEFTCTRL, false}};
+     EXPECT_EQ(space, keyboardDelegate->keys);
+ 
+@@ -503,6 +503,19 @@ TEST_F(AcceleratorTest, ScreenCaptureKeysGoToTheShellUnderBothConventions)
+     }
+ }
+ 
++TEST_F(AcceleratorTest, CommandSpaceTogglesTheSearchUnderBothConventions)
++{
++    wm::Window *window = makeWindow(base::Rect(100, 100, 300, 200));
++    manager.activation()->activate(window);
++    chord({KEY_LEFTMETA}, KEY_SPACE);
++    EXPECT_EQ(1, delegate.searchToggles);
++
++    seat.setShortcutConvention(input::ShortcutConvention::Command);
++    configuration->setConvention(input::ShortcutConvention::Command);
++    chord({KEY_LEFTALT}, KEY_SPACE);
++    EXPECT_EQ(2, delegate.searchToggles);
++}
++
+ TEST_F(AcceleratorTest, TheClipboardHistoryKeyGoesToTheShellUnderBothConventions)
+ {
+     wm::Window *window = makeWindow(base::Rect(100, 100, 300, 200));
+diff --git a/tests/accelerator_test.cpp b/tests/accelerator_test.cpp
+index a7cb76c..44bad70 100644
+--- a/tests/accelerator_test.cpp
++++ b/tests/accelerator_test.cpp
+@@ -262,7 +262,7 @@ TEST(AcceleratorConfiguration, EachConventionKeepsItsOwnOverrides)
+     const auto maximize = toActionId(AcceleratorAction::ToggleMaximized);
+     const auto launchpad = toActionId(AcceleratorAction::ToggleAppList);
+     const Accelerator pcBinding(XKB_KEY_k, MetaDown | ControlDown);
+-    const Accelerator commandBinding(XKB_KEY_space, MetaDown);
++    const Accelerator commandBinding(XKB_KEY_j, MetaDown);
+ 
+     AcceleratorConfiguration configuration(file);
+     configuration.initialize();
+@@ -317,7 +317,7 @@ TEST(AcceleratorConfiguration, CustomCommandsPersistSurviveRestoreAllAndAreRemov
+ {
+     input_test::TemporaryDirectory directory;
+     const std::string file = directory.filePath("compositor.conf");
+-    const Accelerator metaSpace(XKB_KEY_space, MetaDown);
++    const Accelerator metaJ(XKB_KEY_j, MetaDown);
+     AcceleratorActionId slot = 0;
+     {
+         AcceleratorConfiguration configuration(file);
+@@ -333,15 +333,15 @@ TEST(AcceleratorConfiguration, CustomCommandsPersistSurviveRestoreAllAndAreRemov
+         EXPECT_TRUE(configuration.isValid(slot));
+         EXPECT_TRUE(configuration.defaultAcceleratorsForId(slot).empty());
+ 
+-        ASSERT_EQ(AcceleratorConfigResult::Success, configuration.addUserAccelerator(slot, metaSpace));
+-        EXPECT_EQ(static_cast<AcceleratorAction>(slot), *configuration.findAcceleratorAction(metaSpace));
++        ASSERT_EQ(AcceleratorConfigResult::Success, configuration.addUserAccelerator(slot, metaJ));
++        EXPECT_EQ(static_cast<AcceleratorAction>(slot), *configuration.findAcceleratorAction(metaJ));
+         // A custom command shortcut is not a change to the defaults.
+         EXPECT_FALSE(configuration.hasCustomAccelerators());
+ 
+         // Restoring every default keeps the user's own shortcuts.
+         configuration.restoreAllDefaults();
+-        ASSERT_TRUE(configuration.findAcceleratorAction(metaSpace));
+-        EXPECT_EQ(static_cast<AcceleratorAction>(slot), *configuration.findAcceleratorAction(metaSpace));
++        ASSERT_TRUE(configuration.findAcceleratorAction(metaJ));
++        EXPECT_EQ(static_cast<AcceleratorAction>(slot), *configuration.findAcceleratorAction(metaJ));
+     }
+     {
+         AcceleratorConfiguration configuration(file);
+@@ -350,23 +350,23 @@ TEST(AcceleratorConfiguration, CustomCommandsPersistSurviveRestoreAllAndAreRemov
+         ASSERT_TRUE(command);
+         EXPECT_EQ("Launcher", command->name);
+         EXPECT_EQ("launcher --toggle", command->command);
+-        ASSERT_TRUE(configuration.findAcceleratorAction(metaSpace));
++        ASSERT_TRUE(configuration.findAcceleratorAction(metaJ));
+ 
+         // Renaming keeps the slot and its keys.
+         EXPECT_EQ(slot, configuration.setCustomCommand(slot, "Search", "launcher --search"));
+         EXPECT_EQ("Search", configuration.customCommand(slot)->name);
+-        EXPECT_TRUE(configuration.findAcceleratorAction(metaSpace));
++        EXPECT_TRUE(configuration.findAcceleratorAction(metaJ));
+         // Only custom slots can be given a command.
+         EXPECT_FALSE(configuration.setCustomCommand(toActionId(AcceleratorAction::LockScreen), "x", "y"));
+ 
+         EXPECT_TRUE(configuration.removeCustomCommand(slot));
+         EXPECT_FALSE(configuration.customCommand(slot));
+-        EXPECT_FALSE(configuration.findAcceleratorAction(metaSpace));
++        EXPECT_FALSE(configuration.findAcceleratorAction(metaJ));
+     }
+     AcceleratorConfiguration configuration(file);
+     configuration.initialize();
+     EXPECT_TRUE(configuration.customCommands().empty());
+-    EXPECT_FALSE(configuration.findAcceleratorAction(metaSpace));
++    EXPECT_FALSE(configuration.findAcceleratorAction(metaJ));
+     // The freed slot is the first one handed out again.
+     EXPECT_EQ(slot, configuration.setCustomCommand(std::nullopt, "Again", "true"));
+     EXPECT_FALSE(acceleratorActionFromName("custom-32"));
+@@ -513,15 +513,15 @@ TEST_F(AcceleratorTest, ServiceValidatesConfirmsAndReportsConflicts)
+     EXPECT_EQ("1", answer["keyText"].toString());
+ 
+     EXPECT_EQ("success",
+-              parse(service.addAccelerator("toggle-app-list", KEY_SPACE, 0,
++              parse(service.addAccelerator("toggle-app-list", KEY_J, 0,
+                                            MetaDown))
+                       ["result"].toString());
+-    chord({KEY_LEFTMETA}, KEY_SPACE);
++    chord({KEY_LEFTMETA}, KEY_J);
+     EXPECT_EQ(1, delegate.appListToggles);
+     EXPECT_EQ("success",
+               parse(service.restoreDefault("toggle-app-list"))
+                       ["result"].toString());
+-    chord({KEY_LEFTMETA}, KEY_SPACE);
++    chord({KEY_LEFTMETA}, KEY_J);
+     EXPECT_EQ(1, delegate.appListToggles);
+ 
+     const Accelerator metaTap(XKB_KEY_Super_L, NoModifier, Accelerator::KeyState::Released);
+@@ -613,7 +613,7 @@ TEST_F(AcceleratorTest, ServiceListsActionsWithTheirDefaultsOverTheBus)
+     const auto reply = proxy.call("accelerators");
+     ASSERT_FALSE(reply.isError()) << reply.error().message;
+     const base::json::Value actions = parse(reply.value<std::string>().value_or(""))["actions"];
+-    EXPECT_EQ(51u, actions.size());
++    EXPECT_EQ(52u, actions.size());
+     bool sawMaximize = false;
+     bool sawOverview = false;
+     for (const base::json::Value &action : actions.toArray()) {
+diff --git a/tests/accelerator_test_fixture.h b/tests/accelerator_test_fixture.h
+index fdb54ec..de0ee44 100644
+--- a/tests/accelerator_test_fixture.h
++++ b/tests/accelerator_test_fixture.h
+@@ -87,6 +87,7 @@ public:
+     void startCaptureMode() override { captures.push_back("capture-mode"); }
+     void stopScreenRecording() override { captures.push_back("stop-recording"); }
+     void toggleClipboardHistory() override { ++clipboardHistoryToggles; }
++    void toggleSearch() override { ++searchToggles; }
+     void mediaPlayPause() override { media.push_back("media-play-pause"); }
+     void mediaPause() override { media.push_back("media-pause"); }
+     void mediaPrevious() override { media.push_back("media-previous"); }
+@@ -104,6 +105,7 @@ public:
+ 
+     int appListToggles = 0;
+     int clipboardHistoryToggles = 0;
++    int searchToggles = 0;
+     std::vector<std::string> captures;
+     std::vector<std::string> levels;
+     std::vector<std::string> media;
+diff --git a/tests/shell/CMakeLists.txt b/tests/shell/CMakeLists.txt
+index b27dd03..f0eda70 100644
+--- a/tests/shell/CMakeLists.txt
++++ b/tests/shell/CMakeLists.txt
+@@ -39,3 +39,4 @@ target_compile_definitions(controlcenter_test PRIVATE CUTEFISH_SOURCE_DIR="${PRO
+ cutefish_add_shell_test(menubar_view_test cutefish-shell-menubar-view)
+ target_compile_definitions(menubar_view_test PRIVATE CUTEFISH_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+ cutefish_add_shell_test(app_menus_test cutefish-shell-app-menus)
++cutefish_add_shell_test(search_test cutefish-shell-search)
+diff --git a/tests/shell/menubar_view_test.cpp b/tests/shell/menubar_view_test.cpp
+index 28fc459..9800a81 100644
+--- a/tests/shell/menubar_view_test.cpp
++++ b/tests/shell/menubar_view_test.cpp
+@@ -396,6 +396,16 @@ TEST_F(MenuBarViewTest, ARightClickOnAControlOffersToRemoveIt)
+     bar->removePanels(&panels);
+ }
+ 
++TEST_F(MenuBarViewTest, TheMagnifyingGlassBeforeTheControlCentreOpensTheSearch)
++{
++    int searches = 0;
++    bar->onSearch = [&searches] { ++searches; };
++    const ui::RectF glass = onScreen(bar->searchIcon());
++    EXPECT_DOUBLE_EQ(onScreen(bar->controlIcon()).x, glass.x + glass.width);
++    click(glass.x + glass.width / 2, 14);
++    EXPECT_EQ(1, searches);
++}
++
+ TEST_F(MenuBarViewTest, AnIconTogglesItsPanelUnderItsPlate)
+ {
+     FakePanels panels;
+@@ -728,7 +738,7 @@ TEST_F(MenuBarViewTest, ApplicationItemsSitBeforeTheTrayOnWholePixels)
+     EXPECT_DOUBLE_EQ(43, rightSlot.width);
+     EXPECT_DOUBLE_EQ(leftSlot.x + leftSlot.width, rightSlot.x);
+     const ui::RectF next = onScreen(bar->batteryIcon()->isVisible() ? static_cast<ui::View *>(bar->batteryIcon())
+-                                                                     : bar->controlIcon());
++                                                                     : bar->searchIcon());
+     EXPECT_NEAR(next.x, rightSlot.x + rightSlot.width, 1);
+     EXPECT_EQ(base::Rect(int(leftSlot.x) + 3, 0, 52, 32), second->screenRect());
+     EXPECT_DOUBLE_EQ(std::round(rightSlot.x + 3), rightSlot.x + 3);
+diff --git a/tests/shell/search_test.cpp b/tests/shell/search_test.cpp
+new file mode 100644
+index 0000000..1de52ea
+--- /dev/null
++++ b/tests/shell/search_test.cpp
+@@ -0,0 +1,394 @@
++// Copyright 2026 KintsugiOS
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include <chrono>
++#include <filesystem>
++#include <fstream>
++#include <unistd.h>
++
++#include <linux/input-event-codes.h>
++
++#include <gtest/gtest.h>
++
++#include "base/locale.h"
++#include "clipboard/selection.h"
++#include "compositor/compositor.h"
++#include "compositor/surface.h"
++#include "fake_renderer.h"
++#include "input/input_manager.h"
++#include "input/seat.h"
++#include "loop_test_util.h"
++#include "scene/node.h"
++#include "scene/scene.h"
++#include "shell/common/file_thread.h"
++#include "shell/menubar/power_actions.h"
++#include "shell/search/search_calculator.h"
++#include "shell/search/search_match.h"
++#include "shell/search/search_panel.h"
++#include "shell/search/search_sources.h"
++#include "shell/search/search_view.h"
++#include "shell/shell.h"
++#include "shell/shell_input.h"
++#include "shell/shell_window.h"
++#include "shell_test_util.h"
++#include "shm_test_util.h"
++#include "temporary_directory.h"
++#include "wm/activation.h"
++#include "wm/window.h"
++#include "wm/window_manager.h"
++
++using namespace cutefish;
++using shell::SearchResult;
++
++namespace {
++
++const base::Rect kOutput(0, 0, 1440, 900);
++
++input::Timestamp at(int ms)
++{
++    return input::Timestamp(std::chrono::milliseconds(ms));
++}
++
++double score(const std::string &text, const std::string &query)
++{
++    return shell::searchScore({{shell::searchFold(text), 1}}, shell::searchTerms(query));
++}
++
++// As shown in German, or empty.
++std::string calculated(const std::string &query)
++{
++    const base::Locale german("de_DE");
++    const auto result = shell::calculate(query, german);
++    if (!result)
++        return {};
++    return shell::formatNumber(result->value, german, true) + (result->unit.empty() ? "" : " " + result->unit);
++}
++
++void writeFile(const std::string &path)
++{
++    std::filesystem::create_directories(std::filesystem::path(path).parent_path());
++    std::ofstream(path) << "text";
++}
++
++class SearchPanelTest : public testing::Test
++{
++protected:
++    scene::Scene scene;
++    scene::Node *surfaceContainer = scene.root()->addChild(std::make_unique<scene::Node>("surfaces"));
++    compositor::Compositor compositor {surfaceContainer};
++    testsupport::FakeRenderer renderer;
++    input::Seat seat {&compositor};
++    input::InputManager input {&seat};
++    wm::WindowManager manager {&compositor, &seat};
++    test::TemporaryDirectory directory;
++    std::unique_ptr<shell::Shell> shell;
++    std::vector<std::unique_ptr<compositor::Surface>> surfaces;
++    std::shared_ptr<compositor::ShmPool> pool = testsupport::makePool(1 << 22);
++    shell::PowerActions power {nullptr};
++    test::FakeApplications *applications = nullptr;
++    wm::Window *application = nullptr;
++    shell::SearchPanel *panel = nullptr;
++    int ms = 0;
++
++    void SetUp() override
++    {
++        scene.setSize(kOutput.size());
++        manager.setOutputBounds(kOutput);
++        input.setBounds(kOutput.size());
++        input.setEventSink(&manager);
++        shell::ShellEnvironment environment {&compositor, &manager, &seat};
++        environment.servicesSettings = directory.filePath("services.conf");
++        shell = std::make_unique<shell::Shell>(environment);
++        auto fake = std::make_unique<test::FakeApplications>();
++        applications = fake.get();
++        applications->addSimple("firefox", "Firefox", "firefox", "GenericName=Web Browser\n");
++        applications->addSimple("code", "Visual Studio Code");
++        applications->addSimple("editor", "Text Editor");
++        shell->setApplications(std::move(fake));
++        applications->scan();
++        application = openApplication(base::Rect(20, 20, 400, 300));
++
++        writeFile(home() + "/Documents/Rechnung 2026.pdf");
++        writeFile(home() + "/a/b/c/Rechnung alt.pdf");
++        writeFile(home() + "/.hidden/Rechnung.pdf");
++        writeFile(home() + "/project/node_modules/Rechnung.js");
++        panel = shell->addComponent(std::make_unique<shell::SearchPanel>(
++                shell.get(), &power,
++                shell::SearchPanel::Paths {home(), directory.filePath("cache/home.db"), usage()}));
++        frame();
++    }
++
++    void TearDown() override
++    {
++        shell.reset();
++        seat.shutdown();
++    }
++
++    std::string home() const { return directory.filePath("home"); }
++    std::string usage() const { return directory.filePath("data/usage.json"); }
++    shell::SearchView *view() const { return panel->view(); }
++    void frame() { compositor.updateTextures(renderer); }
++
++    wm::Window *openApplication(const base::Rect &bounds)
++    {
++        surfaces.push_back(compositor.createSurface());
++        compositor::Surface *surface = surfaces.back().get();
++        surface->attach(pool->createBuffer(bounds.size(), 0, bounds.width() * 4, render::PixelFormat::Bgrx8888,
++                                           nullptr),
++                        {});
++        surface->commit();
++        frame();
++        wm::Window *window = manager.createWindow(surface, {.requestedSize = bounds.size(), .applicationId = "app"});
++        window->setBounds(bounds);
++        window->activate();
++        return window;
++    }
++
++    void key(uint32_t code)
++    {
++        input.onKey(at(++ms), code, true);
++        input.onKey(at(++ms), code, false);
++    }
++
++    void click(double x, double y)
++    {
++        input.onPointerMotionAbsolute(at(++ms), {x, y});
++        input.onPointerButton(at(++ms), BTN_LEFT, true);
++        input.onPointerButton(at(++ms), BTN_LEFT, false);
++    }
++
++    std::vector<std::string> titles() const
++    {
++        std::vector<std::string> titles;
++        for (int i = 0; i < view()->count(); ++i)
++            titles.push_back(view()->result(i).title);
++        return titles;
++    }
++
++    bool shows(const std::string &title) const
++    {
++        const std::vector<std::string> shown = titles();
++        return std::find(shown.begin(), shown.end(), title) != shown.end();
++    }
++};
++
++} // namespace
++
++TEST(SearchMatchTest, RanksTheBetterMatchHigher)
++{
++    EXPECT_EQ(100, score("Firefox", "firefox"));
++    EXPECT_EQ(90, score("Firefox", "fire"));
++    EXPECT_EQ(80, score("Visual Studio Code", "stud"));
++    EXPECT_EQ(72, score("Visual Studio Code", "vsc"));
++    EXPECT_EQ(60, score("Firefox", "fox"));
++    EXPECT_EQ(30, score("Firefox", "frx"));
++    EXPECT_EQ(0, score("Firefox", "chrome"));
++    EXPECT_EQ(0, score("Firefox", "fire chrome"));
++    EXPECT_EQ(0, score("Firefox", ""));
++}
++
++TEST(SearchMatchTest, IgnoresCaseAndAccents)
++{
++    EXPECT_EQ(100, score("Müll", "MULL"));
++    EXPECT_EQ(90, score("Übersicht", "uber"));
++    EXPECT_EQ(90, score("Straße", "stra"));
++}
++
++TEST(SearchCalculatorTest, Calculates)
++{
++    EXPECT_EQ("90", calculated("12*7,5"));
++    EXPECT_EQ("14", calculated("2+3*4"));
++    EXPECT_EQ("512", calculated("2^3^2"));
++    EXPECT_EQ("-4", calculated("-2^2"));
++    EXPECT_EQ("0,3", calculated("0.1+0.2"));
++    EXPECT_EQ("1.024", calculated("2^10"));
++    EXPECT_EQ("1.234.567,5", calculated("1234567+,5"));
++    EXPECT_EQ("1,414213562", calculated("sqrt(2)"));
++    EXPECT_EQ("120", calculated("5!"));
++    EXPECT_EQ("16", calculated("20% * 80"));
++    EXPECT_EQ("6,283185307", calculated("2pi"));
++    EXPECT_EQ("3", calculated("√9"));
++    EXPECT_EQ("0", calculated("1-1"));
++    EXPECT_EQ("1,2676506e+30", calculated("2^100"));
++}
++
++TEST(SearchCalculatorTest, LeavesOtherTextAlone)
++{
++    for (const char *text : {"", "42", "e", "pi", "firefox", "2 +", "(1", "1)", "7 zip", "1/0", "sqrt(-1)", "5 in",
++                             "3 km in kg", "mail in m", "in in in"})
++        EXPECT_EQ("", calculated(text)) << text;
++    // Deep nesting must not exhaust the stack.
++    EXPECT_EQ("", calculated(std::string(100000, '(')));
++}
++
++TEST(SearchCalculatorTest, ConvertsUnits)
++{
++    EXPECT_EQ("1,864113577 mi", calculated("3 km in mi"));
++    EXPECT_EQ("37,77777778 °C", calculated("100 °F in °C"));
++    EXPECT_EQ("212 °F", calculated("100c to f"));
++    EXPECT_EQ("5.000 MB", calculated("5 GB in MB"));
++    EXPECT_EQ("120 min", calculated("2 h in min"));
++    EXPECT_EQ("2,54 cm", calculated("1 in in cm"));
++    EXPECT_EQ("5.500 m", calculated("5,5 km nach m"));
++    EXPECT_EQ("0,5 ha", calculated("5000 m2 in ha"));
++    EXPECT_EQ("36 km/h", calculated("(5+5) m/s in km/h"));
++}
++
++TEST_F(SearchPanelTest, OpensOnTheScreenBorrowingTheKeyboardAndGrows)
++{
++    panel->toggle();
++    ASSERT_TRUE(panel->isOpen());
++    frame();
++    wm::Window *window = panel->window()->wmWindow();
++    ASSERT_NE(nullptr, window);
++    EXPECT_EQ(base::Rect((1440 - 680) / 2, 180, 680, 56), window->bounds());
++    EXPECT_EQ(application, manager.activation()->activeWindow());
++    EXPECT_EQ(window, manager.keyboardGrab());
++    EXPECT_TRUE(view()->field()->hasFocus());
++
++    for (const uint32_t code : {KEY_F, KEY_I, KEY_R, KEY_E})
++        key(code);
++    EXPECT_EQ("fire", view()->query());
++    ASSERT_LT(0, view()->count());
++    EXPECT_EQ("Firefox", view()->result(0).title);
++    frame();
++    EXPECT_EQ(view()->preferredHeight(), window->bounds().height());
++    EXPECT_LT(56, window->bounds().height());
++    EXPECT_EQ(180, window->bounds().y());
++    EXPECT_EQ(base::Rect(0, 0, 680, view()->preferredHeight()), panel->window()->surface()->backgroundBlurRect());
++
++    panel->toggle();
++    EXPECT_FALSE(panel->isOpen());
++    EXPECT_EQ(nullptr, manager.keyboardGrab());
++}
++
++TEST_F(SearchPanelTest, KeepsTheQuerySelectedAndEscapeClearsThenCloses)
++{
++    panel->open();
++    frame();
++    key(KEY_X);
++    panel->close();
++    panel->open();
++    frame();
++    EXPECT_EQ("x", view()->field()->selectedText());
++    key(KEY_F);
++    EXPECT_EQ("f", view()->query());
++    key(KEY_ESC);
++    EXPECT_TRUE(panel->isOpen());
++    EXPECT_EQ("", view()->query());
++    EXPECT_EQ(56, view()->preferredHeight());
++    key(KEY_ESC);
++    EXPECT_FALSE(panel->isOpen());
++}
++
++TEST_F(SearchPanelTest, ClosesWhenAnotherWindowIsClicked)
++{
++    openApplication(base::Rect(1100, 20, 300, 100));
++    panel->open();
++    frame();
++    click(100, 100);
++    EXPECT_FALSE(panel->isOpen());
++}
++
++TEST_F(SearchPanelTest, ClosesWhenTheActiveWindowIsClicked)
++{
++    panel->open();
++    frame();
++    click(100, 100);
++    EXPECT_FALSE(panel->isOpen());
++}
++
++TEST_F(SearchPanelTest, FindsSettingsAndCommands)
++{
++    panel->open();
++    view()->setQuery("wallpaper");
++    ASSERT_LT(0, view()->count());
++    EXPECT_EQ(SearchResult::Kind::Setting, view()->result(0).kind);
++    EXPECT_EQ("background", view()->result(0).value);
++
++    view()->setQuery("reboot");
++    ASSERT_LT(0, view()->count());
++    EXPECT_EQ(SearchResult::Kind::Command, view()->result(0).kind);
++    frame();
++    key(KEY_ENTER);
++    EXPECT_FALSE(panel->isOpen());
++    // Asked first.
++    EXPECT_EQ(shell::PowerActions::Reboot, power.pending());
++}
++
++TEST_F(SearchPanelTest, CopiesACalculation)
++{
++    panel->open();
++    view()->setQuery("6*7");
++    ASSERT_LT(0, view()->count());
++    EXPECT_EQ("= 42", view()->result(0).title);
++    frame();
++    key(KEY_ENTER);
++    ASSERT_NE(nullptr, seat.selection()->source());
++    int fds[2];
++    ASSERT_EQ(0, pipe(fds));
++    seat.selection()->source()->send("text/plain", fds[1]);
++    char buffer[16];
++    ssize_t size = 0;
++    test::runUntil([&] { return (size = read(fds[0], buffer, sizeof(buffer))) >= 0; });
++    close(fds[0]);
++    EXPECT_EQ("42", std::string(buffer, size_t(std::max<ssize_t>(0, size))));
++}
++
++TEST_F(SearchPanelTest, FindsFilesButNoHiddenOrPrunedOnes)
++{
++    if (access("/usr/bin/plocate", X_OK) != 0)
++        GTEST_SKIP() << "plocate is not installed";
++    panel->open();
++    view()->setQuery("rechnung");
++    ASSERT_TRUE(test::runUntil([this] { return view()->count() == 2; }));
++    // The one nearer to the home folder first.
++    EXPECT_EQ((std::vector<std::string> {"Rechnung 2026.pdf", "Rechnung alt.pdf"}), titles());
++    EXPECT_EQ("~/Documents", view()->result(0).subtitle);
++
++    view()->select(1);
++    view()->setQuery("rechnung 2026");
++    EXPECT_EQ(std::vector<std::string> {"Rechnung 2026.pdf"}, titles());
++    EXPECT_EQ(0, view()->currentIndex());
++
++    view()->setQuery("[");
++    view()->setQuery("*?");
++    test::runFor(std::chrono::milliseconds(200));
++    EXPECT_EQ(0, view()->count());
++}
++
++TEST_F(SearchPanelTest, CountsWhatIsOpenedAndRanksItHigher)
++{
++    applications->addSimple("fireplace", "Fireplace");
++    panel->open();
++    view()->setQuery("fire");
++    ASSERT_TRUE(shows("Fireplace"));
++    EXPECT_EQ("Firefox", view()->result(0).title);
++    for (int i = 0; i < view()->count(); ++i) {
++        if (view()->result(i).title == "Fireplace")
++            view()->select(i);
++    }
++    frame();
++    // The count is read from the file first.
++    test::runFor(std::chrono::milliseconds(100));
++    key(KEY_ENTER);
++    EXPECT_FALSE(panel->isOpen());
++    ASSERT_TRUE(test::runUntil([this] { return std::filesystem::exists(usage()); }));
++    panel->open();
++    EXPECT_EQ("Fireplace", view()->result(0).title);
++}
++
++TEST_F(SearchPanelTest, FitsTheScreen)
++{
++    for (int i = 0; i < 9; ++i) {
++        applications->addSimple("sound" + std::to_string(i), "Sound " + std::to_string(i));
++        writeFile(home() + "/sound" + std::to_string(i) + ".ogg");
++    }
++    manager.setOutputBounds(base::Rect(0, 0, 1024, 400));
++    panel->open();
++    view()->setQuery("sound");
++    frame();
++    EXPECT_LE(view()->preferredHeight(), 400 - 80 - 24);
++    EXPECT_LT(1, view()->count());
++}

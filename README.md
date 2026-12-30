@@ -64,6 +64,24 @@ toolkit and framework installed: `cmake -B build -DBUILD_TESTING=ON`, then
 `menubar_view_test`, `app_menus_test`, `wallpaper_test`, `shell_components_test`
 and `launchpad_window_test`.
 
+## Search
+
+`0105-search.patch` adds a search like Spotlight to the compositor, taken over from
+the Cinnamon applet `search@kintsugios`. It opens with Command+Space or the
+magnifying glass in the menu bar, on the screen with the pointer.
+
+- It finds programs, pages of the settings, commands (lock, restart, trash and so
+  on) and files, calculates (`12*7,5`) and converts units (`3 km in mi`).
+- Return opens the result or copies the number. Command+Return shows a file in its
+  folder. What is opened often moves up.
+- Files are found by name in the home folder, without hidden ones. `plocate` keeps
+  an index of the user's own in `~/.cache/kintsugi-search`, renewed when the search
+  opens and it is older than two minutes. `patches/packaging/0002` adds the dependency.
+- The pages of the settings are listed in `search_sources.cpp`: a new page has to be
+  added there. Their names are translated by `cutefish-settings`.
+
+Its test is `search_test`.
+
 ## Look of KintsugiOS
 
 Most of the look is settings, icons and a look pack, which the package
