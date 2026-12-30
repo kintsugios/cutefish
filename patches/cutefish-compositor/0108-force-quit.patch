@@ -1,0 +1,2479 @@
+diff --git a/po/de.po b/po/de.po
+index 2ed9762..7ba3dad 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -841,3 +841,39 @@ msgstr "Energie"
+ #: src/shell/search/search_calculator.cpp
+ msgid "Temperature"
+ msgstr "Temperatur"
++
++#: src/shell/menubar/app_menus_model.cpp
++msgid "Force Quit…"
++msgstr "Sofort beenden …"
++
++#: src/shell/forcequit/force_quit_window.cpp
++msgid "Force Quit Applications"
++msgstr "Programme sofort beenden"
++
++#: src/shell/forcequit/force_quit_window.cpp
++msgid "If an application does not respond for a while, select it and click “Force Quit”."
++msgstr "Wenn ein Programm längere Zeit nicht reagiert, wählen Sie es aus und klicken Sie auf „Sofort beenden“."
++
++#: src/shell/forcequit/force_quit_window.cpp
++msgid "(not responding)"
++msgstr "(reagiert nicht)"
++
++#: src/shell/forcequit/force_quit_window.cpp
++msgid "Relaunch"
++msgstr "Neu starten"
++
++#: src/shell/forcequit/force_quit_window.cpp
++msgid "Do you want to force “{name}” to quit?"
++msgstr "Möchten Sie „{name}“ sofort beenden?"
++
++#: src/shell/forcequit/force_quit_window.cpp
++msgid "Do you want to relaunch “{name}”?"
++msgstr "Möchten Sie „{name}“ neu starten?"
++
++#: src/shell/forcequit/force_quit_window.cpp
++msgid "You will lose any unsaved changes."
++msgstr "Nicht gespeicherte Änderungen gehen verloren."
++
++#: src/shell/forcequit/force_quit_window.cpp
++msgid "This also ends: {names}."
++msgstr "Damit enden auch: {names}."
+diff --git a/src/accelerators/accelerator_actions.cpp b/src/accelerators/accelerator_actions.cpp
+index cf7f6a3..5e4adb2 100644
+--- a/src/accelerators/accelerator_actions.cpp
++++ b/src/accelerators/accelerator_actions.cpp
+@@ -15,7 +15,7 @@ namespace cutefish::accelerators {
+ 
+ namespace {
+ 
+-constexpr std::array<std::pair<AcceleratorAction, const char *>, 54> kActionNames = {{
++constexpr std::array<std::pair<AcceleratorAction, const char *>, 55> kActionNames = {{
+         {AcceleratorAction::ToggleAppList, "toggle-app-list"},
+         {AcceleratorAction::LockScreen, "lock-screen"},
+         {AcceleratorAction::CycleForwardMru, "cycle-forward-mru"},
+@@ -58,6 +58,7 @@ constexpr std::array<std::pair<AcceleratorAction, const char *>, 54> kActionName
+         {AcceleratorAction::StopScreenRecording, "stop-screen-recording"},
+         {AcceleratorAction::ToggleClipboardHistory, "toggle-clipboard-history"},
+         {AcceleratorAction::ToggleSearch, "toggle-search"},
++        {AcceleratorAction::ForceQuit, "force-quit"},
+         {AcceleratorAction::MediaPlayPause, "media-play-pause"},
+         {AcceleratorAction::MediaPause, "media-pause"},
+         {AcceleratorAction::MediaPrevious, "media-previous"},
+diff --git a/src/accelerators/accelerator_actions.h b/src/accelerators/accelerator_actions.h
+index 0d14ba4..0ad83c3 100644
+--- a/src/accelerators/accelerator_actions.h
++++ b/src/accelerators/accelerator_actions.h
+@@ -64,6 +64,7 @@ enum class AcceleratorAction : uint32_t {
+ 
+     ToggleClipboardHistory,
+     ToggleSearch,
++    ForceQuit,
+ 
+     MediaPlayPause,
+     MediaPause,
+diff --git a/src/accelerators/accelerator_commands.cpp b/src/accelerators/accelerator_commands.cpp
+index bdebae4..7abde30 100644
+--- a/src/accelerators/accelerator_commands.cpp
++++ b/src/accelerators/accelerator_commands.cpp
+@@ -109,7 +109,8 @@ void toggleMaximized(const CommandContext &context)
+ 
+ void windowMinimize(const CommandContext &context)
+ {
+-    if (wm::Window *window = targetWindow(context))
++    // Off the task list, nothing would bring it back.
++    if (wm::Window *window = targetWindow(context); window && !window->skipTaskbar())
+         window->minimize();
+ }
+ 
+@@ -265,6 +266,11 @@ void toggleSearch(const CommandContext &context)
+     context.delegate->toggleSearch();
+ }
+ 
++void forceQuit(const CommandContext &context)
++{
++    context.delegate->forceQuit();
++}
++
+ void mediaPlayPause(const CommandContext &context)
+ {
+     context.delegate->mediaPlayPause();
+diff --git a/src/accelerators/accelerator_commands.h b/src/accelerators/accelerator_commands.h
+index 7f8a217..9723a85 100644
+--- a/src/accelerators/accelerator_commands.h
++++ b/src/accelerators/accelerator_commands.h
+@@ -77,6 +77,7 @@ void startCaptureMode(const CommandContext &context);
+ void stopScreenRecording(const CommandContext &context);
+ void toggleClipboardHistory(const CommandContext &context);
+ void toggleSearch(const CommandContext &context);
++void forceQuit(const CommandContext &context);
+ void mediaPlayPause(const CommandContext &context);
+ void mediaPause(const CommandContext &context);
+ void mediaPrevious(const CommandContext &context);
+diff --git a/src/accelerators/accelerator_controller.cpp b/src/accelerators/accelerator_controller.cpp
+index 5ee440d..3047625 100644
+--- a/src/accelerators/accelerator_controller.cpp
++++ b/src/accelerators/accelerator_controller.cpp
+@@ -203,6 +203,7 @@ bool AcceleratorController::canPerformAction(AcceleratorAction action,
+     case AcceleratorAction::StopScreenRecording:
+     case AcceleratorAction::ToggleClipboardHistory:
+     case AcceleratorAction::ToggleSearch:
++    case AcceleratorAction::ForceQuit:
+     case AcceleratorAction::MediaPlayPause:
+     case AcceleratorAction::MediaPause:
+     case AcceleratorAction::MediaPrevious:
+@@ -335,6 +336,9 @@ void AcceleratorController::performAction(AcceleratorAction action, const Accele
+     case AcceleratorAction::ToggleSearch:
+         commands::toggleSearch(m_context);
+         break;
++    case AcceleratorAction::ForceQuit:
++        commands::forceQuit(m_context);
++        break;
+     case AcceleratorAction::MediaPlayPause:
+         commands::mediaPlayPause(m_context);
+         break;
+diff --git a/src/accelerators/accelerator_delegate.cpp b/src/accelerators/accelerator_delegate.cpp
+index 6238aa4..52507d1 100644
+--- a/src/accelerators/accelerator_delegate.cpp
++++ b/src/accelerators/accelerator_delegate.cpp
+@@ -70,6 +70,12 @@ void DBusAcceleratorDelegate::toggleSearch()
+         searchToggle();
+ }
+ 
++void DBusAcceleratorDelegate::forceQuit()
++{
++    if (forceQuitOpen)
++        forceQuitOpen();
++}
++
+ void DBusAcceleratorDelegate::mediaPlayPause()
+ {
+     call("org.cutefish.MenuBar", "/MenuBar", "mediaPlayPause");
+diff --git a/src/accelerators/accelerator_delegate.h b/src/accelerators/accelerator_delegate.h
+index 7425588..b27e76b 100644
+--- a/src/accelerators/accelerator_delegate.h
++++ b/src/accelerators/accelerator_delegate.h
+@@ -31,6 +31,9 @@ public:
+     // The search panel of the shell.
+     virtual void toggleSearch() = 0;
+ 
++    // The shell's window that ends applications which do not answer.
++    virtual void forceQuit() = 0;
++
+     // org.cutefish.MenuBar: control the current MPRIS player.
+     virtual void mediaPlayPause() = 0;
+     virtual void mediaPause() = 0;
+@@ -58,6 +61,7 @@ public:
+     // The launchpad drawn in this process; unset, the call goes over D-Bus.
+     std::function<void()> launchpadToggle;
+     std::function<void()> searchToggle;
++    std::function<void()> forceQuitOpen;
+     // Starts a command the way the shell starts applications; unset, custom
+     // shortcuts run nothing.
+     std::function<void(const std::vector<std::string> &command)> launchCommand;
+@@ -69,6 +73,7 @@ public:
+     void stopScreenRecording() override;
+     void toggleClipboardHistory() override;
+     void toggleSearch() override;
++    void forceQuit() override;
+     void mediaPlayPause() override;
+     void mediaPause() override;
+     void mediaPrevious() override;
+diff --git a/src/accelerators/accelerator_filter.cpp b/src/accelerators/accelerator_filter.cpp
+index 5c24620..891fab8 100644
+--- a/src/accelerators/accelerator_filter.cpp
++++ b/src/accelerators/accelerator_filter.cpp
+@@ -189,7 +189,9 @@ bool AcceleratorFilter::onKey(input::Timestamp timestamp, uint32_t evdevCode, bo
+     // before an inhibitor could hand the key to it.
+     input::Seat *seat = m_windowManager ? m_windowManager->seat() : nullptr;
+     if (pressed && accelerator.isMetaDown() && accelerator.keysym() == XKB_KEY_Escape && seat
+-        && seat->breakInputCapture()) {
++        && seat->breakInputCapture()
++        // Force Quit is wanted of just the window that held them.
++        && !m_controller->doesAcceleratorMatchAction(accelerator, AcceleratorAction::ForceQuit)) {
+         return true;
+     }
+ 
+diff --git a/src/accelerators/accelerator_table.h b/src/accelerators/accelerator_table.h
+index d985626..03e6c7a 100644
+--- a/src/accelerators/accelerator_table.h
++++ b/src/accelerators/accelerator_table.h
+@@ -157,6 +157,7 @@ inline constexpr auto kCommandAcceleratorData = std::to_array<AcceleratorData>({
+         {true, XKB_KEY_Print, ShiftDown, AcceleratorAction::TakeScreenshot},
+         {true, XKB_KEY_Print, MetaDown | ShiftDown, AcceleratorAction::TakePartialScreenshot},
+         {true, XKB_KEY_Escape, ControlDown | MetaDown, AcceleratorAction::StopScreenRecording},
++        {true, XKB_KEY_Escape, AltDown | MetaDown, AcceleratorAction::ForceQuit},
+ 
+         {true, XKB_KEY_v, ControlDown | MetaDown, AcceleratorAction::ToggleClipboardHistory},
+         {true, XKB_KEY_space, MetaDown, AcceleratorAction::ToggleSearch},
+diff --git a/src/accelerators/menu_shortcut.cpp b/src/accelerators/menu_shortcut.cpp
+index 7d6aa3c..25d21a4 100644
+--- a/src/accelerators/menu_shortcut.cpp
++++ b/src/accelerators/menu_shortcut.cpp
+@@ -121,6 +121,36 @@ std::string menuShortcutText(const std::string &key, uint32_t modifiers, input::
+     return text + keyText(key, resolved.keysym, false);
+ }
+ 
++std::string actionShortcutText(AcceleratorAction action, const AcceleratorConfiguration &configuration)
++{
++    const auto accelerators = configuration.acceleratorsForAction(AcceleratorActionId(action));
++    if (!accelerators || accelerators->empty())
++        return {};
++    const Accelerator &accelerator = accelerators->front();
++    const uint32_t codepoint = xkb_keysym_to_utf32(accelerator.keysym());
++    std::string key;
++    if (codepoint > 0x20 && codepoint < 0x7f) {
++        key = std::string(1, char(codepoint));
++    } else {
++        char name[64];
++        if (xkb_keysym_get_name(accelerator.keysym(), name, sizeof(name)) <= 0)
++            return {};
++        key = name;
++    }
++    // Already the keys to press, unlike an application's: Super is Command.
++    const bool command = configuration.convention() == input::ShortcutConvention::Command;
++    std::string text;
++    if (accelerator.modifiers() & ControlDown)
++        text += command ? "\u2303" : "Ctrl+";
++    if (accelerator.modifiers() & AltDown)
++        text += command ? "\u2325" : "Alt+";
++    if (accelerator.modifiers() & ShiftDown)
++        text += command ? "\u21e7" : "Shift+";
++    if (accelerator.modifiers() & MetaDown)
++        text += command ? "\u2318" : "Super+";
++    return text + keyText(key, accelerator.keysym(), command);
++}
++
+ PressedKey pressedKey(const input::XkbTracker &xkb, uint32_t keysym, uint32_t modifiers, uint32_t evdevCode)
+ {
+     return {keysym, xkb.shiftedKeysym(evdevCode), xkb.latinKeysym(evdevCode), modifiers};
+diff --git a/src/accelerators/menu_shortcut.h b/src/accelerators/menu_shortcut.h
+index 07e5a59..c036759 100644
+--- a/src/accelerators/menu_shortcut.h
++++ b/src/accelerators/menu_shortcut.h
+@@ -7,6 +7,7 @@
+ #include <cstdint>
+ #include <string>
+ 
++#include "accelerators/accelerator_actions.h"
+ #include "input/types.h"
+ 
+ namespace cutefish::input {
+@@ -24,6 +25,10 @@ class AcceleratorConfiguration;
+ std::string menuShortcutText(const std::string &key, uint32_t modifiers, input::ShortcutConvention convention,
+                              bool terminal, bool bindsCommand, const AcceleratorConfiguration *configuration);
+ 
++// The keys of one of the compositor's own actions, its first ones, for a menu
++// entry that performs it; empty while it has none.
++std::string actionShortcutText(AcceleratorAction action, const AcceleratorConfiguration &configuration);
++
+ // What a key press can be matched by: its keysym at the layout's base level,
+ // the one it types under Shift, and the one the first Latin layout has on
+ // the key, each lower-cased, with the accelerator Modifier flags held.
+diff --git a/src/core/compositor_shell.cpp b/src/core/compositor_shell.cpp
+index d288eab..bc9d5ac 100644
+--- a/src/core/compositor_shell.cpp
++++ b/src/core/compositor_shell.cpp
+@@ -63,6 +63,7 @@
+ #include "shell/controlcenter/control_center.h"
+ #include "shell/dock/dock.h"
+ #include "shell/dock/dock_window.h"
++#include "shell/forcequit/force_quit_window.h"
+ #include "shell/notresponding/not_responding_sheets.h"
+ #include "shell/notification/notification_ui.h"
+ #include "shell/notification/notifications.h"
+@@ -768,6 +769,19 @@ void CompositorShell::initShell()
+     environment.shortcutMatcher = [this](uint32_t keysym, uint32_t modifiers, uint32_t evdevCode) {
+         return shortcutMatcher(keysym, modifiers, evdevCode);
+     };
++    environment.performAction = [this](const std::string &name) {
++        // Asked from a menu, which has to close first.
++        mainLoop()->post([this, action = accelerators::acceleratorActionFromName(name)] {
++            if (action && m_acceleratorController)
++                m_acceleratorController->performActionWithoutKey(*action);
++        });
++    };
++    environment.actionShortcut = [this](const std::string &name) {
++        const auto action = accelerators::acceleratorActionFromName(name);
++        return action && m_acceleratorConfiguration
++                ? accelerators::actionShortcutText(*action, *m_acceleratorConfiguration)
++                : std::string();
++    };
+     m_shell = std::make_unique<shell::Shell>(environment);
+     if (m_acceleratorFilter) {
+         m_acceleratorFilter->onKeyPressed = [this](const accelerators::Accelerator &accelerator) {
+@@ -796,6 +810,7 @@ void CompositorShell::initShell()
+     auto *clipboard = m_shell->addComponent(std::make_unique<shell::ClipboardPicker>(
+             m_shell.get(), std::make_unique<shell::ClipboardHistory>(environment.bus, *m_seat.selection())));
+     m_shell->addComponent(std::make_unique<shell::NotRespondingSheets>(m_shell.get()));
++    auto *forceQuit = m_shell->addComponent(std::make_unique<shell::ForceQuitWindow>(m_shell.get()));
+     auto *screenshot = m_shell->addComponent(std::make_unique<shell::ScreenCapture>(
+             m_shell.get(), screenCaptureServices(dockWindow, wallpaper)));
+     auto *secrets = m_shell->addComponent(shell::SecretPrompts::create(m_shell.get()));
+@@ -866,6 +881,17 @@ void CompositorShell::initShell()
+             launchpadService->hide();
+             search->toggle();
+         };
++        m_acceleratorDelegate->forceQuitOpen = [this, search, launchpadService, screenshot, forceQuit] {
++            // What would cover it or keep the keyboard from it.
++            launchpadService->hide();
++            search->close();
++            screenshot->cancel();
++            if (wm::OverviewController *overview = m_windowManager.overview(); overview && overview->isActive())
++                overview->exitImmediately();
++            if (!m_windowManager.popupGrabs().empty())
++                m_windowManager.dismissPopupGrabs();
++            forceQuit->open();
++        };
+     }
+     if (!m_options.noDrm) {
+         osd->registerService();
+diff --git a/src/shell/components.cmake b/src/shell/components.cmake
+index bb56046..7ed53df 100644
+--- a/src/shell/components.cmake
++++ b/src/shell/components.cmake
+@@ -53,6 +53,12 @@ add_library(cutefish-shell-notresponding STATIC
+ )
+ target_link_libraries(cutefish-shell-notresponding PUBLIC cutefish-shell)
+ target_link_libraries(cutefish-compositor PRIVATE cutefish-shell-notresponding)
++add_library(cutefish-shell-forcequit STATIC
++    src/shell/forcequit/force_quit_window.cpp
++    src/shell/forcequit/force_quit_window.h
++)
++target_link_libraries(cutefish-shell-forcequit PUBLIC cutefish-shell)
++target_link_libraries(cutefish-compositor PRIVATE cutefish-shell-forcequit)
+ add_library(cutefish-shell-screenshot STATIC
+     src/shell/screenshot/capture_clipboard.cpp
+     src/shell/screenshot/capture_clipboard.h
+diff --git a/src/shell/forcequit/force_quit_window.cpp b/src/shell/forcequit/force_quit_window.cpp
+new file mode 100644
+index 0000000..1e13074
+--- /dev/null
++++ b/src/shell/forcequit/force_quit_window.cpp
+@@ -0,0 +1,902 @@
++// Copyright 2026 KintsugiOS
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "shell/forcequit/force_quit_window.h"
++
++#include <algorithm>
++#include <cmath>
++#include <csignal>
++#include <optional>
++
++#include <unistd.h>
++
++#include "base/event_loop.h"
++#include "base/file.h"
++#include "base/i18n.h"
++#include "base/strings.h"
++#include "compositor/surface.h"
++#include "core/main_loop.h"
++#include "input/key_translator.h"
++#include "shell/common/applications.h"
++#include "shell/common/file_theme_icon.h"
++#include "shell/common/process_info.h"
++#include "shell/common/task_manager.h"
++#include "shell/common/task_windows.h"
++#include "shell/shell_data.h"
++#include "shell/shell_window.h"
++#include "ui/application.h"
++#include "ui/color_provider.h"
++#include "ui/dialog_window.h"
++#include "ui/embedded_window.h"
++#include "ui/keys.h"
++#include "ui/label.h"
++#include "ui/list_view.h"
++#include "ui/painter.h"
++#include "ui/theme.h"
++#include "ui/window_controls.h"
++#include "wm/shell_surface.h"
++#include "wm/window.h"
++#include "wm/window_manager.h"
++#include "wm/window_state.h"
++
++using cutefish::i18n::format;
++using cutefish::i18n::tr;
++
++namespace cutefish::shell {
++
++static constexpr const char *kFileManager = "cutefish-filemanager";
++static constexpr const char *kFileManagerService = "org.cutefish.FileManager";
++
++static constexpr double kPadding = 16;
++static constexpr double kGap = 12;
++static constexpr double kIconSize = 24;
++static constexpr double kRowPadding = 8;
++static constexpr double kListRadius = 10;
++static constexpr double kListMargin = 4;
++static constexpr double kDragDistance = 10;
++static constexpr double kListHeight =
++        ForceQuitWindow::kVisibleRows * ForceQuitWindow::kRowHeight + 2 * kListMargin;
++
++// Undoes systemd's escaping, \xNN for a byte.
++static std::string unescaped(std::string_view text)
++{
++    std::string result;
++    for (size_t i = 0; i < text.size(); ++i) {
++        if (text[i] == '\\' && i + 3 < text.size() && text[i + 1] == 'x') {
++            if (const auto byte = base::strings::fromHex(text.substr(i + 2, 2)); byte && byte->size() == 1) {
++                result += *byte;
++                i += 3;
++                continue;
++            }
++        }
++        result += text[i];
++    }
++    return result;
++}
++
++std::optional<LaunchedScope> launchedScope(std::string_view cgroup)
++{
++    static constexpr std::string_view kPrefix = "app-cutefish-";
++    static constexpr std::string_view kSuffix = ".scope";
++    std::optional<LaunchedScope> result;
++    // One line for the only hierarchy: 0::/user.slice/.../app.slice/<unit>
++    const size_t start = cgroup.find("0::/");
++    if (start == std::string_view::npos || (start > 0 && cgroup[start - 1] != '\n'))
++        return result;
++    cgroup = cgroup.substr(start + 4);
++    cgroup = cgroup.substr(0, cgroup.find('\n'));
++    for (const std::string &unit : base::strings::split(cgroup, '/')) {
++        // Of units in one another, the innermost says what it belongs to.
++        if (unit.ends_with(".service") || unit.ends_with(kSuffix))
++            result.reset();
++        if (!unit.starts_with(kPrefix) || !unit.ends_with(kSuffix)
++            || unit.size() <= kPrefix.size() + kSuffix.size()) {
++            continue;
++        }
++        const std::string_view name =
++                std::string_view(unit).substr(kPrefix.size(), unit.size() - kPrefix.size() - kSuffix.size());
++        // The escaped id has no dash.
++        const size_t dash = name.find('-');
++        if (dash == 0 || dash == std::string_view::npos)
++            continue;
++        const auto process = base::strings::toNumber<int64_t>(name.substr(dash + 1));
++        if (process && *process > 1)
++            result = LaunchedScope {unescaped(name.substr(0, dash)), *process};
++    }
++    return result;
++}
++
++ForceQuitWindow::Processes ForceQuitWindow::Processes::system()
++{
++    // The session starts the compositor, and never another one while it runs.
++    const int64_t parent = getppid();
++    return of(processCommand(parent).name == "cutefish-session" ? parent : 0);
++}
++
++ForceQuitWindow::Processes ForceQuitWindow::Processes::of(int64_t session)
++{
++    Processes processes;
++    processes.kind = [session](int64_t pid) {
++        // An X11 window that does not tell its process.
++        if (pid <= 0)
++            return ProcessKind::Application;
++        if (pid == 1 || pid == getpid() || pid == session)
++            return ProcessKind::Protected;
++        const std::string name = processCommand(pid).name;
++        // The session starts its own parts only, applications are started by
++        // cutefish-appruntime. It brings the file manager back when it ends.
++        if (session && parentProcess(pid) == session)
++            return name == kFileManager ? ProcessKind::FileManager : ProcessKind::Protected;
++        // One launched while the session's was away: a window like any other,
++        // without the desktop. Where no session starts it, it may be the desktop.
++        if (name == kFileManager)
++            return session ? ProcessKind::Application : ProcessKind::Protected;
++        static const char *const kParts[] = {
++                "cutefish-session",    "cutefish-compositor",   "cutefish-services",
++                "cutefish-appruntime", "cutefish-polkit-agent", "Xwayland",
++        };
++        if (std::find(std::begin(kParts), std::end(kParts), name) != std::end(kParts)
++            || name.starts_with("xdg-desktop-portal")) {
++            return ProcessKind::Protected;
++        }
++        return ProcessKind::Application;
++    };
++    processes.kill = [](int64_t pid) {
++        if (pid > 1)
++            ::kill(pid_t(pid), SIGKILL);
++    };
++    processes.cgroup = [](int64_t pid) {
++        return pid > 0 ? base::file::read("/proc/" + std::to_string(pid) + "/cgroup").value_or(std::string())
++                       : std::string();
++    };
++    return processes;
++}
++
++namespace {
++
++class CloseControl final : public ui::View
++{
++public:
++    CloseControl() { setTracksHover(true); }
++
++    bool acceptsPointer() const override { return true; }
++
++    ui::RectF visualRect() const override { return ui::window_controls::visualRect(localRect(), state()); }
++
++    std::function<void()> onClicked;
++
++protected:
++    void hoverChanged() override { requestPaint(); }
++
++    void paint(ui::Painter &painter) override { ui::window_controls::paint(painter, localRect(), state()); }
++
++    void pointerPress(const ui::PointerEvent &event) override
++    {
++        m_pressed = event.button == ui::MouseButton::Left;
++        requestPaint();
++    }
++
++    void pointerRelease(const ui::PointerEvent &event) override
++    {
++        const bool clicked = m_pressed && localRect().contains(event.position);
++        m_pressed = false;
++        requestPaint();
++        if (clicked && onClicked)
++            onClicked();
++    }
++
++private:
++    ui::window_controls::State state() const
++    {
++        ui::window_controls::State state;
++        state.artwork = "dialog-close";
++        state.dark = ui::Theme::current().darkMode;
++        state.active = true;
++        state.hovered = isHovered();
++        state.pressed = m_pressed;
++        return state;
++    }
++
++    bool m_pressed = false;
++};
++
++class EntryRow final : public ui::View
++{
++public:
++    EntryRow()
++        : m_icon(addChild<FileThemeIcon>(std::string(), kIconSize))
++        , m_name(addChild<ui::Label>())
++    {
++        m_name->setVerticallyCentered(true);
++        m_name->setElide(ui::Label::Elide::Right);
++    }
++
++    void bind(const ForceQuitEntry &entry, size_t row, bool selected)
++    {
++        m_row = row;
++        m_selected = selected;
++        m_icon->setIconName(entry.icon);
++        m_name->setText(entry.responsive ? entry.name : entry.name + " " + tr("(not responding)"));
++        m_name->setColor(selected ? ui::ColorId::HighlightedText
++                                  : entry.responsive ? ui::ColorId::Text : ui::ColorId::DestructiveAction);
++        requestLayout();
++        requestPaint();
++    }
++
++    bool acceptsPointer() const override { return true; }
++
++    std::function<void(size_t row)> onPressed;
++
++protected:
++    void layout() override
++    {
++        const double height = geometry().height;
++        m_icon->setGeometry({kRowPadding, (height - kIconSize) / 2, kIconSize, kIconSize});
++        const double left = kRowPadding + kIconSize + kRowPadding;
++        m_name->setGeometry({left, 0, std::max(0.0, geometry().width - left - kRowPadding), height});
++    }
++
++    void paint(ui::Painter &painter) override
++    {
++        if (m_selected) {
++            painter.drawRoundedRect(localRect(), {kListRadius - kListMargin, 0, ui::themeCorners()},
++                                    ui::Theme::current().highlight);
++        }
++    }
++
++    void pointerPress(const ui::PointerEvent &event) override
++    {
++        if (event.button == ui::MouseButton::Left && onPressed)
++            onPressed(m_row);
++    }
++
++private:
++    FileThemeIcon *m_icon;
++    ui::Label *m_name;
++    size_t m_row = 0;
++    bool m_selected = false;
++};
++
++} // namespace
++
++class ForceQuitWindow::Content final : public ui::View
++{
++public:
++    explicit Content(ForceQuitWindow *owner)
++        : m_owner(owner)
++        , m_title(addChild<ui::Label>())
++        , m_hint(addChild<ui::Label>())
++        , m_list(addChild<ui::ListView>())
++        , m_button(addChild<ui::DialogButton>(std::string(), true))
++        , m_close(addChild<CloseControl>())
++    {
++        setTouchBehavior(ui::TouchBehavior::Drag);
++        m_title->setFontSize(14);
++        m_title->setWeight(600);
++        m_title->setTextAlignment(ui::Label::TextAlignment::Center);
++        m_title->setVerticallyCentered(true);
++        m_hint->setWrap(true);
++        m_hint->setFontSize(12);
++        m_list->setClipsChildren(true);
++        m_list->setElastic(false);
++        m_list->setRowHeight(kRowHeight);
++        m_list->setMargins({kListMargin, kListMargin, kListMargin, kListMargin});
++        m_list->createItem = [owner] {
++            auto row = std::make_unique<EntryRow>();
++            row->onPressed = [owner](size_t index) { owner->select(int(index)); };
++            return row;
++        };
++        m_list->bindItem = [owner](ui::View *item, size_t row) {
++            if (row < owner->entries().size())
++                static_cast<EntryRow *>(item)->bind(owner->entries()[row], row, int(row) == owner->currentIndex());
++        };
++        m_button->setDestructive(true);
++        m_button->onClicked = [owner] { owner->ask(); };
++        m_close->onClicked = [owner] { owner->close(); };
++        retranslate();
++    }
++
++    ui::ListView *list() const { return m_list; }
++    ui::DialogButton *button() const { return m_button; }
++
++    void retranslate()
++    {
++        m_title->setText(tr("Force Quit Applications"));
++        m_hint->setText(tr("If an application does not respond for a while, select it and click “Force Quit”."));
++        update();
++    }
++
++    // After the entries or the selection changed.
++    void update()
++    {
++        const std::vector<ForceQuitEntry> &entries = m_owner->entries();
++        const int current = m_owner->currentIndex();
++        m_list->setRowCount(entries.size());
++        m_list->reload();
++        m_button->setText(current >= 0 && entries[size_t(current)].relaunches ? tr("Relaunch") : tr("Force Quit"));
++        m_button->setEnabled(current >= 0);
++        requestLayout();
++    }
++
++    double height() const
++    {
++        return ui::window_controls::kDialogHeaderHeight + m_hint->heightForWidth(kWidth - 2 * kPadding) + kGap
++                + kListHeight + kGap + m_button->sizeHint().height + kPadding;
++    }
++
++    bool acceptsPointer() const override { return true; }
++
++protected:
++    void layout() override
++    {
++        namespace controls = ui::window_controls;
++        const double width = geometry().width;
++        const double inner = width - 2 * kPadding;
++        m_close->setGeometry({controls::kDialogCloseInset, controls::kDialogCloseInset, controls::kButton,
++                              controls::kButton});
++        const double titleLeft = controls::kDialogCloseInset + controls::kButton + kRowPadding;
++        m_title->setGeometry({titleLeft, 0, width - 2 * titleLeft, controls::kDialogHeaderHeight});
++        double y = controls::kDialogHeaderHeight;
++        const double hint = m_hint->heightForWidth(inner);
++        m_hint->setGeometry({kPadding, y, inner, hint});
++        y += hint + kGap;
++        m_list->setGeometry({kPadding, y, inner, kListHeight});
++        y += kListHeight + kGap;
++        const ui::SizeF button = m_button->sizeHint();
++        m_button->setGeometry({width - kPadding - button.width, y, button.width, button.height});
++    }
++
++    void paint(ui::Painter &painter) override
++    {
++        const ui::Theme &theme = ui::Theme::current();
++        painter.drawRoundedRect(m_list->geometry(), {kListRadius, 0, ui::themeCorners()},
++                                theme.text.withAlpha(0.06));
++        const uint64_t generation = ui::Theme::generation();
++        if (generation == m_theme)
++            return;
++        m_theme = generation;
++        m_owner->updateGlass();
++    }
++
++    void pointerPress(const ui::PointerEvent &event) override
++    {
++        if (event.button != ui::MouseButton::Left)
++            return;
++        m_pressed = true;
++        m_pressPosition = event.position;
++    }
++
++    void pointerMove(const ui::PointerEvent &event) override
++    {
++        if (!m_pressed
++            || std::hypot(event.position.x - m_pressPosition.x, event.position.y - m_pressPosition.y)
++                    < kDragDistance) {
++            return;
++        }
++        m_pressed = false;
++        if (ShellWindow *window = m_owner->window(); window && window->shellSurface())
++            window->shellSurface()->startMove(event.device == ui::PointerDevice::TouchScreen);
++    }
++
++    void pointerRelease(const ui::PointerEvent &) override { m_pressed = false; }
++
++private:
++    ForceQuitWindow *m_owner;
++    ui::Label *m_title;
++    ui::Label *m_hint;
++    ui::ListView *m_list;
++    ui::DialogButton *m_button;
++    CloseControl *m_close;
++    bool m_pressed = false;
++    ui::PointF m_pressPosition;
++    uint64_t m_theme = 0;
++};
++
++class ForceQuitWindow::Question final : public ui::View
++{
++public:
++    Question()
++        : m_alert(addChild<ui::AlertView>())
++    {
++        m_alert->confirm()->setDestructive(true);
++    }
++
++    ui::AlertView *alert() const { return m_alert; }
++
++protected:
++    void layout() override { m_alert->setGeometry(localRect()); }
++
++    // Opaque; the compositor clips the corners and draws the outline and the shadow.
++    void paint(ui::Painter &painter) override
++    {
++        painter.fillRect(localRect(), ui::color(ui::ColorId::AlertBackground));
++    }
++
++private:
++    ui::AlertView *m_alert;
++};
++
++ForceQuitWindow::ForceQuitWindow(Shell *shell, Processes processes)
++    : m_shell(shell)
++    , m_processes(std::move(processes))
++{
++}
++
++ForceQuitWindow::~ForceQuitWindow()
++{
++    *m_alive = false;
++    m_subscriptions.clear();
++}
++
++bool ForceQuitWindow::isOpen() const
++{
++    return m_window != nullptr;
++}
++
++ui::ListView *ForceQuitWindow::list() const
++{
++    return m_content ? m_content->list() : nullptr;
++}
++
++ui::DialogButton *ForceQuitWindow::button() const
++{
++    return m_content ? m_content->button() : nullptr;
++}
++
++void ForceQuitWindow::open()
++{
++    if (m_window) {
++        // Not on the task list, it could not come back in another way.
++        for (const ShellWindow *shellWindow : {m_window.get(), m_sheet.get()}) {
++            wm::Window *window = shellWindow ? shellWindow->wmWindow() : nullptr;
++            if (!window)
++                continue;
++            window->setHidden(false);
++            if (window->state()->isMinimized())
++                window->restore();
++        }
++        (m_sheet ? m_sheet : m_window)->activate();
++        return;
++    }
++    subscribe();
++    m_entries = applications();
++    m_current = -1;
++    // Before this window takes the focus.
++    const std::string front = frontmost();
++    const auto find = [this](const std::string &application) {
++        for (size_t i = 0; i < m_entries.size() && m_current < 0; ++i) {
++            if (m_entries[i].application == application)
++                m_current = int(i);
++        }
++    };
++    find(front);
++    // On the desktop, the file manager is what is in front; its process may
++    // be known only in a moment.
++    m_onDesktop = m_current < 0;
++    find(kFileManager);
++    if (m_current < 0 && !m_entries.empty())
++        m_current = 0;
++
++    m_window = std::make_unique<ShellWindow>(m_shell, wm::WindowRole::Normal);
++    m_window->setDialog(true);
++    auto content = std::make_unique<Content>(this);
++    m_content = content.get();
++    m_window->setContentView(std::move(content));
++    // Over an application in full screen as well.
++    m_window->surface()->setAlwaysOnTop(true);
++    m_window->onCloseRequested = [this] { close(); };
++    m_window->shellSurface()->setTitle(tr("Force Quit Applications"));
++    ui::EmbeddedWindow *window = m_window->window();
++    window->addShortcut(ui::NoModifier, ui::key::Escape, [this] { close(); });
++    window->addShortcut(ui::NoModifier, ui::key::Return, [this] { ask(); });
++    window->addShortcut(ui::NoModifier, ui::key::KeypadEnter, [this] { ask(); });
++    window->addShortcut(ui::NoModifier, ui::key::Up, [this] { select(m_current - 1); });
++    window->addShortcut(ui::NoModifier, ui::key::Down, [this] { select(m_current + 1); });
++    m_window->setSize(base::Size(kWidth, int(std::ceil(m_content->height()))));
++    updateGlass();
++    m_window->show();
++    m_window->activate();
++    m_content->button()->setFocus();
++    if (m_current >= 0)
++        m_content->list()->scrollToRow(size_t(m_current));
++
++    // Whether they answer is known only once they were asked. One that is
++    // known not to would bring up its own sheet.
++    for (const ForceQuitEntry &entry : std::vector<ForceQuitEntry>(m_entries)) {
++        for (const uint64_t id : entry.windows) {
++            wm::Window *target = m_shell->windowManager()->windowById(id);
++            if (target && target->isResponsive())
++                target->ping();
++        }
++    }
++}
++
++void ForceQuitWindow::close()
++{
++    if (!m_window)
++        return;
++    m_subscriptions.clear();
++    m_fileManagerWatch = {};
++    m_fileManagerCall = {};
++    m_fileManager = 0;
++    closeSheet();
++    m_content = nullptr;
++    discard(std::move(m_window));
++    m_entries.clear();
++    m_current = -1;
++}
++
++void ForceQuitWindow::discard(std::unique_ptr<ShellWindow> window)
++{
++    window->hide();
++    m_closed.push_back(std::move(window));
++    core::mainLoop()->post([this, alive = m_alive] {
++        if (*alive)
++            m_closed.clear();
++    });
++}
++
++void ForceQuitWindow::subscribe()
++{
++    // The task manager first, so it has grouped a window by the time this hears of it.
++    TaskManager &tasks = m_shell->tasks();
++    TaskWindows &windows = m_shell->taskWindows();
++    m_subscriptions.push_back(windows.windowAdded.connect([this](uint64_t) { refresh(); }));
++    m_subscriptions.push_back(windows.windowRemoved.connect([this](uint64_t) { refresh(); }));
++    m_subscriptions.push_back(windows.windowChanged.connect([this](uint64_t, uint32_t changes) {
++        if (changes & (kTitleChange | kAppIdChange | kPidChange | kSkipTaskbarChange | kParentChange
++                       | kResponsiveChange | kIconChange)) {
++            refresh();
++        }
++    }));
++    m_subscriptions.push_back(tasks.windowEntryChanged.connect([this](uint64_t) { refresh(); }));
++    m_subscriptions.push_back(ui::Application::instance()->languageChanged.connect([this] { retranslate(); }));
++
++    base::dbus::Connection *bus = m_shell->bus();
++    if (!bus)
++        return;
++    m_fileManagerWatch = bus->watchName(kFileManagerService, [this, bus](const std::string &owner) {
++        m_fileManagerCall = {};
++        if (owner.empty()) {
++            setFileManagerProcess(0);
++            return;
++        }
++        const base::dbus::Proxy daemon(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                       "org.freedesktop.DBus");
++        m_fileManagerCall = daemon.callAsync(
++                "GetConnectionUnixProcessID",
++                [this](const base::dbus::Reply &reply) {
++                    setFileManagerProcess(reply.value<uint32_t>().value_or(0));
++                },
++                owner);
++    });
++}
++
++void ForceQuitWindow::setFileManagerProcess(int64_t pid)
++{
++    if (pid == m_fileManager)
++        return;
++    m_fileManager = pid;
++    refresh();
++}
++
++std::string ForceQuitWindow::keyOf(uint64_t id) const
++{
++    const TaskWindows &windows = m_shell->taskWindows();
++    const TaskWindow *window = windows.window(id);
++    if (!window)
++        return {};
++    if (m_processes.kind(window->pid) == ProcessKind::FileManager)
++        return kFileManager;
++    const std::string application = m_shell->tasks().applicationOf(id);
++    // Next to the session's file manager, another one is not the same entry.
++    if (!application.empty() && application != kFileManager)
++        return application;
++    return window->pid > 0 ? "process:" + std::to_string(window->pid) : "window:" + std::to_string(id);
++}
++
++std::string ForceQuitWindow::frontmost() const
++{
++    const TaskWindows &windows = m_shell->taskWindows();
++    uint64_t id = windows.activeWindow();
++    // A dialog stands for the window it belongs to.
++    for (const TaskWindow *window = windows.window(id); window && window->parent;) {
++        const TaskWindow *parent = windows.window(window->parent);
++        if (!parent || parent->pid != window->pid)
++            break;
++        id = parent->id;
++        window = parent;
++    }
++    return keyOf(id);
++}
++
++std::vector<ForceQuitEntry> ForceQuitWindow::applications() const
++{
++    const TaskWindows &windows = m_shell->taskWindows();
++    std::vector<ForceQuitEntry> entries;
++    const auto entryFor = [&entries](const std::string &application) -> ForceQuitEntry & {
++        for (ForceQuitEntry &entry : entries) {
++            if (entry.application == application)
++                return entry;
++        }
++        entries.push_back({});
++        entries.back().application = application;
++        return entries.back();
++    };
++    const auto describe = [](ForceQuitEntry &entry, const DesktopEntryPtr &desktop) {
++        if (!desktop)
++            return;
++        entry.name = desktop->name;
++        entry.icon = desktop->icon;
++    };
++
++    for (const uint64_t id : windows.windows()) {
++        const TaskWindow *window = windows.window(id);
++        if (!window || window->skipTaskbar)
++            continue;
++        const TaskWindow *parent = window->parent ? windows.window(window->parent) : nullptr;
++        if (parent && parent->pid == window->pid)
++            continue;
++        const ProcessKind kind = m_processes.kind(window->pid);
++        if (kind == ProcessKind::Protected)
++            continue;
++        ForceQuitEntry &entry = entryFor(keyOf(id));
++        if (entry.windows.empty()) {
++            entry.relaunches = kind == ProcessKind::FileManager;
++            describe(entry, m_shell->tasks().entryForWindow(id));
++            if (entry.name.empty())
++                entry.name = window->title.empty() ? window->appId : window->title;
++            if (entry.icon.empty())
++                entry.icon = window->iconFile;
++        }
++        entry.windows.push_back(id);
++        if (window->pid > 0)
++            entry.processes.insert(window->pid);
++        entry.responsive = entry.responsive && window->responsive;
++    }
++
++    // It runs without a window too: the desktop is its.
++    if (m_fileManager > 0 && m_processes.kind(m_fileManager) == ProcessKind::FileManager) {
++        ForceQuitEntry &entry = entryFor(kFileManager);
++        entry.relaunches = true;
++        entry.processes.insert(m_fileManager);
++        if (entry.windows.empty())
++            describe(entry, m_shell->applications().byId(kFileManager));
++    }
++
++    for (ForceQuitEntry &entry : entries) {
++        if (entry.name.empty())
++            entry.name = entry.application;
++        if (entry.icon.empty())
++            entry.icon = "application-x-executable";
++    }
++    std::stable_sort(entries.begin(), entries.end(), [](const ForceQuitEntry &a, const ForceQuitEntry &b) {
++        // The file manager last, as macOS lists the Finder.
++        if (a.relaunches != b.relaunches)
++            return b.relaunches;
++        return a.name < b.name;
++    });
++    return entries;
++}
++
++void ForceQuitWindow::refresh()
++{
++    if (!m_window)
++        return;
++    const std::string selected = m_current >= 0 ? m_entries[size_t(m_current)].application : std::string();
++    m_entries = applications();
++    int current = std::min(std::max(m_current, 0), int(m_entries.size()) - 1);
++    bool asked = false;
++    for (size_t i = 0; i < m_entries.size(); ++i) {
++        if (m_entries[i].application == (m_onDesktop ? kFileManager : selected))
++            current = int(i);
++        asked = asked || m_entries[i].application == m_asked;
++    }
++    m_current = current;
++    // It ended, or answered the question itself.
++    if (m_sheet && !asked)
++        closeSheet();
++    else if (m_sheet)
++        updateQuestion();
++    m_content->update();
++}
++
++void ForceQuitWindow::select(int index)
++{
++    if (!m_window || m_sheet || m_entries.empty())
++        return;
++    m_onDesktop = false;
++    m_current = std::clamp(index, 0, int(m_entries.size()) - 1);
++    m_content->update();
++    m_content->list()->scrollToRow(size_t(m_current));
++}
++
++ForceQuitWindow::Extent ForceQuitWindow::extentOf(const ForceQuitEntry &entry) const
++{
++    const auto scopeOf = [this](int64_t pid) { return launchedScope(m_processes.cgroup(pid)); };
++    // Each other application's processes with the scopes they are in.
++    struct Other {
++        const ForceQuitEntry *entry;
++        std::set<LaunchedScope> scopes;
++    };
++    std::vector<Other> others;
++    for (const ForceQuitEntry &other : m_entries) {
++        if (other.application == entry.application)
++            continue;
++        Other &added = others.emplace_back(Other {&other, {}});
++        for (const int64_t pid : other.processes) {
++            if (const auto scope = scopeOf(pid))
++                added.scopes.insert(*scope);
++        }
++    }
++
++    Extent extent;
++    std::set<LaunchedScope> ending;
++    // Only the file manager's own process ends with it.
++    for (const int64_t pid : entry.relaunches ? std::set<int64_t>() : entry.processes) {
++        const auto scope = scopeOf(pid);
++        if (!scope)
++            continue;
++        const bool shared = std::any_of(others.begin(), others.end(),
++                                        [&scope](const Other &other) { return other.scopes.count(*scope) != 0; });
++        // The launched process itself takes its scope with it. From any other,
++        // the way back is safe only while nothing else lives there: what was
++        // started from a terminal is in the terminal's, with whatever else runs.
++        if (scope->process == pid) {
++            ending.insert(*scope);
++        } else if (!shared && !input::isTerminal(scope->application)) {
++            ending.insert(*scope);
++            extent.launched.insert(scope->process);
++        }
++    }
++
++    for (const Other &other : others) {
++        const auto sharesProcess = [&entry](int64_t pid) { return entry.processes.count(pid) != 0; };
++        const auto isEnding = [&ending](const LaunchedScope &scope) { return ending.count(scope) != 0; };
++        if (std::any_of(other.entry->processes.begin(), other.entry->processes.end(), sharesProcess)
++            || std::any_of(other.scopes.begin(), other.scopes.end(), isEnding)) {
++            extent.others += (extent.others.empty() ? "" : ", ") + other.entry->name;
++        }
++    }
++    return extent;
++}
++
++void ForceQuitWindow::ask()
++{
++    if (!m_window || m_sheet || m_current < 0)
++        return;
++    const ForceQuitEntry &entry = m_entries[size_t(m_current)];
++    wm::Window *parent = m_window->wmWindow();
++    if (!parent)
++        return;
++    m_asked = entry.application;
++
++    m_sheet = std::make_unique<ShellWindow>(m_shell, wm::WindowRole::Sheet);
++    auto view = std::make_unique<Question>();
++    m_alert = view->alert();
++    const std::string title =
++            format(entry.relaunches ? tr("Do you want to relaunch “{name}”?") : tr("Do you want to force “{name}” to quit?"),
++                   {{"name", entry.name}});
++    m_alert->title()->setText(title);
++    m_alert->cancel()->setText(tr("Cancel"));
++    m_alert->confirm()->setText(entry.relaunches ? tr("Relaunch") : tr("Force Quit"));
++    m_alert->cancel()->onClicked = [this] { answer(false); };
++    m_alert->confirm()->onClicked = [this] { answer(true); };
++    m_sheet->surface()->setSkipTaskbar(true);
++    m_sheet->setContentView(std::move(view));
++    m_sheet->shellSurface()->setTitle(title);
++    m_sheet->onCloseRequested = [this] { answer(false); };
++    ui::EmbeddedWindow *window = m_sheet->window();
++    window->addShortcut(ui::NoModifier, ui::key::Escape, [this] { answer(false); });
++    // The button that has the focus, which is the red one until Tab moves it.
++    window->addShortcut(ui::NoModifier, ui::key::Return, [this] { answer(m_alert->confirm()->hasFocus()); });
++    window->addShortcut(ui::NoModifier, ui::key::KeypadEnter,
++                        [this] { answer(m_alert->confirm()->hasFocus()); });
++    m_alert->confirm()->setFocus();
++    if (const Shell::Output *output = m_shell->outputAt(parent->bounds().center()))
++        m_sheet->setOutput(output->name);
++    m_sheet->setParentWindow(parent->id());
++    updateQuestion();
++    // Mapping activates it; the compositor centres it on its parent.
++    m_sheet->show();
++}
++
++void ForceQuitWindow::updateQuestion()
++{
++    std::string text = tr("You will lose any unsaved changes.");
++    for (const ForceQuitEntry &entry : m_entries) {
++        if (entry.application != m_asked)
++            continue;
++        if (const std::string others = extentOf(entry).others; !others.empty())
++            text += " " + format(tr("This also ends: {names}."), {{"names", others}});
++    }
++    m_alert->setText(text);
++    m_sheet->setSize(base::Size(int(ui::AlertView::kWidth),
++                                int(std::ceil(m_alert->heightForWidth(ui::AlertView::kWidth)))));
++}
++
++void ForceQuitWindow::closeSheet()
++{
++    m_asked.clear();
++    m_alert = nullptr;
++    if (!m_sheet)
++        return;
++    discard(std::move(m_sheet));
++    if (m_window)
++        m_window->activate();
++}
++
++void ForceQuitWindow::answer(bool forceQuit)
++{
++    if (!m_sheet)
++        return;
++    // As it is now, not as it was when the sheet came up.
++    std::optional<ForceQuitEntry> entry;
++    for (const ForceQuitEntry &candidate : m_entries) {
++        if (candidate.application == m_asked)
++            entry = candidate;
++    }
++    closeSheet();
++    if (forceQuit && entry)
++        end(*entry);
++}
++
++void ForceQuitWindow::end(const ForceQuitEntry &entry)
++{
++    if (entry.relaunches) {
++        // Only this process: a session does not let go of its own parts.
++        for (const int64_t pid : entry.processes) {
++            if (m_processes.kind(pid) == ProcessKind::FileManager)
++                m_processes.kill(pid);
++        }
++        return;
++    }
++    wm::WindowManager *manager = m_shell->windowManager();
++    // Read while the processes are still there to tell.
++    const Extent extent = extentOf(entry);
++    std::set<int64_t> ended;
++    bool any = false;
++    for (const uint64_t id : entry.windows) {
++        wm::Window *window = manager->windowById(id);
++        if (!window)
++            continue;
++        const int64_t pid = window->processId();
++        // A number may have gone to another process since.
++        if (m_processes.kind(pid) != ProcessKind::Application || (pid > 0 && !ended.insert(pid).second))
++            continue;
++        manager->forceQuit(window);
++        any = true;
++    }
++    if (!any)
++        return;
++    for (const int64_t process : extent.launched)
++        manager->forceQuitLaunched(process);
++}
++
++void ForceQuitWindow::retranslate()
++{
++    if (!m_window)
++        return;
++    closeSheet();
++    m_entries = applications();
++    m_current = std::min(m_current, int(m_entries.size()) - 1);
++    m_window->shellSurface()->setTitle(tr("Force Quit Applications"));
++    m_content->retranslate();
++    m_window->setSize(base::Size(kWidth, int(std::ceil(m_content->height()))));
++    updateGlass();
++}
++
++void ForceQuitWindow::updateGlass()
++{
++    if (!m_window)
++        return;
++    const base::Size size = m_window->size();
++    const bool dark = ui::Theme::current().darkMode;
++    // As the power dialog's.
++    m_window->setBackgroundBlur(base::Rect(0, 0, size.width(), size.height()),
++                                int(std::lround(ui::Theme::current().windowRadius)),
++                                dark ? popupGlass(0.17, 0.17, 0.19, 0.8) : popupGlass(1, 1, 1, 0.8));
++}
++
++} // namespace cutefish::shell
+diff --git a/src/shell/forcequit/force_quit_window.h b/src/shell/forcequit/force_quit_window.h
+new file mode 100644
+index 0000000..1e66c79
+--- /dev/null
++++ b/src/shell/forcequit/force_quit_window.h
+@@ -0,0 +1,165 @@
++// Copyright 2026 KintsugiOS
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CUTEFISH_SHELL_FORCEQUIT_FORCE_QUIT_WINDOW_H_
++#define CUTEFISH_SHELL_FORCEQUIT_FORCE_QUIT_WINDOW_H_
++
++#include <cstdint>
++#include <functional>
++#include <memory>
++#include <optional>
++#include <set>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/dbus.h"
++#include "base/signal.h"
++#include "shell/shell.h"
++
++namespace cutefish::ui {
++class AlertView;
++class DialogButton;
++class ListView;
++} // namespace cutefish::ui
++
++namespace cutefish::shell {
++
++class ShellWindow;
++
++// What may be done to a process that owns a window.
++enum class ProcessKind {
++    Application,
++    // It draws the desktop too, and the session starts it again.
++    FileManager,
++    // The session, the compositor and their services.
++    Protected,
++};
++
++// The systemd scope cutefish-appruntime puts an application it launches into,
++// with everything that starts: app-cutefish-<id>-<process>.scope.
++struct LaunchedScope {
++    std::string application;
++    // The one launched, which a window need not belong to.
++    int64_t process = 0;
++
++    auto operator<=>(const LaunchedScope &) const = default;
++};
++
++// From /proc/<pid>/cgroup; nothing for any other scope or service.
++std::optional<LaunchedScope> launchedScope(std::string_view cgroup);
++
++struct ForceQuitEntry {
++    // The task manager's name for it, or the process of a window it does not know.
++    std::string application;
++    std::string name;
++    std::string icon;
++    bool responsive = true;
++    bool relaunches = false;
++    // By wm::Window::id.
++    std::vector<uint64_t> windows;
++    std::set<int64_t> processes;
++};
++
++// The applications that are running, and the way to end one that does not
++// answer: the window macOS opens with Option-Command-Escape. A choice is
++// confirmed first, on a sheet; the window stays open afterwards.
++class ForceQuitWindow : public Component
++{
++public:
++    // Tests hand in their own.
++    struct Processes {
++        std::function<ProcessKind(int64_t pid)> kind;
++        std::function<void(int64_t pid)> kill;
++        // The contents of its /proc/<pid>/cgroup.
++        std::function<std::string(int64_t pid)> cgroup;
++
++        static Processes system();
++        // With the session's process, 0 for none.
++        static Processes of(int64_t session);
++    };
++
++    static constexpr int kWidth = 380;
++    static constexpr int kRowHeight = 36;
++    static constexpr int kVisibleRows = 7;
++
++    explicit ForceQuitWindow(Shell *shell, Processes processes = Processes::system());
++    ~ForceQuitWindow() override;
++
++    ForceQuitWindow(const ForceQuitWindow &) = delete;
++    ForceQuitWindow &operator=(const ForceQuitWindow &) = delete;
++
++    // With the frontmost application selected; an open one comes to the front.
++    void open();
++    void close();
++    bool isOpen() const;
++
++    const std::vector<ForceQuitEntry> &entries() const { return m_entries; }
++    // -1 for none.
++    int currentIndex() const { return m_current; }
++    void select(int index);
++
++    // Asks about the selected application.
++    void ask();
++    bool isAsking() const { return m_sheet != nullptr; }
++    void answer(bool forceQuit);
++
++    // The process behind the file manager's bus name, 0 for none.
++    void setFileManagerProcess(int64_t pid);
++
++    ShellWindow *window() const { return m_window.get(); }
++    ShellWindow *sheet() const { return m_sheet.get(); }
++    ui::ListView *list() const;
++    ui::DialogButton *button() const;
++    ui::AlertView *alert() const { return m_alert; }
++
++private:
++    class Content;
++    class Question;
++
++    void subscribe();
++    void refresh();
++    std::vector<ForceQuitEntry> applications() const;
++    std::string frontmost() const;
++    std::string keyOf(uint64_t window) const;
++    // What ends with an application besides the processes of its windows.
++    struct Extent {
++        // As they were launched, to end their scopes.
++        std::set<int64_t> launched;
++        // The names of other applications: web applications of one browser, or
++        // what was started from a terminal.
++        std::string others;
++    };
++    Extent extentOf(const ForceQuitEntry &entry) const;
++    void updateQuestion();
++    void closeSheet();
++    // From inside a button's handler: the window goes on the next loop turn.
++    void discard(std::unique_ptr<ShellWindow> window);
++    void retranslate();
++    void end(const ForceQuitEntry &entry);
++    void updateGlass();
++
++    Shell *m_shell;
++    Processes m_processes;
++    std::unique_ptr<ShellWindow> m_window;
++    Content *m_content = nullptr;
++    std::unique_ptr<ShellWindow> m_sheet;
++    ui::AlertView *m_alert = nullptr;
++    // What the sheet asks about.
++    std::string m_asked;
++    std::vector<ForceQuitEntry> m_entries;
++    int m_current = -1;
++    // Opened with no application in front, and nothing chosen since.
++    bool m_onDesktop = false;
++    int64_t m_fileManager = 0;
++    std::vector<std::unique_ptr<ShellWindow>> m_closed;
++    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
++    std::vector<base::Subscription> m_subscriptions;
++    base::dbus::NameWatch m_fileManagerWatch;
++    base::dbus::PendingCall m_fileManagerCall;
++};
++
++} // namespace cutefish::shell
++
++#endif // CUTEFISH_SHELL_FORCEQUIT_FORCE_QUIT_WINDOW_H_
+diff --git a/src/shell/menubar/app_menus_model.cpp b/src/shell/menubar/app_menus_model.cpp
+index 2448454..921c535 100644
+--- a/src/shell/menubar/app_menus_model.cpp
++++ b/src/shell/menubar/app_menus_model.cpp
+@@ -118,6 +118,9 @@ void AppMenusModel::buildUserMenu()
+     if (const DesktopEntryPtr software = shell->applications().byId("mintinstall"))
+         menu.addItem(tr("Software"), [shell, software] { shell->launcher().launch(*software); });
+     menu.addSeparator();
++    menu.addItem(tr("Force Quit…"), [shell] { shell->performAction("force-quit"); },
++                 shell->actionShortcut("force-quit"));
++    menu.addSeparator();
+     PowerActions *power = m_power;
+     menu.addItem(tr("Suspend"), [power] {
+         if (power)
+diff --git a/src/shell/shell.h b/src/shell/shell.h
+index 799346d..df24e38 100644
+--- a/src/shell/shell.h
++++ b/src/shell/shell.h
+@@ -83,6 +83,10 @@ struct ShellEnvironment {
+     // press that can be nobody's. Null where there is no keyboard.
+     using ShortcutMatcher = std::function<bool(const std::string &key, uint32_t modifiers)>;
+     std::function<ShortcutMatcher(uint32_t keysym, uint32_t modifiers, uint32_t evdevCode)> shortcutMatcher;
++    // One of the compositor's shortcut actions by its name, and the keys it
++    // has, as text; null where there is no keyboard.
++    std::function<void(const std::string &action)> performAction;
++    std::function<std::string(const std::string &action)> actionShortcut;
+ };
+ 
+ // Created by CompositorShell outside the greeter.
+@@ -120,6 +124,15 @@ public:
+         return m_environment.shortcutMatcher ? m_environment.shortcutMatcher(keysym, modifiers, evdevCode)
+                                              : ShellEnvironment::ShortcutMatcher();
+     }
++    void performAction(const std::string &action) const
++    {
++        if (m_environment.performAction)
++            m_environment.performAction(action);
++    }
++    std::string actionShortcut(const std::string &action) const
++    {
++        return m_environment.actionShortcut ? m_environment.actionShortcut(action) : std::string();
++    }
+     // A key went down or up, before the compositor's shortcuts or the window
+     // see it: the keysym, the accelerator modifier flags and the evdev code.
+     base::Signal<uint32_t, uint32_t, uint32_t> keyPressed;
+diff --git a/src/wm/window_manager.h b/src/wm/window_manager.h
+index b2a95df..b9fed23 100644
+--- a/src/wm/window_manager.h
++++ b/src/wm/window_manager.h
+@@ -208,6 +208,14 @@ public:
+         m_forceQuitProcess = std::move(forceQuit);
+     }
+ 
++    // What is left of the application launched as this process, which may have
++    // ended itself, as a launcher script does.
++    void forceQuitLaunched(int64_t process)
++    {
++        if (m_forceQuitProcess && process > 1)
++            m_forceQuitProcess(process);
++    }
++
+     // Returns whether force quit was offered.
+     void setNotRespondingPrompt(std::function<bool(Window *)> prompt)
+     {
+diff --git a/tests/accelerator_dispatch_test.cpp b/tests/accelerator_dispatch_test.cpp
+index 55f50cd..0749561 100644
+--- a/tests/accelerator_dispatch_test.cpp
++++ b/tests/accelerator_dispatch_test.cpp
+@@ -93,6 +93,18 @@ TEST_F(AcceleratorTest, WindowActionsApplyToTheActiveWindow)
+     EXPECT_EQ(1, closes);
+ }
+ 
++TEST_F(AcceleratorTest, AWindowOffTheTaskListIsNotMinimized)
++{
++    wm::Window *window = makeWindow(base::Rect(100, 100, 300, 200));
++    manager.activation()->activate(window);
++    surfaces.back()->setSkipTaskbar(true);
++    chord({KEY_LEFTALT}, KEY_MINUS);
++    EXPECT_EQ(wm::WindowStateType::Normal, window->stateType());
++    surfaces.back()->setSkipTaskbar(false);
++    chord({KEY_LEFTALT}, KEY_MINUS);
++    EXPECT_EQ(wm::WindowStateType::Minimized, window->stateType());
++}
++
+ TEST_F(AcceleratorTest, AFixedSizeWindowNeitherMaximizesNorGoesFullscreen)
+ {
+     wm::Window *window = makeWindow(base::Rect(100, 100, 300, 200));
+@@ -516,6 +528,55 @@ TEST_F(AcceleratorTest, CommandSpaceTogglesTheSearchUnderBothConventions)
+     EXPECT_EQ(2, delegate.searchToggles);
+ }
+ 
++// Command is the Alt key of a PC keyboard here, Option its Super key.
++TEST_F(AcceleratorTest, OptionCommandEscapeOpensForceQuitUnlessTheSessionIsLocked)
++{
++    struct Inhibitor : input::ShortcutsInhibitorDelegate {
++        compositor::Surface *surface = nullptr;
++        bool active = false;
++
++        compositor::Surface *inhibitedSurface() const override { return surface; }
++
++        void onInhibitorActivated() override { active = true; }
++
++        void onInhibitorDeactivated() override { active = false; }
++    };
++
++    wm::Window *window = makeWindow(base::Rect(100, 100, 300, 200));
++    manager.activation()->activate(window);
++    chord({KEY_LEFTMETA, KEY_LEFTALT}, KEY_ESC);
++    EXPECT_EQ(0, delegate.forceQuits);
++
++    seat.setShortcutConvention(input::ShortcutConvention::Command);
++    configuration->setConvention(input::ShortcutConvention::Command);
++    chord({KEY_LEFTMETA, KEY_LEFTALT}, KEY_ESC);
++    EXPECT_EQ(1, delegate.forceQuits);
++    EXPECT_TRUE(delegate.captures.empty());
++    chord({KEY_LEFTCTRL, KEY_LEFTALT}, KEY_ESC);
++    EXPECT_EQ(1, delegate.forceQuits);
++    EXPECT_EQ(std::vector<std::string> {"stop-recording"}, delegate.captures);
++
++    window->setFullscreen(true);
++    chord({KEY_LEFTMETA, KEY_LEFTALT}, KEY_ESC);
++    EXPECT_EQ(2, delegate.forceQuits);
++
++    // At once over a window that holds the shortcuts, and without them.
++    Inhibitor inhibitor;
++    inhibitor.surface = window->rootSurface();
++    ASSERT_TRUE(seat.shortcutsInhibition()->add(&inhibitor));
++    ASSERT_TRUE(inhibitor.active);
++    chord({KEY_LEFTMETA, KEY_LEFTALT}, KEY_ESC);
++    EXPECT_EQ(3, delegate.forceQuits);
++    EXPECT_FALSE(inhibitor.active);
++    seat.shortcutsInhibition()->remove(&inhibitor);
++
++    ASSERT_TRUE(session.requestLock());
++    session.notifyFramePresented();
++    chord({KEY_LEFTMETA, KEY_LEFTALT}, KEY_ESC);
++    EXPECT_FALSE(controller->performActionWithoutKey(AcceleratorAction::ForceQuit));
++    EXPECT_EQ(3, delegate.forceQuits);
++}
++
+ TEST_F(AcceleratorTest, TheClipboardHistoryKeyGoesToTheShellUnderBothConventions)
+ {
+     wm::Window *window = makeWindow(base::Rect(100, 100, 300, 200));
+diff --git a/tests/accelerator_test.cpp b/tests/accelerator_test.cpp
+index 1bbca17..83cf81d 100644
+--- a/tests/accelerator_test.cpp
++++ b/tests/accelerator_test.cpp
+@@ -613,7 +613,7 @@ TEST_F(AcceleratorTest, ServiceListsActionsWithTheirDefaultsOverTheBus)
+     const auto reply = proxy.call("accelerators");
+     ASSERT_FALSE(reply.isError()) << reply.error().message;
+     const base::json::Value actions = parse(reply.value<std::string>().value_or(""))["actions"];
+-    EXPECT_EQ(54u, actions.size());
++    EXPECT_EQ(55u, actions.size());
+     bool sawMaximize = false;
+     bool sawOverview = false;
+     for (const base::json::Value &action : actions.toArray()) {
+diff --git a/tests/accelerator_test_fixture.h b/tests/accelerator_test_fixture.h
+index de0ee44..bd1e08c 100644
+--- a/tests/accelerator_test_fixture.h
++++ b/tests/accelerator_test_fixture.h
+@@ -88,6 +88,7 @@ public:
+     void stopScreenRecording() override { captures.push_back("stop-recording"); }
+     void toggleClipboardHistory() override { ++clipboardHistoryToggles; }
+     void toggleSearch() override { ++searchToggles; }
++    void forceQuit() override { ++forceQuits; }
+     void mediaPlayPause() override { media.push_back("media-play-pause"); }
+     void mediaPause() override { media.push_back("media-pause"); }
+     void mediaPrevious() override { media.push_back("media-previous"); }
+@@ -106,6 +107,7 @@ public:
+     int appListToggles = 0;
+     int clipboardHistoryToggles = 0;
+     int searchToggles = 0;
++    int forceQuits = 0;
+     std::vector<std::string> captures;
+     std::vector<std::string> levels;
+     std::vector<std::string> media;
+diff --git a/tests/menu_shortcut_test.cpp b/tests/menu_shortcut_test.cpp
+index cc214a8..8f416ad 100644
+--- a/tests/menu_shortcut_test.cpp
++++ b/tests/menu_shortcut_test.cpp
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include <gtest/gtest.h>
++#include <xkbcommon/xkbcommon-keysyms.h>
+ 
+ #include "accelerators/accelerator_configuration.h"
+ #include "accelerators/menu_shortcut.h"
+@@ -60,6 +61,25 @@ TEST(MenuShortcut, CommandShowsTheSymbolsOfAMacKeyboard)
+     EXPECT_EQ("F5", menuShortcutText("F5", 0, command, false, false, nullptr));
+ }
+ 
++TEST(MenuShortcut, TellsTheKeysOfTheCompositorsOwnActions)
++{
++    input_test::TemporaryDirectory directory;
++    AcceleratorConfiguration configuration(directory.filePath("compositor.conf"));
++    configuration.initialize();
++    EXPECT_EQ("", actionShortcutText(AcceleratorAction::ForceQuit, configuration));
++    EXPECT_EQ("Ctrl+Super+Escape", actionShortcutText(AcceleratorAction::StopScreenRecording, configuration));
++
++    configuration.setConvention(input::ShortcutConvention::Command);
++    EXPECT_EQ("\u2325\u2318\u238b", actionShortcutText(AcceleratorAction::ForceQuit, configuration));
++    EXPECT_EQ("\u2303\u2318\u238b", actionShortcutText(AcceleratorAction::StopScreenRecording, configuration));
++
++    // As the user set it.
++    const AcceleratorActionId id = toActionId(AcceleratorAction::ForceQuit);
++    configuration.replaceAccelerator(id, Accelerator(XKB_KEY_Escape, AltDown | MetaDown),
++                                     Accelerator(XKB_KEY_k, AltDown | MetaDown));
++    EXPECT_EQ("\u2325\u2318K", actionShortcutText(AcceleratorAction::ForceQuit, configuration));
++}
++
+ // Chromium exports Escape and Delete as the control characters they type.
+ TEST(MenuShortcut, ControlCharacterKeysShowTheirNames)
+ {
+diff --git a/tests/shell/CMakeLists.txt b/tests/shell/CMakeLists.txt
+index f0eda70..17de926 100644
+--- a/tests/shell/CMakeLists.txt
++++ b/tests/shell/CMakeLists.txt
+@@ -22,6 +22,7 @@ cutefish_add_shell_test(shell_style_components_test cutefish-shell-osd cutefish-
+ target_compile_definitions(shell_style_components_test PRIVATE CUTEFISH_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+ cutefish_add_shell_test(clipboard_picker_test cutefish-shell-clipboard-view)
+ cutefish_add_shell_test(not_responding_test cutefish-shell-notresponding)
++cutefish_add_shell_test(force_quit_test cutefish-shell-forcequit cutefish-session)
+ cutefish_add_shell_test(screenshot_test cutefish-shell-screenshot)
+ target_compile_definitions(screenshot_test PRIVATE CUTEFISH_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+     SCREENSHOT_EXECUTABLE="$<TARGET_FILE:cutefish-screenshot>")
+diff --git a/tests/shell/app_menus_test.cpp b/tests/shell/app_menus_test.cpp
+index 8aba3a8..e1fa035 100644
+--- a/tests/shell/app_menus_test.cpp
++++ b/tests/shell/app_menus_test.cpp
+@@ -315,6 +315,7 @@ protected:
+     base::PointF lastClick {-100, -100};
+     uint32_t lastButton = 0;
+     int matcherRequests = 0;
++    std::vector<std::string> actions;
+ 
+     void SetUp() override
+     {
+@@ -337,6 +338,8 @@ protected:
+                                 && wanted == pressedModifiers;
+                     });
+         };
++        environment.performAction = [this](const std::string &action) { actions.push_back(action); };
++        environment.actionShortcut = [](const std::string &action) { return "<" + action + ">"; };
+         environment.bus = dbus::Connection::session(core::mainLoop());
+         environment.servicesSettings = directory.filePath("services.conf");
+         shell = std::make_unique<shell::Shell>(environment);
+@@ -468,6 +471,20 @@ TEST_F(AppMenusTest, TheUserEntryAloneWithNothingFocusedAndNoDesktopMenu)
+     EXPECT_EQ(3, view->entry(1)->leftInset());
+ }
+ 
++TEST_F(AppMenusTest, TheUserMenuOpensForceQuit)
++{
++    click(entryCentre(0).x(), 16);
++    ASSERT_NE(nullptr, view->openMenu());
++    // About, Settings, Force Quit.
++    key(KEY_DOWN);
++    key(KEY_DOWN);
++    key(KEY_DOWN);
++    key(KEY_ENTER);
++    frame();
++    EXPECT_EQ(std::vector<std::string> {"force-quit"}, actions);
++    EXPECT_EQ(-1, view->currentIndex());
++}
++
+ TEST_F(AppMenusTest, TheUserMenuOpensUnderItsPlateAndClosesOnASecondClick)
+ {
+     click(entryCentre(0).x(), 16);
+diff --git a/tests/shell/force_quit_test.cpp b/tests/shell/force_quit_test.cpp
+new file mode 100644
+index 0000000..52ff876
+--- /dev/null
++++ b/tests/shell/force_quit_test.cpp
+@@ -0,0 +1,776 @@
++// Copyright 2026 KintsugiOS
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include <chrono>
++#include <csignal>
++#include <functional>
++#include <map>
++#include <thread>
++
++#include <fcntl.h>
++#include <linux/input-event-codes.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++#include <gtest/gtest.h>
++
++#include "compositor/compositor.h"
++#include "compositor/surface.h"
++#include "fake_renderer.h"
++#include "input/input_manager.h"
++#include "input/seat.h"
++#include "loop_test_util.h"
++#include "scene/node.h"
++#include "scene/scene.h"
++#include "session/secure_container.h"
++#include "session/session_controller.h"
++#include "session/session_teardown.h"
++#include "shell/common/process_info.h"
++#include "shell/forcequit/force_quit_window.h"
++#include "shell/shell.h"
++#include "shell/shell_window.h"
++#include "shell_test_util.h"
++#include "shm_test_util.h"
++#include "temporary_directory.h"
++#include "ui/dialog_window.h"
++#include "ui/label.h"
++#include "ui/list_view.h"
++#include "wm/activation.h"
++#include "wm/window.h"
++#include "wm/window_manager.h"
++#include "wm/window_state.h"
++
++using namespace cutefish;
++using shell::ProcessKind;
++
++namespace {
++
++input::Timestamp at(int ms)
++{
++    return input::Timestamp(std::chrono::milliseconds(ms));
++}
++
++const base::Rect kOutput(0, 0, 1440, 960);
++const base::Rect kBounds(200, 150, 600, 400);
++constexpr int64_t kTerminal = 4242;
++constexpr int64_t kEditor = 4343;
++constexpr int64_t kSession = 4000;
++constexpr int64_t kFiles = 4001;
++
++// As systemd shows the scope of an application the runtime launched.
++std::string scopeOf(const std::string &escapedId, int64_t launched)
++{
++    return "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-cutefish-" + escapedId + "-"
++            + std::to_string(launched) + ".scope\n";
++}
++
++bool waitFor(const std::function<bool()> &condition)
++{
++    for (int i = 0; i < 500; ++i) {
++        if (condition())
++            return true;
++        std::this_thread::sleep_for(std::chrono::milliseconds(10));
++    }
++    return false;
++}
++
++// A process of this one that goes by a name and does nothing.
++class Child
++{
++public:
++    explicit Child(const char *name)
++    {
++        int ends[2] = {-1, -1};
++        if (pipe2(ends, O_CLOEXEC) != 0)
++            return;
++        m_pid = fork();
++        if (m_pid == 0) {
++            dup2(ends[0], STDIN_FILENO);
++            execl("/bin/sh", name, "-c", "read line; exit 0", static_cast<char *>(nullptr));
++            _exit(127);
++        }
++        ::close(ends[0]);
++        m_input = ends[1];
++        m_started = m_pid > 0 && waitFor([&] { return shell::processCommand(m_pid).name == name; });
++    }
++
++    Child(const Child &) = delete;
++    Child &operator=(const Child &) = delete;
++
++    ~Child()
++    {
++        if (m_pid > 0 && !m_reaped) {
++            ::kill(m_pid, SIGKILL);
++            waitpid(m_pid, nullptr, 0);
++        }
++        if (m_input >= 0)
++            ::close(m_input);
++    }
++
++    int64_t pid() const { return m_pid; }
++    bool started() const { return m_started; }
++
++    bool isRunning()
++    {
++        if (!m_reaped && m_pid > 0)
++            m_reaped = waitpid(m_pid, &m_status, WNOHANG) == m_pid;
++        return m_pid > 0 && !m_reaped;
++    }
++
++    bool wasKilled()
++    {
++        return waitFor([this] { return !isRunning(); }) && WIFSIGNALED(m_status) && WTERMSIG(m_status) == SIGKILL;
++    }
++
++private:
++    pid_t m_pid = -1;
++    int m_input = -1;
++    int m_status = 0;
++    bool m_started = false;
++    bool m_reaped = false;
++};
++
++class ForceQuitTest : public testing::Test
++{
++protected:
++    scene::Scene scene;
++    scene::Node *surfaceContainer = scene.root()->addChild(std::make_unique<scene::Node>("surfaces"));
++    scene::Node *secureNode = scene.root()->addChild(std::make_unique<scene::Node>("secure"));
++    compositor::Compositor compositor {surfaceContainer};
++    testsupport::FakeRenderer renderer;
++    input::Seat seat {&compositor};
++    input::InputManager input {&seat};
++    wm::WindowManager manager {&compositor, &seat};
++    session::SecureContainer secure {secureNode};
++    session::SessionTeardown teardown {&seat, &manager};
++    session::SessionController session {&secure, &teardown};
++    test::TemporaryDirectory directory;
++    std::unique_ptr<shell::Shell> shell;
++    std::vector<std::unique_ptr<compositor::Surface>> surfaces;
++    std::shared_ptr<compositor::ShmPool> pool = testsupport::makePool(1 << 22);
++    shell::ForceQuitWindow *dialog = nullptr;
++    std::map<int64_t, ProcessKind> kinds {{kSession, ProcessKind::Protected}, {kFiles, ProcessKind::FileManager}};
++    // The scopes processes are in; none for the others.
++    std::map<int64_t, std::string> cgroups;
++    // By window title.
++    std::vector<std::string> kills;
++    std::vector<std::string> pings;
++    // Whole applications ended, and single processes.
++    std::vector<int64_t> ended;
++    std::vector<int64_t> killed;
++    int ms = 0;
++
++    void SetUp() override
++    {
++        scene.setSize(kOutput.size());
++        manager.setOutputBounds(kOutput);
++        seat.setSessionGate(&session);
++        manager.setSessionGate(&session);
++        secure.setOutputs({{"out", kOutput}});
++        manager.setForceQuitProcess([this](int64_t pid) { ended.push_back(pid); });
++        input.setBounds(kOutput.size());
++        input.setEventSink(&manager);
++        shell::ShellEnvironment environment {&compositor, &manager, &seat};
++        environment.servicesSettings = directory.filePath("services.conf");
++        shell = std::make_unique<shell::Shell>(environment);
++        auto applications = std::make_unique<test::FakeApplications>();
++        applications->addSimple("terminal", "Terminal", "utilities-terminal");
++        applications->addSimple("editor", "Editor", "accessories-text-editor");
++        applications->addSimple("cutefish-filemanager", "Files", "system-file-manager");
++        applications->scan();
++        shell->setApplications(std::move(applications));
++        dialog = shell->addComponent(std::make_unique<shell::ForceQuitWindow>(
++                shell.get(), shell::ForceQuitWindow::Processes {
++                                     [this](int64_t pid) {
++                                         const auto it = kinds.find(pid);
++                                         return it == kinds.end() ? ProcessKind::Application : it->second;
++                                     },
++                                     [this](int64_t pid) { killed.push_back(pid); },
++                                     [this](int64_t pid) {
++                                         const auto it = cgroups.find(pid);
++                                         return it == cgroups.end() ? std::string() : it->second;
++                                     }}));
++    }
++
++    void TearDown() override
++    {
++        shell.reset();
++        seat.shutdown();
++    }
++
++    void frame() { compositor.updateTextures(renderer); }
++
++    void settle()
++    {
++        frame();
++        test::runFor(std::chrono::milliseconds(5));
++    }
++
++    wm::Window *openWindow(const std::string &applicationId, int64_t pid, const std::string &title)
++    {
++        surfaces.push_back(compositor.createSurface());
++        compositor::Surface *surface = surfaces.back().get();
++        surface->attach(pool->createBuffer(kBounds.size(), 0, kBounds.width() * 4, render::PixelFormat::Bgrx8888,
++                                           nullptr),
++                        {});
++        surface->commit();
++        frame();
++        wm::Window *window = manager.createWindow(
++                surface, {.requestedSize = kBounds.size(), .applicationId = applicationId, .processId = pid});
++        window->setTitle(title);
++        window->setBounds(kBounds);
++        window->setPingCallback([this, title] { pings.push_back(title); });
++        window->setKillCallback([this, title] { kills.push_back(title); });
++        window->activate();
++        return window;
++    }
++
++    std::vector<std::string> names() const
++    {
++        std::vector<std::string> result;
++        for (const shell::ForceQuitEntry &entry : dialog->entries())
++            result.push_back(entry.name);
++        return result;
++    }
++
++    std::string selected() const
++    {
++        const int index = dialog->currentIndex();
++        return index < 0 ? std::string() : dialog->entries()[size_t(index)].name;
++    }
++
++    void key(uint32_t code)
++    {
++        input.onKey(at(++ms), code, true);
++        input.onKey(at(++ms), code, false);
++    }
++
++    void click(const shell::ShellWindow *window, const ui::View *view, ui::PointF point)
++    {
++        const base::Rect bounds = window->drawnBounds();
++        const ui::PointF inWindow = view->mapToWindow(point);
++        input.onPointerMotionAbsolute(at(++ms), {bounds.x() + inWindow.x, bounds.y() + inWindow.y});
++        input.onPointerButton(at(++ms), BTN_LEFT, true);
++        input.onPointerButton(at(++ms), BTN_LEFT, false);
++    }
++
++    void click(const shell::ShellWindow *window, const ui::View *view)
++    {
++        click(window, view, {view->geometry().width / 2, view->geometry().height / 2});
++    }
++};
++
++using Names = std::vector<std::string>;
++
++} // namespace
++
++TEST_F(ForceQuitTest, ListsEachApplicationOnceWithTheFrontmostSelected)
++{
++    openWindow("terminal", kTerminal, "one");
++    openWindow("terminal", kTerminal, "two");
++    openWindow("unknown", 4444, "A stray window");
++    openWindow("editor", kEditor, "letter");
++    manager.activation()->activate(manager.windows().front());
++    wm::Window *front = openWindow("terminal", kTerminal, "three");
++    ASSERT_EQ(front, manager.activation()->activeWindow());
++
++    dialog->open();
++    settle();
++    ASSERT_TRUE(dialog->isOpen());
++    EXPECT_EQ((Names {"A stray window", "Editor", "Terminal"}), names());
++    EXPECT_EQ("Terminal", selected());
++    const shell::ForceQuitEntry &terminal = dialog->entries()[2];
++    EXPECT_EQ(3u, terminal.windows.size());
++    EXPECT_EQ(std::set<int64_t> {kTerminal}, terminal.processes);
++    EXPECT_EQ("utilities-terminal", terminal.icon);
++    EXPECT_EQ(3u, dialog->list()->rowCount());
++
++    wm::Window *window = dialog->window()->wmWindow();
++    ASSERT_NE(nullptr, window);
++    EXPECT_TRUE(window->isAlwaysOnTop());
++    EXPECT_EQ(window, manager.activation()->activeWindow());
++    EXPECT_EQ("Force Quit Applications", window->title());
++
++    // Its own focus and a second call change nothing.
++    dialog->open();
++    settle();
++    EXPECT_EQ("Terminal", selected());
++    key(KEY_ESC);
++    settle();
++    EXPECT_FALSE(dialog->isOpen());
++    EXPECT_TRUE(kills.empty());
++    EXPECT_TRUE(ended.empty());
++}
++
++TEST_F(ForceQuitTest, NeverOffersThePartsOfTheDesktop)
++{
++    openWindow("cutefish-services", kSession, "Welcome");
++    openWindow("terminal", kTerminal, "one");
++    wm::Window *late = openWindow("editor", kEditor, "letter");
++    dialog->open();
++    settle();
++    EXPECT_EQ((Names {"Editor", "Terminal"}), names());
++
++    // Even one that became one after it was listed.
++    EXPECT_EQ("Editor", selected());
++    dialog->ask();
++    ASSERT_TRUE(dialog->isAsking());
++    kinds[kEditor] = ProcessKind::Protected;
++    dialog->answer(true);
++    EXPECT_TRUE(kills.empty());
++    EXPECT_TRUE(ended.empty());
++    EXPECT_TRUE(killed.empty());
++    late->setTitle("again");
++    EXPECT_EQ(Names {"Terminal"}, names());
++}
++
++TEST_F(ForceQuitTest, SystemProcessesKnowThisProcessAndInitAsProtected)
++{
++    const auto processes = shell::ForceQuitWindow::Processes::system();
++    EXPECT_EQ(ProcessKind::Protected, processes.kind(getpid()));
++    EXPECT_EQ(ProcessKind::Protected, processes.kind(1));
++    // An X11 client from elsewhere.
++    EXPECT_EQ(ProcessKind::Application, processes.kind(0));
++}
++
++TEST_F(ForceQuitTest, OffersToRelaunchTheFileManagerLast)
++{
++    openWindow("terminal", kTerminal, "one");
++    dialog->open();
++    EXPECT_EQ(Names {"Terminal"}, names());
++    // Without a window.
++    dialog->setFileManagerProcess(kFiles);
++    settle();
++    EXPECT_EQ((Names {"Terminal", "Files"}), names());
++    EXPECT_EQ("Terminal", selected());
++    // Its desktop window belongs to the session's process.
++    dialog->setFileManagerProcess(kSession);
++    EXPECT_EQ(Names {"Terminal"}, names());
++    dialog->setFileManagerProcess(kFiles);
++
++    openWindow("cutefish-filemanager", kFiles, "Home");
++    openWindow("cutefish-filemanager", kFiles, "Downloads");
++    EXPECT_EQ((Names {"Terminal", "Files"}), names());
++    dialog->select(1);
++    EXPECT_TRUE(dialog->entries()[1].relaunches);
++    dialog->ask();
++    ASSERT_TRUE(dialog->isAsking());
++    EXPECT_EQ("Do you want to relaunch “Files”?", dialog->alert()->title()->text());
++    dialog->answer(true);
++    EXPECT_EQ(std::vector<int64_t> {kFiles}, killed);
++    // Not as an application: the session would end with it, or refuse.
++    EXPECT_TRUE(ended.empty());
++    EXPECT_TRUE(kills.empty());
++}
++
++TEST_F(ForceQuitTest, SelectsTheFileManagerOnTheDesktop)
++{
++    wm::Window *window = openWindow("terminal", kTerminal, "one");
++    window->minimize();
++    ASSERT_EQ(nullptr, manager.activation()->activeWindow());
++    dialog->open();
++    dialog->setFileManagerProcess(kFiles);
++    settle();
++    EXPECT_EQ((Names {"Terminal", "Files"}), names());
++    EXPECT_EQ("Files", selected());
++}
++
++TEST_F(ForceQuitTest, MarksWhatDoesNotRespond)
++{
++    wm::Window *terminal = openWindow("terminal", kTerminal, "one");
++    wm::Window *editor = openWindow("editor", kEditor, "letter");
++    editor->setResponsive(false);
++    pings.clear();
++    dialog->open();
++    settle();
++    // Asked on opening, but for one known not to answer.
++    EXPECT_EQ(Names {"one"}, pings);
++    EXPECT_FALSE(dialog->entries()[0].responsive);
++    EXPECT_TRUE(dialog->entries()[1].responsive);
++    terminal->setResponsive(false);
++    EXPECT_FALSE(dialog->entries()[1].responsive);
++    editor->setResponsive(true);
++    EXPECT_TRUE(dialog->entries()[0].responsive);
++    EXPECT_EQ("Editor", selected());
++}
++
++TEST_F(ForceQuitTest, AsksThenEndsTheChosenApplicationOnly)
++{
++    openWindow("terminal", kTerminal, "one");
++    openWindow("terminal", kTerminal, "two");
++    wm::Window *editor = openWindow("editor", kEditor, "letter");
++    dialog->open();
++    settle();
++    ASSERT_EQ("Editor", selected());
++
++    // A press on the other row, then the button.
++    click(dialog->window(), dialog->list(), {60, 4 + 1.5 * shell::ForceQuitWindow::kRowHeight});
++    EXPECT_EQ("Terminal", selected());
++    click(dialog->window(), dialog->button());
++    ASSERT_TRUE(dialog->isAsking());
++    settle();
++    wm::Window *sheet = dialog->sheet()->wmWindow();
++    ASSERT_NE(nullptr, sheet);
++    EXPECT_EQ(dialog->window()->wmWindow(), sheet->transientParent());
++    EXPECT_EQ(sheet, manager.activation()->activeWindow());
++    EXPECT_EQ("Do you want to force “Terminal” to quit?", dialog->alert()->title()->text());
++    EXPECT_EQ("You will lose any unsaved changes.", dialog->alert()->text()->text());
++
++    key(KEY_ESC);
++    settle();
++    EXPECT_FALSE(dialog->isAsking());
++    EXPECT_TRUE(dialog->isOpen());
++    EXPECT_TRUE(kills.empty());
++    EXPECT_EQ(dialog->window()->wmWindow(), manager.activation()->activeWindow());
++
++    key(KEY_ENTER);
++    ASSERT_TRUE(dialog->isAsking());
++    settle();
++    click(dialog->sheet(), dialog->alert()->confirm());
++    settle();
++    // Once per process, not once per window.
++    EXPECT_EQ(Names {"one"}, kills);
++    EXPECT_EQ(std::vector<int64_t> {kTerminal}, ended);
++    EXPECT_TRUE(killed.empty());
++    EXPECT_FALSE(dialog->isAsking());
++    EXPECT_TRUE(dialog->isOpen());
++
++    // The keys choose too, and the next one is selected as one goes.
++    key(KEY_UP);
++    EXPECT_EQ("Editor", selected());
++    dialog->ask();
++    ASSERT_TRUE(dialog->isAsking());
++    manager.destroyWindow(editor);
++    EXPECT_FALSE(dialog->isAsking());
++    EXPECT_EQ(Names {"Terminal"}, names());
++    EXPECT_EQ("Terminal", selected());
++    settle();
++}
++
++TEST_F(ForceQuitTest, TellsWhatElseRunsInTheSameProcess)
++{
++    openWindow("terminal", kTerminal, "one");
++    openWindow("editor", kTerminal, "letter");
++    dialog->open();
++    settle();
++    ASSERT_EQ((Names {"Editor", "Terminal"}), names());
++    dialog->ask();
++    ASSERT_TRUE(dialog->isAsking());
++    EXPECT_EQ("You will lose any unsaved changes. This also ends: Terminal.", dialog->alert()->text()->text());
++}
++
++TEST_F(ForceQuitTest, EndsEachWindowOfAnUnknownProcess)
++{
++    openWindow("terminal", 0, "one");
++    openWindow("terminal", 0, "two");
++    dialog->open();
++    settle();
++    ASSERT_EQ(Names {"Terminal"}, names());
++    dialog->ask();
++    dialog->answer(true);
++    EXPECT_EQ((Names {"one", "two"}), kills);
++    EXPECT_TRUE(ended.empty());
++}
++
++TEST_F(ForceQuitTest, ComesUpOverAHungApplicationInFullScreen)
++{
++    wm::Window *window = openWindow("terminal", kTerminal, "game");
++    window->setFullscreen(true);
++    window->setResponsive(false);
++    dialog->open();
++    settle();
++    EXPECT_EQ(dialog->window()->wmWindow(), manager.activation()->activeWindow());
++    EXPECT_FALSE(dialog->entries()[0].responsive);
++    // The pointer reaches it, so it is above the window.
++    click(dialog->window(), dialog->button());
++    ASSERT_TRUE(dialog->isAsking());
++    settle();
++    key(KEY_ENTER);
++    EXPECT_EQ(std::vector<int64_t> {kTerminal}, ended);
++    settle();
++}
++
++TEST_F(ForceQuitTest, ReturnPressesTheButtonThatHasTheFocus)
++{
++    openWindow("terminal", kTerminal, "one");
++    dialog->open();
++    settle();
++    for (const uint32_t confirm : {KEY_ENTER, KEY_KPENTER}) {
++        ended.clear();
++        dialog->ask();
++        ASSERT_TRUE(dialog->isAsking());
++        settle();
++        EXPECT_TRUE(dialog->alert()->confirm()->hasFocus());
++        key(KEY_TAB);
++        EXPECT_TRUE(dialog->alert()->cancel()->hasFocus());
++        key(confirm);
++        settle();
++        EXPECT_FALSE(dialog->isAsking());
++        EXPECT_TRUE(ended.empty());
++
++        dialog->ask();
++        ASSERT_TRUE(dialog->isAsking());
++        settle();
++        EXPECT_TRUE(dialog->alert()->confirm()->hasFocus());
++        key(confirm);
++        settle();
++        EXPECT_FALSE(dialog->isAsking());
++        EXPECT_EQ(std::vector<int64_t> {kTerminal}, ended);
++    }
++}
++
++TEST_F(ForceQuitTest, OpeningItAgainBringsItBackHoweverItWentAway)
++{
++    openWindow("terminal", kTerminal, "one");
++    dialog->open();
++    settle();
++    wm::Window *window = dialog->window()->wmWindow();
++    window->minimize();
++    ASSERT_TRUE(window->state()->isMinimized());
++    dialog->open();
++    settle();
++    EXPECT_FALSE(window->state()->isMinimized());
++    EXPECT_EQ(window, manager.activation()->activeWindow());
++
++    window->setHidden(true);
++    dialog->open();
++    settle();
++    EXPECT_FALSE(window->isHidden());
++    EXPECT_EQ(window, manager.activation()->activeWindow());
++
++    // With the question open.
++    dialog->ask();
++    ASSERT_TRUE(dialog->isAsking());
++    settle();
++    wm::Window *sheet = dialog->sheet()->wmWindow();
++    EXPECT_TRUE(sheet->skipTaskbar());
++    window->minimize();
++    sheet->minimize();
++    dialog->open();
++    settle();
++    EXPECT_FALSE(window->state()->isMinimized());
++    EXPECT_FALSE(sheet->state()->isMinimized());
++    EXPECT_EQ(sheet, manager.activation()->activeWindow());
++}
++
++TEST_F(ForceQuitTest, LockingTheSessionLeavesItWaiting)
++{
++    openWindow("terminal", kTerminal, "one");
++    wm::Window *editor = openWindow("editor", kEditor, "letter");
++    dialog->open();
++    settle();
++    ASSERT_TRUE(session.requestLock());
++    session.notifyFramePresented();
++    key(KEY_ENTER);
++    click(dialog->window(), dialog->button());
++    EXPECT_FALSE(dialog->isAsking());
++    EXPECT_TRUE(dialog->isOpen());
++    manager.destroyWindow(editor);
++    EXPECT_EQ(Names {"Terminal"}, names());
++    ASSERT_TRUE(session.requestUnlock());
++    session.notifyFramePresented();
++    settle();
++    EXPECT_EQ(dialog->window()->wmWindow(), manager.activation()->activeWindow());
++
++    key(KEY_ENTER);
++    ASSERT_TRUE(dialog->isAsking());
++    settle();
++    ASSERT_TRUE(session.requestLock());
++    session.notifyFramePresented();
++    key(KEY_ENTER);
++    click(dialog->sheet(), dialog->alert()->confirm());
++    EXPECT_TRUE(dialog->isAsking());
++    EXPECT_TRUE(ended.empty());
++    EXPECT_TRUE(kills.empty());
++    ASSERT_TRUE(session.requestUnlock());
++    session.notifyFramePresented();
++    settle();
++    key(KEY_ESC);
++    settle();
++    EXPECT_FALSE(dialog->isAsking());
++    EXPECT_TRUE(dialog->isOpen());
++    EXPECT_TRUE(ended.empty());
++}
++
++TEST_F(ForceQuitTest, ASecondFileManagerIsAnApplicationOfItsOwn)
++{
++    constexpr int64_t kSecond = 4500;
++    dialog->open();
++    dialog->setFileManagerProcess(kFiles);
++    openWindow("cutefish-filemanager", kFiles, "Home");
++    openWindow("cutefish-filemanager", kSecond, "Downloads");
++    ASSERT_EQ((Names {"Files", "Files"}), names());
++    EXPECT_FALSE(dialog->entries()[0].relaunches);
++    EXPECT_TRUE(dialog->entries()[1].relaunches);
++    EXPECT_EQ(std::set<int64_t> {kFiles}, dialog->entries()[1].processes);
++    dialog->select(0);
++    dialog->ask();
++    dialog->answer(true);
++    EXPECT_EQ(std::vector<int64_t> {kSecond}, ended);
++    EXPECT_EQ(Names {"Downloads"}, kills);
++    EXPECT_TRUE(killed.empty());
++}
++
++TEST_F(ForceQuitTest, OnlyTheScopeOfALaunchedApplicationIsOne)
++{
++    using shell::launchedScope;
++    const auto scope = launchedScope(scopeOf("cutefish\\x2dterminal", 4242));
++    ASSERT_TRUE(scope.has_value());
++    EXPECT_EQ("cutefish-terminal", scope->application);
++    EXPECT_EQ(4242, scope->process);
++    // Below it, as long as nothing else begins there.
++    EXPECT_TRUE(launchedScope("0::/app.slice/app-cutefish-steam-77.scope/game\n").has_value());
++
++    for (const char *other : {
++                 "",
++                 "0::/\n",
++                 "0::/user.slice/user-1000.slice/session-2.scope\n",
++                 "0::/user.slice/user-1000.slice/user@1000.service/session.slice/dbus.service\n",
++                 "0::/user.slice/user-1000.slice/user@1000.service/init.scope\n",
++                 "0::/app.slice/app-flatpak-org.example.App-77.scope\n",
++                 "0::/app.slice/app-cutefish-steam-77.service\n",
++                 "0::/app.slice/app-cutefish-steam-77.scope/other.service\n",
++                 "0::/app.slice/app-cutefish-steam-1.scope\n",
++                 "0::/app.slice/app-cutefish--77.scope\n",
++                 "0::/app.slice/app-cutefish-77.scope\n",
++                 "0::/app.slice/app-cutefish-.scope\n",
++                 "0::/app.slice/app-cutefish-a-b-77.scope\n",
++         }) {
++        EXPECT_FALSE(launchedScope(other).has_value()) << other;
++    }
++}
++
++TEST_F(ForceQuitTest, EverythingALauncherStartedEndsAndNothingElse)
++{
++    Child launcher("start.sh");
++    Child client("editor");
++    Child helper("helper");
++    Child bystander("terminal");
++    for (const Child *child : {&launcher, &client, &helper, &bystander})
++        ASSERT_TRUE(child->started());
++    for (const Child *child : {&launcher, &client, &helper})
++        cgroups[child->pid()] = scopeOf("start", launcher.pid());
++    cgroups[bystander.pid()] = scopeOf("terminal", bystander.pid());
++    // As the runtime does: the scope named after the process, if there is one.
++    manager.setForceQuitProcess([this](int64_t pid) {
++        ended.push_back(pid);
++        for (const auto &[process, cgroup] : cgroups) {
++            const auto scope = shell::launchedScope(cgroup);
++            if (scope && scope->process == pid)
++                ::kill(pid_t(process), SIGKILL);
++        }
++    });
++
++    openWindow("terminal", bystander.pid(), "one");
++    openWindow("editor", client.pid(), "letter")->setKillCallback([&] { ::kill(pid_t(client.pid()), SIGKILL); });
++    dialog->open();
++    settle();
++    ASSERT_EQ("Editor", selected());
++    dialog->ask();
++    EXPECT_EQ("You will lose any unsaved changes.", dialog->alert()->text()->text());
++    dialog->answer(true);
++    EXPECT_EQ((std::vector<int64_t> {client.pid(), launcher.pid()}), ended);
++    EXPECT_TRUE(launcher.wasKilled());
++    EXPECT_TRUE(client.wasKilled());
++    EXPECT_TRUE(helper.wasKilled());
++    EXPECT_TRUE(bystander.isRunning());
++}
++
++TEST_F(ForceQuitTest, WhatWasStartedFromATerminalEndsWithItButNotTheOtherWayRound)
++{
++    cgroups[kTerminal] = scopeOf("cutefish\\x2dterminal", kTerminal);
++    cgroups[kEditor] = cgroups[kTerminal];
++    wm::Window *terminal = openWindow("terminal", kTerminal, "one");
++    dialog->open();
++    settle();
++    dialog->ask();
++    ASSERT_TRUE(dialog->isAsking());
++    EXPECT_EQ("You will lose any unsaved changes.", dialog->alert()->text()->text());
++    // The question keeps up with what comes and goes.
++    openWindow("editor", kEditor, "letter");
++    ASSERT_TRUE(dialog->isAsking());
++    EXPECT_EQ("You will lose any unsaved changes. This also ends: Editor.", dialog->alert()->text()->text());
++    dialog->answer(false);
++
++    ASSERT_EQ((Names {"Editor", "Terminal"}), names());
++    dialog->select(0);
++    dialog->ask();
++    EXPECT_EQ("You will lose any unsaved changes.", dialog->alert()->text()->text());
++    dialog->answer(true);
++    EXPECT_EQ(std::vector<int64_t> {kEditor}, ended);
++    EXPECT_EQ(Names {"letter"}, kills);
++
++    // Nor what else still runs in one whose window is gone.
++    ended.clear();
++    manager.destroyWindow(terminal);
++    ASSERT_EQ(Names {"Editor"}, names());
++    dialog->ask();
++    dialog->answer(true);
++    EXPECT_EQ(std::vector<int64_t> {kEditor}, ended);
++}
++
++TEST_F(ForceQuitTest, ALauncherWithAWindowOfItsOwnStays)
++{
++    cgroups[kTerminal] = scopeOf("launcher", kTerminal);
++    cgroups[kEditor] = cgroups[kTerminal];
++    openWindow("launcher", kTerminal, "Library");
++    openWindow("editor", kEditor, "letter");
++    dialog->open();
++    settle();
++    ASSERT_EQ("Editor", selected());
++    dialog->ask();
++    EXPECT_EQ("You will lose any unsaved changes.", dialog->alert()->text()->text());
++    dialog->answer(true);
++    EXPECT_EQ(std::vector<int64_t> {kEditor}, ended);
++}
++
++TEST_F(ForceQuitTest, AScopeThatIsNotAnApplicationsIsNeverEnded)
++{
++    cgroups[kEditor] = "0::/user.slice/user-1000.slice/session-2.scope\n";
++    openWindow("editor", kEditor, "letter");
++    dialog->open();
++    settle();
++    dialog->ask();
++    dialog->answer(true);
++    EXPECT_EQ(std::vector<int64_t> {kEditor}, ended);
++}
++
++TEST(ForceQuitProcessesTest, TheRulesOverRealProcesses)
++{
++    using Processes = shell::ForceQuitWindow::Processes;
++    Child files("cutefish-filemanager");
++    Child part("cutefish-dock");
++    Child services("cutefish-services");
++    Child xwayland("Xwayland");
++    Child portal("xdg-desktop-portal-gtk");
++    Child editor("gedit");
++    for (const Child *child : {&files, &part, &services, &xwayland, &portal, &editor})
++        ASSERT_TRUE(child->started());
++
++    // Children of the session: its parts, of which it restarts one.
++    const Processes session = Processes::of(getpid());
++    EXPECT_EQ(ProcessKind::FileManager, session.kind(files.pid()));
++    EXPECT_EQ(ProcessKind::Protected, session.kind(part.pid()));
++    EXPECT_EQ(ProcessKind::Protected, session.kind(editor.pid()));
++
++    // Not its children: only the names count.
++    const Processes other = Processes::of(getppid());
++    EXPECT_EQ(ProcessKind::Protected, other.kind(getppid()));
++    EXPECT_EQ(ProcessKind::Application, other.kind(files.pid()));
++    EXPECT_EQ(ProcessKind::Application, other.kind(editor.pid()));
++    EXPECT_EQ(ProcessKind::Protected, other.kind(services.pid()));
++    EXPECT_EQ(ProcessKind::Protected, other.kind(xwayland.pid()));
++    EXPECT_EQ(ProcessKind::Protected, other.kind(portal.pid()));
++
++    // Without a session, the file manager may have the desktop.
++    const Processes none = Processes::of(0);
++    EXPECT_EQ(ProcessKind::Protected, none.kind(files.pid()));
++    EXPECT_EQ(ProcessKind::Application, none.kind(editor.pid()));
++
++    EXPECT_FALSE(none.cgroup(getpid()).empty());
++    EXPECT_TRUE(none.cgroup(0).empty());
++    none.kill(editor.pid());
++    EXPECT_TRUE(editor.wasKilled());
++    EXPECT_TRUE(files.isRunning());
++}
