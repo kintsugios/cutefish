@@ -1,8 +1,8 @@
 diff --git a/po/de.po b/po/de.po
-index cba4792..a52d990 100644
+index cba4792..8c8c23f 100644
 --- a/po/de.po
 +++ b/po/de.po
-@@ -2951,3 +2951,103 @@ msgstr "Keine Ergebnisse"
+@@ -2951,3 +2951,235 @@ msgstr "Keine Ergebnisse"
  #~ msgctxt "key"
  #~ msgid "Mail"
  #~ msgstr "Mail"
@@ -59,9 +59,6 @@ index cba4792..a52d990 100644
 +msgid "Contacts"
 +msgstr "Kontakte"
 +
-+#: src/pages/icloud/icloudpage.cpp
-+msgid "iCloud Mail is added in your mail program, with your iCloud address and the app-specific password."
-+msgstr "iCloud Mail richtest du in deinem Mail-Programm ein, mit deiner iCloud-Adresse und dem app-spezifischen Passwort."
 +
 +#: src/pages/icloud/icloudpage.cpp
 +msgid "The account service does not answer."
@@ -71,9 +68,6 @@ index cba4792..a52d990 100644
 +msgid "Signed in to iCloud"
 +msgstr "Bei iCloud angemeldet"
 +
-+#: src/pages/icloud/icloudpage.cpp
-+msgid "Your calendars and contacts, the same on all your devices."
-+msgstr "Deine Kalender und Kontakte, gleich auf all deinen Geräten."
 +
 +#: src/pages/icloud/icloudpage.cpp
 +msgid "iCloud did not accept the Apple Account or the password. Check both, or create a new app-specific password."
@@ -95,9 +89,6 @@ index cba4792..a52d990 100644
 +msgid "Sign out of iCloud?"
 +msgstr "Bei iCloud abmelden?"
 +
-+#: src/pages/icloud/icloudpage.cpp
-+msgid "Calendars and contacts disappear from this computer. They stay in iCloud."
-+msgstr "Kalender und Kontakte verschwinden von diesem Computer. In iCloud bleiben sie erhalten."
 +
 +#: src/pages/icloud/icloudpage.cpp
 +msgid "Sign Out"
@@ -106,6 +97,147 @@ index cba4792..a52d990 100644
 +#: src/pages/icloud/icloudpage.cpp
 +msgid "Apple Account, Apple ID, calendar, contacts, cloud, sync"
 +msgstr "Apple Account, Apple-ID, Kalender, Kontakte, Cloud, synchronisieren"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Quit the mail app first, then try again."
++msgstr "Beende zuerst das Mail-Programm und versuche es dann noch einmal."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Open the mail app once and quit it, then try again."
++msgstr "Öffne das Mail-Programm einmal, beende es und versuche es dann noch einmal."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "The mail app already has an account with this address."
++msgstr "Das Mail-Programm hat schon ein Konto mit dieser Adresse."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "This Apple Account has no iCloud mailbox. You can create one at icloud.com."
++msgstr "Zu diesem Apple Account gehört kein iCloud-Postfach. Auf icloud.com kannst du eins anlegen."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "There is unsent mail in the Outbox. Send or delete it first, then quit the mail app."
++msgstr "Im Postausgang liegen noch nicht gesendete Mails. Sende oder lösche sie zuerst und beende dann das Mail-Programm."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Apple did not accept the code. Try again or get a new one."
++msgstr "Apple hat den Code nicht angenommen. Versuche es noch einmal oder fordere einen neuen an."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "The sign-in is no longer valid. Sign in again."
++msgstr "Die Anmeldung gilt nicht mehr. Melde dich neu an."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "The folder for it already exists and is not empty. Rename it, then try again."
++msgstr "Den Ordner dafür gibt es schon, und er ist nicht leer. Benenne ihn um und versuche es dann noch einmal."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Changed files are still on their way to iCloud. Try again in a moment."
++msgstr "Geänderte Dateien sind noch auf dem Weg zu iCloud. Versuche es gleich noch einmal."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "iCloud Drive"
++msgstr "iCloud Drive"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Photos"
++msgstr "Fotos"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Mail program"
++msgstr "Mail-Programm"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Sign in for iCloud Drive and Photos"
++msgstr "Anmeldung für iCloud Drive und Fotos"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Password of your Apple Account"
++msgstr "Passwort deines Apple Accounts"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Not an app-specific password"
++msgstr "Kein app-spezifisches Passwort"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Code"
++msgstr "Code"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "It appears on your iPhone, iPad or Mac."
++msgstr "Er erscheint auf deinem iPhone, iPad oder Mac."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Send the code to"
++msgstr "Code senden an"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Send Text Message"
++msgstr "SMS senden"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Continue"
++msgstr "Weiter"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "This needs the normal password of your Apple Account and a code from your iPhone or Mac. The password is not stored. Apple asks for a new sign-in about once a month."
++msgstr "Dafür brauchst du das normale Passwort deines Apple Accounts und einen Code von deinem iPhone oder Mac. Das Passwort wird nicht gespeichert. Etwa einmal im Monat verlangt Apple eine neue Anmeldung."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "The mailbox could not be changed."
++msgstr "Das Postfach konnte nicht geändert werden."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "The folder could not be changed."
++msgstr "Der Ordner konnte nicht geändert werden."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "This could not be changed."
++msgstr "Das konnte nicht geändert werden."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Apple did not accept the password. This needs the normal password of your Apple Account, not an app-specific one."
++msgstr "Apple hat das Passwort nicht angenommen. Hier brauchst du das normale Passwort deines Apple Accounts, kein app-spezifisches."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Your files, photos, mail, contacts and calendars, the same on all your devices."
++msgstr "Deine Dateien, Fotos, Mails, Kontakte und Kalender, gleich auf all deinen Geräten."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Apple has ended the session for iCloud Drive and Photos. Switch them on to sign in again."
++msgstr "Apple hat die Sitzung für iCloud Drive und Fotos beendet. Schalte sie ein, um dich neu anzumelden."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Not in the Calendar app yet. Turn this off and on again to add them."
++msgstr "Noch nicht im Kalender-Programm. Schalte dies aus und wieder ein, um sie hinzuzufügen."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "The folder iCloud Drive in your home folder"
++msgstr "Der Ordner „iCloud Drive“ in deinem persönlichen Ordner"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "The folder iCloud Photos in your pictures, to view and copy"
++msgstr "Der Ordner „iCloud Photos“ in deinen Bildern, zum Ansehen und Kopieren"
++
++#: src/pages/icloud/icloudpage.cpp
++#, python-brace-format
++msgid "{address} in {app}"
++msgstr "{address} in {app}"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Install Thunderbird or MailCraft first."
++msgstr "Installiere zuerst Thunderbird oder MailCraft."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Adds your iCloud mailbox to your mail program"
++msgstr "Fügt dein iCloud-Postfach in deinem Mail-Programm hinzu"
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Calendars, contacts, mail and files disappear from this computer. They stay in iCloud."
++msgstr "Kalender, Kontakte, Mails und Dateien verschwinden von diesem Computer. In iCloud bleiben sie erhalten."
++
++#: src/pages/icloud/icloudpage.cpp
++msgid "Signing out failed."
++msgstr "Die Abmeldung ist fehlgeschlagen."
 diff --git a/src/images/icloud.svg b/src/images/icloud.svg
 new file mode 100644
 index 0000000..7a929ad
@@ -124,18 +256,33 @@ index 0000000..57b28fe
 +++ b/src/images/sidebar/dark/icloud.svg
 @@ -0,0 +1 @@
 +<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"><g fill="#fff"><circle cx="7" cy="14.5" r="4.5"/><circle cx="12.8" cy="10.8" r="6"/><circle cx="18.2" cy="15" r="4"/><rect x="7" y="13" width="11.2" height="6"/></g></svg>
+diff --git a/src/images/sidebar/dark/mail.svg b/src/images/sidebar/dark/mail.svg
+new file mode 100644
+index 0000000..e60a89c
+--- /dev/null
++++ b/src/images/sidebar/dark/mail.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"><g fill="none" stroke="#fff" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round"><rect x="2.5" y="5" width="19" height="14" rx="2.6"/><path d="M3.4 6.6 12 13.4l8.6-6.8"/></g></svg>
+diff --git a/src/images/sidebar/dark/photos.svg b/src/images/sidebar/dark/photos.svg
+new file mode 100644
+index 0000000..d6bad09
+--- /dev/null
++++ b/src/images/sidebar/dark/photos.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"><g fill="none" stroke="#fff" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2.6"/><circle cx="8" cy="9.6" r="1.7"/><path d="m3.4 17.4 5-4.6 3.2 2.8 4-4.4 5.2 5.2"/></g></svg>
 diff --git a/src/pages/icloud/icloudpage.cpp b/src/pages/icloud/icloudpage.cpp
 new file mode 100644
-index 0000000..d41364e
+index 0000000..c679881
 --- /dev/null
 +++ b/src/pages/icloud/icloudpage.cpp
-@@ -0,0 +1,394 @@
+@@ -0,0 +1,629 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +#include <algorithm>
 +#include <chrono>
 +#include <memory>
 +#include <string>
++#include <tuple>
 +#include <utility>
 +#include <vector>
 +
@@ -150,6 +297,7 @@ index 0000000..d41364e
 +#include "ui/dialog_window.h"
 +#include "ui/label.h"
 +#include "ui/progress_bar.h"
++#include "ui/row_combo_box.h"
 +#include "ui/switch.h"
 +#include "ui/text_field.h"
 +#include "widgets/card.h"
@@ -165,7 +313,9 @@ index 0000000..d41364e
 +
 +using namespace cutefish;
 +using namespace cutefish::ui;
++using cutefish::i18n::format;
 +using cutefish::i18n::tr;
++using cutefish::i18n::trNoop;
 +namespace dbus = cutefish::base::dbus;
 +
 +namespace settings {
@@ -186,6 +336,42 @@ index 0000000..d41364e
 +{
 +    const auto found = map.find(key);
 +    return found == map.end() ? T {} : found->second.value<T>();
++}
++
++std::string appName(const std::string& app)
++{
++    return app == "mailcraft" ? "MailCraft" : app == "thunderbird" ? "Thunderbird" : app;
++}
++
++// What the service refused, for the user; `other` when it says nothing they
++// could act on.
++std::string problemText(const dbus::Reply& reply, const char* other)
++{
++    if (!reply.isError())
++        return {};
++    const std::string& name = reply.error().name;
++    const std::string error = name.substr(name.rfind('.') + 1);
++    if (error == "Unreachable")
++        return tr("iCloud cannot be reached. Check the internet connection and try again.");
++    if (error == "MailAppRunning")
++        return tr("Quit the mail app first, then try again.");
++    if (error == "MailAppNotStarted")
++        return tr("Open the mail app once and quit it, then try again.");
++    if (error == "MailAlreadyThere")
++        return tr("The mail app already has an account with this address.");
++    if (error == "NoMailbox")
++        return tr("This Apple Account has no iCloud mailbox. You can create one at icloud.com.");
++    if (error == "UnsentMail")
++        return tr("There is unsent mail in the Outbox. Send or delete it first, then quit the mail app.");
++    if (error == "WrongCode")
++        return tr("Apple did not accept the code. Try again or get a new one.");
++    if (error == "LoginExpired")
++        return tr("The sign-in is no longer valid. Sign in again.");
++    if (error == "FolderInUse")
++        return tr("The folder for it already exists and is not empty. Rename it, then try again.");
++    if (error == "UnsentFiles")
++        return tr("Changed files are still on their way to iCloud. Try again in a moment.");
++    return tr(other);
 +}
 +
 +// The page's head as on a Mac: the picture, what it is, and a line about it.
@@ -271,7 +457,7 @@ index 0000000..d41364e
 +        : Page(window, tr("iCloud"))
 +        , m_service(dbus::Connection::session(), kService, kPath, kInterface)
 +    {
-+        m_service.setTimeout(std::chrono::seconds(60));
++        m_service.setTimeout(std::chrono::seconds(120));
 +
 +        m_head = content()->addChild<HeadCard>();
 +        m_head->setLayoutHints({.fillWidth = true});
@@ -321,11 +507,53 @@ index 0000000..d41364e
 +        m_services->setLayoutHints({.fillWidth = true});
 +        Card* services = m_services->addChild<Card>(Card::Style::List);
 +        services->setLayoutHints({.fillWidth = true});
-+        m_calendars = addService(services, "calendars", tr("Calendars"), "datetime.svg", Color::rgb(0xFF5C6D));
++        m_drive = addService(services, "drive", tr("iCloud Drive"), "icloud.svg", Color::rgb(0x2A7DE1));
++        m_photos = addService(services, "photos", tr("Photos"), "photos.svg", Color::rgb(0xF4B400));
++        m_mail = addService(services, "mail", tr("Mail"), "mail.svg", Color::rgb(0x0087ED));
++        m_mailApp = services->addChild<ComboRow>(tr("Mail program"));
++        m_mailApp->setName("icloud:mailapp");
 +        m_contacts = addService(services, "contacts", tr("Contacts"), "accounts.svg", Color::rgb(0xDA7C43));
-+        m_note = content()->addChild<Footnote>(
-+                tr("iCloud Mail is added in your mail program, with your iCloud address and the app-specific "
-+                   "password."));
++        m_calendars = addService(services, "calendars", tr("Calendars"), "datetime.svg", Color::rgb(0xFF5C6D));
++        m_note = content()->addChild<Footnote>();
++        m_note->setName("icloud:note");
++
++        m_files = content()->addChild<Section>(tr("Sign in for iCloud Drive and Photos"));
++        m_files->setLayoutHints({.fillWidth = true});
++        Card* files = m_files->addChild<Card>(Card::Style::List);
++        files->setLayoutHints({.fillWidth = true});
++        m_applePasswordRow = files->addChild<TextFieldRow>(tr("Password of your Apple Account"), kFieldWidth);
++        m_applePassword = m_applePasswordRow->field();
++        m_applePassword->setName("icloud:applepassword");
++        m_applePassword->setEchoMode(TextField::EchoMode::Password);
++        m_applePassword->setPlaceholder(tr("Not an app-specific password"));
++        m_codeRow = files->addChild<TextFieldRow>(tr("Code"), kFieldWidth);
++        m_code = m_codeRow->field();
++        m_code->setName("icloud:code");
++        m_code->setMaximumLength(8);
++        m_code->setPlaceholder(tr("It appears on your iPhone, iPad or Mac."));
++        for (TextField* field : {m_applePassword, m_code}) {
++            field->onTextEdited = [this] { update(); };
++            field->onAccepted = [this] { continueFiles(); };
++        }
++        m_phone = files->addChild<ComboRow>(tr("Send the code to"));
++        ListRow* filesAction = files->addChild<ListRow>();
++        filesAction->setInteractive(false);
++        filesAction->addContent<View>()->setLayoutHints({.fillWidth = true});
++        m_filesBusy = filesAction->addContent<BusyIndicator>();
++        m_sms = filesAction->addContent<Button>(tr("Send Text Message"));
++        m_sms->onClicked = [this] { sendFiles("ContinueICloudFiles", "sms"); };
++        Button* cancel = filesAction->addContent<Button>(tr("Cancel"));
++        cancel->onClicked = [this] {
++            m_step.clear();
++            m_change = m_service.callAsync("CancelICloudFiles", [this](const dbus::Reply&) { refresh(); });
++            update();
++        };
++        m_continue = filesAction->addContent<Button>(tr("Continue"));
++        m_continue->setName("icloud:continue");
++        m_continue->onClicked = [this] { continueFiles(); };
++        m_filesHelp = content()->addChild<Footnote>(
++                tr("This needs the normal password of your Apple Account and a code from your iPhone or Mac. The "
++                   "password is not stored. Apple asks for a new sign-in about once a month."));
 +
 +        m_poll.setSingleShot(true);
 +        m_poll.onTimeout = [this] { refresh(); };
@@ -340,16 +568,98 @@ index 0000000..d41364e
 +    {
 +        ServiceRow* row = card->addChild<ServiceRow>(title, glyph, tint);
 +        row->toggle->setName("icloud:" + id);
-+        row->toggle->onToggled = [this, id](bool on) {
-+            setBusy(true);
-+            m_polls = on ? kPolls : 0;
-+            // The row then shows what is really set.
-+            m_change = m_service.callAsync("SetICloudService", [this](const dbus::Reply&) {
-+                setBusy(false);
-+                refresh();
-+            }, id, on);
-+        };
++        row->toggle->onToggled = [this, id](bool on) { setService(id, on); };
 +        return row;
++    }
++
++    void setService(const std::string& id, bool on)
++    {
++        const bool files = id == "drive" || id == "photos";
++        if (files && on && (!valueOf<bool>(m_status, "files") || valueOf<bool>(m_status, "files-expired"))) {
++            // Apple wants its own sign-in for these.
++            m_wanted = id;
++            m_step = "password";
++            m_problem.clear();
++            update();
++            m_applePassword->setFocus();
++            return;
++        }
++        m_problem.clear();
++        setBusy(true);
++        m_polls = on && !files ? kPolls : 0;
++        // The row then shows what is really set.
++        const auto done = [this, id](const dbus::Reply& reply) {
++            m_problem = problemText(reply, id == "mail"          ? trNoop("The mailbox could not be changed.")
++                                            : id == "drive" || id == "photos"
++                                            ? trNoop("The folder could not be changed.")
++                                            : trNoop("This could not be changed."));
++            setBusy(false);
++            refresh();
++        };
++        if (id == "mail")
++            m_change = m_service.callAsync("SetICloudMailApp", done, on ? mailApp() : std::string());
++        else
++            m_change = m_service.callAsync("SetICloudService", done, id, on);
++    }
++
++    // The one chosen, or the only one there is.
++    std::string mailApp() const
++    {
++        const auto apps = valueOf<std::vector<std::string>>(m_status, "mail-apps");
++        const size_t index = size_t(std::max(m_mailApp->control()->currentIndex(), 0));
++        return index < apps.size() ? apps[index] : std::string();
++    }
++
++    void continueFiles()
++    {
++        if (!m_continue->isEnabled())
++            return;
++        if (m_step == "password") {
++            sendFiles("SignInICloudFiles", m_applePassword->text());
++        } else if (m_step == "code") {
++            sendFiles("ContinueICloudFiles", m_code->text());
++        } else {
++            const size_t index = size_t(std::max(m_phone->control()->currentIndex(), 0));
++            if (index < m_phones.size())
++                sendFiles("ContinueICloudFiles", std::get<0>(m_phones[index]));
++        }
++    }
++
++    void sendFiles(const char* method, const std::string& answer)
++    {
++        m_problem.clear();
++        setBusy(true);
++        m_change = m_service.callAsync(method, [this](const dbus::Reply& reply) {
++            m_applePassword->clear();
++            m_code->clear();
++            if (reply.isError()) {
++                m_problem = reply.error().name.ends_with(".WrongPassword")
++                        ? tr("Apple did not accept the password. This needs the normal password of your Apple "
++                             "Account, not an app-specific one.")
++                        : problemText(reply, trNoop("Signing in failed."));
++                if (reply.error().name.ends_with(".LoginExpired"))
++                    m_step.clear();
++                setBusy(false);
++                return;
++            }
++            m_step.clear();
++            m_phones.clear();
++            reply.read(m_step, m_phones);
++            std::vector<std::string> numbers;
++            for (const auto& [value, number] : m_phones)
++                numbers.push_back(number);
++            m_phone->control()->setItems(numbers);
++            m_phone->control()->setCurrentIndex(numbers.empty() ? -1 : 0);
++            setBusy(false);
++            if (m_step == "code") {
++                m_code->setFocus();
++            } else if (m_step.empty()) {
++                // Signed in: what the user switched on.
++                m_status["files"] = dbus::Variant(true);
++                m_status["files-expired"] = dbus::Variant(false);
++                setService(m_wanted, true);
++            }
++        }, answer);
 +    }
 +
 +    bool signedIn() const { return valueOf<bool>(m_status, "signed-in"); }
@@ -385,13 +695,31 @@ index 0000000..d41364e
 +        else if (in)
 +            m_head->setText(valueOf<std::string>(m_status, "apple-id"), tr("Signed in to iCloud"));
 +        else
-+            m_head->setText(tr("iCloud"), tr("Your calendars and contacts, the same on all your devices."));
++            m_head->setText(tr("iCloud"), tr("Your files, photos, mail, contacts and calendars, the same on all your devices."));
 +        m_head->signOut->setVisible(in);
 +        m_head->signOut->setEnabled(!m_working);
 +        m_form->setVisible(m_answered && !in);
 +        m_help->setVisible(m_answered && !in);
 +        m_services->setVisible(in);
-+        m_note->setVisible(in);
++        const bool filesStep = in && !m_step.empty();
++        m_files->setVisible(filesStep);
++        m_filesHelp->setVisible(filesStep);
++        m_applePasswordRow->setVisible(m_step == "password");
++        m_codeRow->setVisible(m_step == "code");
++        m_phone->setVisible(m_step == "phone");
++        m_sms->setVisible(m_step == "code");
++        m_sms->setEnabled(!m_working);
++        m_filesBusy->setVisible(m_working);
++        m_filesBusy->setRunning(m_working && filesStep);
++        m_continue->setEnabled(!m_working && (m_step == "phone" || !(m_step == "code" ? m_code : m_applePassword)->text().empty()));
++        m_note->setColor(m_problem.empty() ? std::nullopt : std::optional<ColorRecipe>(accent::red));
++        const bool expired = valueOf<bool>(m_status, "files-expired");
++        const std::string note = !m_problem.empty() ? m_problem
++                : expired ? std::string(tr("Apple has ended the session for iCloud Drive and Photos. Switch them on "
++                                           "to sign in again."))
++                          : std::string();
++        m_note->setText(note);
++        m_note->setVisible(in && !note.empty());
 +
 +        m_appleId->setEnabled(!m_working);
 +        m_password->setEnabled(!m_working);
@@ -407,6 +735,37 @@ index 0000000..d41364e
 +        };
 +        show(m_calendars, "calendars", "calendar-names");
 +        show(m_contacts, "contacts", "address-book-names");
++        if (valueOf<bool>(m_status, "clockenstein-missing"))
++            m_calendars->setDetail(tr("Not in the Calendar app yet. Turn this off and on again to add them."));
++
++        const bool files = valueOf<bool>(m_status, "files-available");
++        m_drive->setVisible(files);
++        m_photos->setVisible(files);
++        show(m_drive, "drive", "");
++        show(m_photos, "photos", "");
++        m_drive->setDetail(tr("The folder iCloud Drive in your home folder"));
++        m_photos->setDetail(tr("The folder iCloud Photos in your pictures, to view and copy"));
++
++        const auto apps = valueOf<std::vector<std::string>>(m_status, "mail-apps");
++        const bool mail = valueOf<bool>(m_status, "mail");
++        show(m_mail, "mail", "");
++        m_mail->toggle->setEnabled(!m_working && (mail || !apps.empty()));
++        m_mailApp->setVisible(!mail && apps.size() > 1);
++        if (int(apps.size()) != m_mailApp->control()->count()) {
++            std::vector<std::string> names;
++            for (const std::string& app : apps)
++                names.push_back(appName(app));
++            m_mailApp->control()->setItems(names);
++            m_mailApp->control()->setCurrentIndex(names.empty() ? -1 : 0);
++        }
++        if (mail)
++            m_mail->setDetail(format(tr("{address} in {app}"),
++                                     {{"address", valueOf<std::string>(m_status, "mail-address")},
++                                      {"app", appName(valueOf<std::string>(m_status, "mail-app"))}}));
++        else if (apps.empty())
++            m_mail->setDetail(tr("Install Thunderbird or MailCraft first."));
++        else
++            m_mail->setDetail(tr("Adds your iCloud mailbox to your mail program"));
 +    }
 +
 +    void signIn()
@@ -441,13 +800,16 @@ index 0000000..d41364e
 +    {
 +        m_confirm = std::make_unique<ConfirmDialog>(
 +                &settingsWindow().window(), tr("Sign out of iCloud?"),
-+                tr("Calendars and contacts disappear from this computer. They stay in iCloud."));
++                tr("Calendars, contacts, mail and files disappear from this computer. They stay in iCloud."));
 +        m_confirm->setCancelText(tr("Cancel"));
 +        m_confirm->setConfirmText(tr("Sign Out"));
 +        m_confirm->onAccepted = [this] {
 +            disposeDialog(m_confirm);
++            m_problem.clear();
++            m_step.clear();
 +            setBusy(true);
-+            m_change = m_service.callAsync("SignOutICloud", [this](const dbus::Reply&) {
++            m_change = m_service.callAsync("SignOutICloud", [this](const dbus::Reply& reply) {
++                m_problem = problemText(reply, trNoop("Signing out failed."));
 +                setBusy(false);
 +                refresh();
 +            });
@@ -477,6 +839,25 @@ index 0000000..d41364e
 +    Label* m_message;
 +    BusyIndicator* m_busy;
 +    Button* m_signIn;
++    Section* m_files;
++    Footnote* m_filesHelp;
++    TextFieldRow* m_applePasswordRow;
++    TextField* m_applePassword;
++    TextFieldRow* m_codeRow;
++    TextField* m_code;
++    ComboRow* m_phone;
++    BusyIndicator* m_filesBusy;
++    Button* m_sms;
++    Button* m_continue;
++    // The sign-in for the files: "password", "code", "phone", or not going on.
++    std::string m_step;
++    // What gets switched on after it.
++    std::string m_wanted;
++    std::vector<std::tuple<std::string, std::string>> m_phones;
++    ServiceRow* m_drive;
++    ServiceRow* m_photos;
++    ServiceRow* m_mail;
++    ComboRow* m_mailApp;
 +    ServiceRow* m_calendars;
 +    ServiceRow* m_contacts;
 +    std::unique_ptr<ConfirmDialog> m_confirm;
@@ -543,10 +924,10 @@ index 622aeb0..a51e242 100644
      add({.id = "wlan", .name = "wlan", .title = trNoop("Wi-Fi"), .icon = "network-wireless-connected-100",
 diff --git a/tests/scenarios/icloud_test.cpp b/tests/scenarios/icloud_test.cpp
 new file mode 100644
-index 0000000..01a7be0
+index 0000000..c48344e
 --- /dev/null
 +++ b/tests/scenarios/icloud_test.cpp
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,126 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +#include <gtest/gtest.h>
@@ -554,10 +935,12 @@ index 0000000..01a7be0
 +#include <memory>
 +#include <optional>
 +#include <string>
++#include <tuple>
 +#include <vector>
 +
 +#include "base/dbus.h"
 +#include "base/event_loop.h"
++#include "base/i18n.h"
 +#include "scenario.h"
 +#include "ui/window.h"
 +
@@ -574,6 +957,9 @@ index 0000000..01a7be0
 +    ASSERT_TRUE(bus);
 +    bool signedIn = false;
 +    bool calendars = true;
++    bool files = false;
++    bool drive = false;
++    std::vector<std::string> answers;
 +    std::string password;
 +    base::dbus::Object service(bus.get(), "/org/kintsugios/Accounts", "org.kintsugios.Accounts1");
 +    service.addMethod("GetICloud", [&] {
@@ -585,7 +971,14 @@ index 0000000..01a7be0
 +                                       {"calendars", Variant(signedIn && calendars)},
 +                                       {"contacts", Variant(signedIn)},
 +                                       {"calendar-names", names(calendars, "Home")},
-+                                       {"address-book-names", names(true, "iCloud")}};
++                                       {"address-book-names", names(true, "iCloud")},
++                                       {"files-available", Variant(true)},
++                                       {"files", Variant(files)},
++                                       {"files-expired", Variant(false)},
++                                       {"drive", Variant(drive)},
++                                       {"photos", Variant(false)},
++                                       {"mail", Variant(false)},
++                                       {"mail-apps", Variant(std::vector<std::string> {"mailcraft", "thunderbird"})}};
 +    });
 +    service.addMethod("SignInICloud", [&](const std::string&, const std::string& secret) {
 +        password = secret;
@@ -594,11 +987,25 @@ index 0000000..01a7be0
 +    service.addMethod("SetICloudService", [&](const std::string& name, bool on) {
 +        if (name == "calendars")
 +            calendars = on;
++        if (name == "drive")
++            drive = on && files;
++    });
++    using Choices = std::vector<std::tuple<std::string, std::string>>;
++    service.addMethod("SignInICloudFiles", [&](const std::string& secret) {
++        answers.push_back(secret);
++        return std::tuple<std::string, Choices>("code", {});
++    });
++    service.addMethod("ContinueICloudFiles", [&](const std::string& code) {
++        answers.push_back(code);
++        files = true;
++        return std::tuple<std::string, Choices>("", {});
 +    });
 +    service.addMethod("SignOutICloud", [&] { signedIn = false; });
 +    ASSERT_TRUE(service.publish());
 +    ASSERT_TRUE(bus->requestName("org.kintsugios.Accounts"));
 +
++    if (getenv("ICLOUD_SHOTS"))
++        i18n::setDomain("cutefish-settings");
 +    Scenario scenario("general");
 +    TestDriver& driver = scenario.driver;
 +    const auto shows = [&](const std::string& name) {
@@ -627,6 +1034,19 @@ index 0000000..01a7be0
 +    save("icloud-2");
 +    driver.click("icloud:calendars");
 +    EXPECT_TRUE(TestDriver::waitFor([&] { return !calendars; }, std::chrono::seconds(5)));
++    // Drive needs the account's own password and a code, then is switched on.
++    driver.click("icloud:drive");
++    ASSERT_TRUE(shows("icloud:applepassword"));
++    save("icloud-3");
++    driver.click("icloud:applepassword");
++    driver.typeText("secret");
++    driver.click("icloud:continue");
++    ASSERT_TRUE(shows("icloud:code"));
++    driver.click("icloud:code");
++    driver.typeText("123456");
++    driver.click("icloud:continue");
++    EXPECT_TRUE(TestDriver::waitFor([&] { return drive; }, std::chrono::seconds(5)));
++    EXPECT_EQ(answers, (std::vector<std::string> {"secret", "123456"}));
 +    ASSERT_TRUE(TestDriver::waitFor([&] {
 +        driver.layout();
 +        if (!driver.dialog())
