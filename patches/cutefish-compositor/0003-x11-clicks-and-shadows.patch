@@ -1,0 +1,73 @@
+Clicks reach X11 programs, and GTK windows keep their thin border
+
+A pointer that moves into an X11 window got an enter and a relative motion
+without an absolute one. Xwayland adds a lone relative motion to the position it
+has, so it took the pointer for somewhere else and the click missed the window.
+The location now comes with every relative motion, except under a lock.
+
+_GTK_FRAME_EXTENTS was read but not announced, so GTK 3 drew a thick frame
+instead of a shadow.
+
+diff --git a/src/input/pointer.cpp b/src/input/pointer.cpp
+index 38bfd50..6000ddf 100644
+--- a/src/input/pointer.cpp
++++ b/src/input/pointer.cpp
+@@ -302,7 +302,9 @@ void Pointer::onPointerMotion(Timestamp timestamp, const base::PointF &rootLocat
+             needsFrame = true;
+         }
+     }
+-    if (!sameLocation) {
++    // Xwayland adds a relative motion that comes alone to the position it has. Right after an enter
++    // that is one motion too many, and the next click misses the window. Only a lock wants it alone.
++    if (!sameLocation || (needsFrame && !m_seat->pointerConstraints()->isLocked())) {
+         m_delegate->onPointerMotion(timestamp, locationInTarget);
+         m_locationInSurface = locationInTarget;
+         m_hasLocation = true;
+diff --git a/src/xwayland/xwm.cpp b/src/xwayland/xwm.cpp
+index 3718278..4a6b2f6 100644
+--- a/src/xwayland/xwm.cpp
++++ b/src/xwayland/xwm.cpp
+@@ -1035,6 +1035,8 @@ void Xwm::setup()
+                         "_NET_WM_PING",
+                         "_NET_FRAME_EXTENTS",
+                         "_NET_REQUEST_FRAME_EXTENTS",
++                        // Without it GTK takes shadows for impossible and draws a thick frame instead.
++                        "_GTK_FRAME_EXTENTS",
+                         "_NET_WM_MOVERESIZE",
+                         "_NET_DESKTOP_GEOMETRY",
+                         "_NET_WORKAREA",
+diff --git a/tests/seat_protocol_test.cpp b/tests/seat_protocol_test.cpp
+index 1cd600c..3d57bc2 100644
+--- a/tests/seat_protocol_test.cpp
++++ b/tests/seat_protocol_test.cpp
+@@ -1357,6 +1357,30 @@ TEST_F(SeatProtocolTest, NormalWindowManagerDeliversEveryFunctionKeyPair)
+     });
+ }
+ 
++TEST_F(SeatProtocolTest, ARelativeMotionThatEntersComesWithTheLocation)
++{
++    run([&](Client& c) {
++        c.getPointer();
++        c.getRelativePointer();
++        c.makeSurface(base::Size(100, 100));
++        c.sync();
++        const base::Rect content = activateWindow(0, base::Point(100, 100));
++        check([&] {
++            manager.onPointerMotionAbsolute(at(1), content.topLeft() - base::PointF(50, 50));
++        });
++        c.sync();
++        c.observed.pointerEvents.clear();
++        c.observed.motions.clear();
++        check([&] { manager.onPointerMotion(at(2), base::PointF(80, 70), base::PointF(80, 70)); });
++        c.sync();
++        EXPECT_EQ(std::vector<std::string>({"enter", "frame", "relative_motion", "motion", "frame"}),
++                  c.observed.pointerEvents);
++        ASSERT_EQ(1u, c.observed.motions.size());
++        EXPECT_EQ(30, wl_fixed_to_double(c.observed.motions[0].first));
++        EXPECT_EQ(20, wl_fixed_to_double(c.observed.motions[0].second));
++    });
++}
++
+ TEST_F(SeatProtocolTest, ALockHoldsThePointerAndRelativeMotionGoesOn)
+ {
+     run([&](Client& c) {
