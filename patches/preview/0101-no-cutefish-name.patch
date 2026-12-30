@@ -1,0 +1,26 @@
+diff --git a/src/main.cpp b/src/main.cpp
+index 757a3a8..b1d5f5f 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -33,7 +33,7 @@ static bool parseArguments(int argc, char** argv, std::vector<std::string>* path
+     for (int i = 1; i < argc; ++i) {
+         const std::string argument = argv[i];
+         if (argument == "-h" || argument == "--help" || argument == "-?") {
+-            std::printf("Usage: %s [options] [files...]\nCutefish Preview\n\nOptions:\n"
++            std::printf("Usage: %s [options] [files...]\nPreview\n\nOptions:\n"
+                         "  -h, --help     Displays help on commandline options.\n"
+                         "  -v, --version  Displays version information.\n\n"
+                         "Arguments:\n"
+diff --git a/src/views/previewwindow.cpp b/src/views/previewwindow.cpp
+index 1411d7b..89ed420 100644
+--- a/src/views/previewwindow.cpp
++++ b/src/views/previewwindow.cpp
+@@ -811,6 +811,8 @@ void PreviewWindow::showAbout()
+         m_about->setName(tr("Preview"));
+         m_about->setDescription(tr("View images and PDF documents"));
+         m_about->setIconSource("cutefish-preview");
++        // The toolkit would link to cutefish.org.
++        m_about->setLink({});
+         m_about->onLinkActivated = [this](const std::string& link) {
+             m_application.openUri(link, m_about->window() ? m_about->window() : m_window.get());
+         };
