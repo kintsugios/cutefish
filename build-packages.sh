@@ -21,13 +21,17 @@ export GIT_COMMITTER_NAME=KintsugiOS GIT_COMMITTER_EMAIL=build@localhost
 
 info() { echo >&2 "===]> $*"; }
 
+# Of this run alone: the container of a cancelled run may still be working next to it
+NEW="${STORE}/${OUTPUT}.new-$(hostname)"
+find "${STORE}" -mindepth 1 -maxdepth 1 -name "${OUTPUT}.new*" -mmin +300 -exec rm -rf {} +
+
 info "Installing the build tools..."
 apt-get update -q >/dev/null
 apt-get install -y -q --no-install-recommends devscripts equivs git ca-certificates curl unzip \
   python3 debhelper dpkg-dev rsync xz-utils file >/dev/null
 
 mkdir -p "${WORK}" "${STORE}/built"
-rm -rf "${STORE}/${OUTPUT}.new" && mkdir -p "${STORE}/${OUTPUT}.new"
+rm -rf "${NEW}" && mkdir -p "${NEW}"
 
 checkout() {  # <project> <url> <commit>: the sources with our patches as one commit
   git init -q "${WORK}/$1"
@@ -70,11 +74,11 @@ while read -r project url commit <&3; do
     out="${WORK}/packaging/out/debian"
     rm -rf "${out}"
     "${WORK}/packaging/debian/build.sh" --install --snapshot --build "${BUILD}" "${project}"
-    rm -rf "${built}.new" && mkdir -p "${built}.new"
-    find "${out}" -maxdepth 1 -name '*.deb' ! -name '*-dbgsym_*' -exec cp -t "${built}.new" {} +
-    mv "${built}.new" "${built}"
+    rm -rf "${built}.new-$(hostname)" && mkdir -p "${built}.new-$(hostname)"
+    find "${out}" -maxdepth 1 -name '*.deb' ! -name '*-dbgsym_*' -exec cp -t "${built}.new-$(hostname)" {} +
+    mv "${built}.new-$(hostname)" "${built}"
   fi
-  cp "${built}"/*.deb "${STORE}/${OUTPUT}.new/"
+  cp "${built}"/*.deb "${NEW}/"
 done 3<"${REPO}/versions"
 
 info "Checking the programs..."
@@ -83,9 +87,9 @@ for program in filemanager disk-utility compositor dm session settings; do
   if ldd "${path}" | grep "not found"; then exit 1; fi
 done
 
-(cd "${STORE}/${OUTPUT}.new" && sha256sum ./*.deb >SHA256SUMS)
+(cd "${NEW}" && sha256sum ./*.deb >SHA256SUMS)
 chmod -R a+rX "${STORE}"
-rm -rf "${STORE:?}/${OUTPUT}" && mv "${STORE}/${OUTPUT}.new" "${STORE}/${OUTPUT}"
+rm -rf "${STORE:?}/${OUTPUT}" && mv "${NEW}" "${STORE}/${OUTPUT}"
 # Old builds are not needed for long
 find "${STORE}/built" -mindepth 1 -maxdepth 1 -mtime +60 -exec rm -rf {} +
 ls -l "${STORE}/${OUTPUT}"
