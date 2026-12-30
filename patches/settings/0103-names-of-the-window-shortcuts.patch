@@ -1,0 +1,49 @@
+diff --git a/po/de.po b/po/de.po
+index a1ed1ed..920fa12 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -3201,3 +3201,19 @@ msgstr "Kalender, Kontakte, Mails und Dateien verschwinden von diesem Computer.
+ #: src/pages/icloud/icloudpage.cpp
+ msgid "Signing out failed."
+ msgstr "Die Abmeldung ist fehlgeschlagen."
++
++#: src/pages/shortcuts/shortcutsmodel.cpp
++msgid "Open the search"
++msgstr "Suche öffnen"
++
++#: src/pages/shortcuts/shortcutsmodel.cpp
++msgid "Switch to the application's next window"
++msgstr "Zum nächsten Fenster der Anwendung wechseln"
++
++#: src/pages/shortcuts/shortcutsmodel.cpp
++msgid "Switch to the application's previous window"
++msgstr "Zum vorherigen Fenster der Anwendung wechseln"
++
++#: src/pages/shortcuts/shortcutsmodel.cpp
++msgid "Force quit applications"
++msgstr "Programme sofort beenden"
+diff --git a/src/pages/shortcuts/shortcutsmodel.cpp b/src/pages/shortcuts/shortcutsmodel.cpp
+index 890a771..8734368 100644
+--- a/src/pages/shortcuts/shortcutsmodel.cpp
++++ b/src/pages/shortcuts/shortcutsmodel.cpp
+@@ -43,16 +43,20 @@ static constexpr const char* kScreenshots = trNoop("Screenshots and Recording");
+ static constexpr const char* kCustom = trNoop("Custom Shortcuts");
+ static const Layout kLayouts[] = {
+         {"toggle-app-list", kGeneral, trNoop("Open Apps")},
++        {"toggle-search", kGeneral, trNoop("Open the search")},
+         {"lock-screen", kGeneral, trNoop("Lock the screen")},
+         {"toggle-clipboard-history", kGeneral, trNoop("Show the clipboard history")},
+ 
+         {"cycle-forward-mru", kWindows, trNoop("Switch to the next window")},
+         {"cycle-backward-mru", kWindows, trNoop("Switch to the previous window")},
++        {"cycle-application-windows-forward", kWindows, trNoop("Switch to the application's next window")},
++        {"cycle-application-windows-backward", kWindows, trNoop("Switch to the application's previous window")},
+         {"toggle-overview", kWindows, trNoop("Show all windows")},
+         {"toggle-show-desktop", kWindows, trNoop("Show the desktop")},
+         {"toggle-maximized", kWindows, trNoop("Maximize or restore the window")},
+         {"window-minimize", kWindows, trNoop("Minimize the window")},
+         {"quit-application", kWindows, trNoop("Quit the application")},
++        {"force-quit", kWindows, trNoop("Force quit applications")},
+         {"hide-application", kWindows, trNoop("Hide the application")},
+         {"hide-other-applications", kWindows, trNoop("Hide other applications")},
+         {"toggle-fullscreen", kWindows, trNoop("Toggle full screen")},
