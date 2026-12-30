@@ -24,3 +24,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build
         run: ./build.sh
+      # Only the finished branch reaches installed systems
+      - uses: actions/checkout@v4
+        if: github.ref_name == 'look'
+        with:
+          repository: kintsugiOS/apt
+          path: apt
+      - name: Publish in the apt repository "testing"
+        if: github.ref_name == 'look'
+        run: apt/publish.sh testing result
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_DEPLOY_KEY: ${{ secrets.APT_DEPLOY_KEY }}

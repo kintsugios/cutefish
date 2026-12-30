@@ -97,6 +97,8 @@ if dpkg -L cutefish-installer | grep -E "installer-service|dbus-1|systemd"; then
 fi
 
 (cd "${NEW}" && sha256sum ./*.deb >SHA256SUMS)
+# For the job: another branch may replace the set in the store at any time
+rm -rf /result && cp -r "${NEW}" /result
 chmod -R a+rX "${STORE}"
 rm -rf "${STORE:?}/${OUTPUT}" && mv "${NEW}" "${STORE}/${OUTPUT}"
 # Old builds are not needed for long

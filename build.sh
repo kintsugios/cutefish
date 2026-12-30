@@ -22,4 +22,5 @@ docker create --name "${NAME}" --cpus "${CPUS}" --memory "${MEMORY}" -e JOBS="${
   -v "${STORE}:/store" "${IMAGE}" bash /repo/build-packages.sh /store >/dev/null
 docker cp -q . "${NAME}:/repo"
 docker start -a "${NAME}"
+rm -rf result && docker cp -q "${NAME}:/result" result
 echo "The packages are on the Docker host in ${STORE}/${OUTPUT}"
