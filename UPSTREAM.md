@@ -1,7 +1,8 @@
 # What we send back to Cutefish
 
-Every change that Cutefish takes is one patch less to carry here. This list says which of our
-patches are submitted, and what to do here once they are merged.
+Every change that Cutefish takes is one patch less to carry here. What they decline, we maintain as a
+patch that is only used in KintsugiOS. This list says which of our patches are submitted, and what to do
+here once they are merged or declined.
 
 Live state: [everything we have submitted](https://github.com/search?q=org%3Acutefishos+author%3Achrismanivong&type=issues), or
 
@@ -38,6 +39,14 @@ State below: 2026-12-31.
 |---|---|---|---|
 | Clicks in X11 programs land where the pointer is | [compositor #275](https://github.com/cutefishos/cutefish-compositor/pull/275) | 2026-12-31, `57f66cc` | with the next compositor in `versions`: drop the part in `pointer.cpp` and its test from `cutefish-compositor/0003` |
 | No "Hide" and "Quit" in the menu of the desktop | [compositor #274](https://github.com/cutefishos/cutefish-compositor/pull/274), for [#273](https://github.com/cutefishos/cutefish-compositor/issues/273) | 2026-12-31, `1d210eb` | comes with the next compositor in `versions` |
+
+## Declined
+
+Nothing so far.
+
+If Cutefish doesn't want a change, that is their decision, and we don't submit it again unless something
+new speaks for it. We then maintain it as a patch in `patches/`, which is only used in KintsugiOS. It moves
+to this section, with the reason given.
 
 ## Candidates
 
