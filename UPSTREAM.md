@@ -18,7 +18,7 @@ State below: 2026-12-31.
 |---|---|---|---|
 | Date on the login and lock screen in the order of the language | [compositor #272](https://github.com/cutefishos/cutefish-compositor/pull/272) | `cutefish-compositor/0106` | drop it |
 | Windows of an application with Command+\` or Alt+\` | [compositor #279](https://github.com/cutefishos/cutefish-compositor/pull/279), for [#138](https://github.com/cutefishos/cutefish-compositor/issues/138) | `cutefish-compositor/0107` | drop it |
-| Shadows of GTK windows on Xwayland | [compositor #281](https://github.com/cutefishos/cutefish-compositor/pull/281) | `cutefish-compositor/0003`, the part in `xwm.cpp` | drop it |
+| Shadows of GTK windows on Xwayland | [compositor #281](https://github.com/cutefishos/cutefish-compositor/pull/281) | `cutefish-compositor/0003` | drop it |
 | Close button of GTK 3 programs on Xwayland | [core #90](https://github.com/cutefishos/cutefish-core/pull/90) | `cutefish-core/0001` | drop it |
 | Number of updates on the icon of Settings | [core #91](https://github.com/cutefishos/cutefish-core/pull/91) | `cutefish-core/0103`, a part | keep only the dropped notification and what concerns Linux Mint |
 | Shake the pointer to find it | [compositor #283](https://github.com/cutefishos/cutefish-compositor/pull/283), for [#202](https://github.com/cutefishos/cutefish-compositor/issues/202) | `cutefish-compositor/0104` | drop it |
@@ -37,8 +37,8 @@ State below: 2026-12-31.
 
 | What | Where | Merged | To do here |
 |---|---|---|---|
-| Clicks in X11 programs land where the pointer is | [compositor #275](https://github.com/cutefishos/cutefish-compositor/pull/275) | 2026-12-31, `57f66cc` | with the next compositor in `versions`: drop the part in `pointer.cpp` and its test from `cutefish-compositor/0003` |
-| No "Hide" and "Quit" in the menu of the desktop | [compositor #274](https://github.com/cutefishos/cutefish-compositor/pull/274), for [#273](https://github.com/cutefishos/cutefish-compositor/issues/273) | 2026-12-31, `1d210eb` | comes with the next compositor in `versions` |
+| Clicks in X11 programs land where the pointer is | [compositor #275](https://github.com/cutefishos/cutefish-compositor/pull/275) | 2026-12-31, `57f66cc` | done, no patch of ours any more |
+| No "Hide" and "Quit" in the menu of the desktop | [compositor #274](https://github.com/cutefishos/cutefish-compositor/pull/274), for [#273](https://github.com/cutefishos/cutefish-compositor/issues/273) | 2026-12-31, `1d210eb` | done, needs no patch |
 
 ## Declined
 
