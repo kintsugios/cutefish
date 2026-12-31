@@ -1,0 +1,1337 @@
+diff --git a/po/de.po b/po/de.po
+index 9ad9878..d7ecc18 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -3022,7 +3022,6 @@ msgstr "Kalender"
+ msgid "Contacts"
+ msgstr "Kontakte"
+ 
+-
+ #: src/pages/icloud/icloudpage.cpp
+ msgid "The account service does not answer."
+ msgstr "Der Kontodienst antwortet nicht."
+@@ -3031,7 +3030,6 @@ msgstr "Der Kontodienst antwortet nicht."
+ msgid "Signed in to iCloud"
+ msgstr "Bei iCloud angemeldet"
+ 
+-
+ #: src/pages/icloud/icloudpage.cpp
+ msgid "iCloud did not accept the Apple Account or the password. Check both, or create a new app-specific password."
+ msgstr "iCloud hat den Apple Account oder das Passwort nicht angenommen. Prüfe beides oder erstelle ein neues app-spezifisches Passwort."
+@@ -3052,7 +3050,6 @@ msgstr "Die Anmeldung ist fehlgeschlagen."
+ msgid "Sign out of iCloud?"
+ msgstr "Bei iCloud abmelden?"
+ 
+-
+ #: src/pages/icloud/icloudpage.cpp
+ msgid "Sign Out"
+ msgstr "Abmelden"
+@@ -3522,3 +3519,34 @@ msgstr "Zuerst muss eine andere Änderung an den Druckern fertig werden."
+ #: src/pages/printers/printertexts.cpp
+ msgid "The program that changes printers (cups-pk-helper) did not answer. It may have changed something all the same."
+ msgstr "Das Programm, das Drucker ändert (cups-pk-helper), hat nicht geantwortet. Vielleicht hat es trotzdem etwas geändert."
++
++msgid "IP address, if it is not listed"
++msgstr "IP-Adresse, falls er nicht in der Liste steht"
++
++#: src/pages/printers/printerdialog.cpp
++msgid "Open Scanner"
++msgstr "Scanner öffnen"
++
++#: src/pages/printers/printerdialog.cpp
++msgid "Supplies"
++msgstr "Verbrauchsmaterial"
++
++#: src/pages/printers/printerdialog.cpp
++msgid "As of the last job that was printed."
++msgstr "Stand des letzten gedruckten Auftrags."
++
++#: src/pages/printers/printerdialog.cpp
++msgid "Hold"
++msgstr "Zurückhalten"
++
++#: src/pages/printers/addprinterdialog.cpp
++msgid "This is no address of a network printer. Enter an IP address or a name, such as 192.168.1.20. Printers that need a driver are set up in the print settings."
++msgstr "Das ist keine Adresse eines Netzwerkdruckers. Gib eine IP-Adresse oder einen Namen ein, zum Beispiel 192.168.1.20. Drucker, die einen Treiber brauchen, werden in den Druckereinstellungen eingerichtet."
++
++#: src/pages/printers/addprinterdialog.cpp
++msgid "Enter a name for the printer."
++msgstr "Gib einen Namen für den Drucker ein."
++
++#: src/pages/printers/printertexts.cpp
++msgid "The job is printing already. It can only be cancelled."
++msgstr "Der Auftrag wird schon gedruckt. Er kann nur noch abgebrochen werden."
+diff --git a/src/pages/printers/addprinterdialog.cpp b/src/pages/printers/addprinterdialog.cpp
+index 681f001..3dd3eda 100644
+--- a/src/pages/printers/addprinterdialog.cpp
++++ b/src/pages/printers/addprinterdialog.cpp
+@@ -32,7 +32,7 @@ namespace settings {
+ namespace {
+ 
+ constexpr double kWidth = 480;
+-constexpr double kHeight = 520;
++constexpr double kHeight = 560;
+ constexpr double kNameWidth = 280;
+ // More than this is not a network somebody picks a printer from by hand.
+ constexpr size_t kMostFound = 200;
+@@ -92,11 +92,18 @@ AddPrinterDialog::AddPrinterDialog(SettingsWindow& parent, Printers& printers)
+     status->setLayoutHints({.fillWidth = true});
+     m_busy = status->addChild<BusyIndicator>();
+     m_status = status->addChild<SecondaryLabel>();
++    m_status->setName("addprinter:status");
+     m_status->setWrap(true);
+     m_status->setLayoutHints({.fillWidth = true, .verticalAlignment = Alignment::Center});
+ 
+     Card* form = content()->addChild<Card>(Card::Style::List);
+     form->setLayoutHints({.fillWidth = true});
++    m_address = form->addChild<TextFieldRow>(tr("Address"), kNameWidth)->field();
++    m_address->setName("addprinter:address");
++    m_address->setPlaceholder(tr("IP address, if it is not listed"));
++    m_address->setMaximumLength(200);
++    m_address->onTextEdited = [this] { addressTyped(); };
++    m_address->onAccepted = [this] { add(); };
+     m_name = form->addChild<TextFieldRow>(tr("Name"), kNameWidth)->field();
+     m_name->setName("addprinter:name");
+     m_name->setMaximumLength(60);
+@@ -208,16 +215,42 @@ void AddPrinterDialog::choose(const std::string& uri)
+     if (m_adding || printer == m_found.end())
+         return;
+     m_chosen = uri;
+-    m_name->setText(freeTitle(shownText(printer->name), m_printers.list()));
++    m_address->setText(std::string());
++    m_suggested = freeTitle(shownText(printer->name), m_printers.list());
++    m_name->setText(m_suggested);
+     m_message->setVisible(false);
+     showFound();
+ }
+ 
+-void AddPrinterDialog::add()
++std::optional<FoundPrinter> AddPrinterDialog::target() const
+ {
++    if (!m_address->text().empty())
++        return printerAt(m_address->text());
+     const auto printer = std::find_if(m_found.begin(), m_found.end(),
+                                       [this](const FoundPrinter& other) { return other.uri == m_chosen; });
+-    if (!m_add->isEnabled() || printer == m_found.end())
++    return printer == m_found.end() ? std::nullopt : std::optional<FoundPrinter>(*printer);
++}
++
++void AddPrinterDialog::addressTyped()
++{
++    const bool wasChosen = !m_chosen.empty();
++    m_chosen.clear();
++    m_message->setVisible(false);
++    if (m_name->text() == m_suggested || m_name->text().empty() || wasChosen) {
++        const std::optional<FoundPrinter> printer = target();
++        m_suggested = printer ? freeTitle(shownText(printer->name), m_printers.list()) : std::string();
++        m_name->setText(m_suggested);
++    }
++    if (wasChosen)
++        showFound();
++    else
++        update();
++}
++
++void AddPrinterDialog::add()
++{
++    const std::optional<FoundPrinter> printer = target();
++    if (!m_add->isEnabled() || !printer)
+         return;
+     m_message->setVisible(false);
+     m_adding = true;
+@@ -246,13 +279,30 @@ void AddPrinterDialog::update()
+     m_empty->parent()->setVisible(m_found.empty());
+     m_busy->setVisible(m_searching || m_adding);
+     m_busy->setRunning(m_searching || m_adding);
+-    m_status->setText(m_adding             ? tr("The printer is being set up. This can take minutes, and goes on without this window.")
++    // Why there is nothing to add yet.
++    const auto hint = [this]() -> std::string {
++        if (!m_printers.canChange())
++            return outcomeText({Printers::Problem::NoHelper});
++        if (m_printers.isBusy())
++            return tr("Another change of the printers has to finish first.");
++        if (!target())
++            return m_address->text().empty() ? std::string()
++                                             : tr("This is no address of a network printer. Enter an IP address or a "
++                                                  "name, such as 192.168.1.20. Printers that need a driver are set up "
++                                                  "in the print settings.");
++        return shownText(m_name->text()).empty() ? tr("Enter a name for the printer.") : std::string();
++    };
++    const std::string missing = m_adding ? std::string() : hint();
++    m_status->setText(!missing.empty()     ? missing
++                              : m_adding             ? tr("The printer is being set up. This can take minutes, and goes on without this window.")
+                               : m_searching ? tr("Searching the network and USB for printers…")
+                                             : tr("Turn the printer on and connect it to the same network."));
+     m_rows->setEnabled(!m_adding);
+-    m_name->setEnabled(!m_adding && !m_chosen.empty());
++    const bool some = target().has_value();
++    m_address->setEnabled(!m_adding);
++    m_name->setEnabled(!m_adding && some);
+     m_cancel->setText(m_adding ? tr("Close") : tr("Cancel"));
+-    m_add->setEnabled(!m_adding && !m_chosen.empty() && !shownText(m_name->text()).empty()
++    m_add->setEnabled(!m_adding && some && !shownText(m_name->text()).empty()
+                       && m_printers.canChange() && !m_printers.isBusy());
+ }
+ 
+diff --git a/src/pages/printers/addprinterdialog.h b/src/pages/printers/addprinterdialog.h
+index 8ae1343..f3084c8 100644
+--- a/src/pages/printers/addprinterdialog.h
++++ b/src/pages/printers/addprinterdialog.h
+@@ -4,6 +4,7 @@
+ #pragma once
+ 
+ #include <memory>
++#include <optional>
+ #include <string>
+ #include <vector>
+ 
+@@ -39,6 +40,9 @@ private:
+     void found(std::vector<FoundPrinter> printers, bool settled);
+     void showFound();
+     void choose(const std::string& uri);
++    // The one that is chosen, or at the address that was typed.
++    std::optional<FoundPrinter> target() const;
++    void addressTyped();
+     void add();
+     void update();
+ 
+@@ -52,7 +56,10 @@ private:
+     cutefish::ui::Label* m_empty;
+     cutefish::ui::BusyIndicator* m_busy;
+     cutefish::ui::Label* m_status;
++    cutefish::ui::TextField* m_address;
+     cutefish::ui::TextField* m_name;
++    // The name follows the address until somebody types one.
++    std::string m_suggested;
+     Footnote* m_message;
+     cutefish::ui::DialogButton* m_cancel;
+     cutefish::ui::DialogButton* m_add;
+diff --git a/src/pages/printers/cupsreader.cpp b/src/pages/printers/cupsreader.cpp
+index 04ae373..b61aa0f 100644
+--- a/src/pages/printers/cupsreader.cpp
++++ b/src/pages/printers/cupsreader.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "pages/printers/cupsreader.h"
+ 
++#include <arpa/inet.h>
+ #include <cups/cups.h>
+ 
+ #include <unistd.h>
+@@ -10,6 +11,7 @@
+ #include <algorithm>
+ #include <chrono>
+ #include <cstdint>
++#include <cstdlib>
+ #include <fstream>
+ #include <iterator>
+ #include <map>
+@@ -245,6 +247,69 @@ bool needsNoDriver(std::string_view uri)
+     return uri.starts_with("ipp://") || uri.starts_with("ipps://") || uri.starts_with("ippusb://");
+ }
+ 
++// "name", "name:631", "192.0.2.1", "[2001:db8::1]:631"; no user, no blanks.
++static bool isHostAndPort(const std::string& text)
++{
++    std::string host = text;
++    std::string port;
++    bool isNumber = false;
++    unsigned char bytes[sizeof(in6_addr)];
++    if (text.starts_with('[')) {
++        const size_t end = text.find(']');
++        if (end == text.npos)
++            return false;
++        host = text.substr(1, end - 1);
++        port = text.substr(end + 1);
++        if (inet_pton(AF_INET6, host.c_str(), bytes) != 1)
++            return false;
++    } else {
++        const size_t colon = text.find(':');
++        host = text.substr(0, colon);
++        port = colon == text.npos ? std::string() : text.substr(colon);
++        isNumber = host.find_first_not_of("0123456789.") == host.npos;
++        const auto allowed = [](char c) {
++            return strings::isAsciiAlpha(c) || strings::isAsciiDigit(c) || c == '.' || c == '-' || c == '_';
++        };
++        if (host.empty() || host[0] == '-' || host[0] == '.' || !std::all_of(host.begin(), host.end(), allowed)
++            || (isNumber && inet_pton(AF_INET, host.c_str(), bytes) != 1))
++            return false;
++    }
++    if (port.empty())
++        return true;
++    // ":1" to ":65535"
++    return port.size() >= 2 && port.size() <= 6 && port[0] == ':'
++            && port.find_first_not_of("0123456789", 1) == port.npos && atoi(port.c_str() + 1) >= 1
++            && atoi(port.c_str() + 1) <= 65535;
++}
++
++std::optional<FoundPrinter> printerAt(std::string_view address)
++{
++    const std::string text(strings::trimmed(address));
++    std::string scheme = "ipp";
++    std::string host = text;
++    std::string path;
++    if (const size_t end = text.find("://"); end != text.npos) {
++        scheme = strings::toAsciiLower(text.substr(0, end));
++        if (scheme != "ipp" && scheme != "ipps")
++            return std::nullopt;
++        host = text.substr(end + 3);
++        if (const size_t slash = host.find('/'); slash != host.npos) {
++            path = host.substr(slash);
++            host.resize(slash);
++        }
++    } else if (unsigned char bytes[sizeof(in6_addr)]; inet_pton(AF_INET6, text.c_str(), bytes) == 1) {
++        host = '[' + text + ']';
++    }
++    // Where IPP printers are, by their standard.
++    if (path.empty() || path == "/")
++        path = "/ipp/print";
++    const std::string uri = scheme + "://" + host + path;
++    const auto plain = [](char c) { return c > ' ' && c < 0x7F; };
++    if (!isHostAndPort(host) || !std::all_of(path.begin(), path.end(), plain) || !needsNoDriver(uri))
++        return std::nullopt;
++    return FoundPrinter{host, uri, {}, {}};
++}
++
+ std::string serviceName(std::string_view uri)
+ {
+     const size_t start = uri.find("://");
+@@ -331,6 +396,9 @@ PrinterList printersIn(ipp_t* reply)
+     Printer printer;
+     bool temporary = false;
+     std::vector<std::vector<std::string>> media;
++    std::vector<std::string> supplies;
++    std::vector<std::string> supplyTypes;
++    std::vector<int> levels;
+     forEach(reply, IPP_TAG_PRINTER, [&](const char* key, ipp_attribute_t* attribute) {
+         if (!key) {
+             // Twice when some are kept beside the PPD's, those first.
+@@ -342,6 +410,19 @@ PrinterList printersIn(ipp_t* reply)
+                         printer.paper = value;
+                 }
+             }
++            // Negative ones mean that the printer does not know. A container
++            // for waste is full at 100, or empty: printers differ.
++            const auto isWaste = [&](size_t i) {
++                const std::string kind = supplyTypes.size() == supplies.size() ? supplyTypes[i] : supplies[i];
++                return strings::toAsciiLower(kind).starts_with("waste");
++            };
++            for (size_t i = 0; i < supplies.size() && supplies.size() == levels.size(); ++i) {
++                if (!isWaste(i) && levels[i] >= 0 && levels[i] <= 100)
++                    printer.supplies.push_back({supplies[i], levels[i]});
++            }
++            supplies.clear();
++            supplyTypes.clear();
++            levels.clear();
+             if (!printer.name.empty())
+                 (temporary ? list.temporaries : list.printers).push_back(std::move(printer));
+             printer = {};
+@@ -378,6 +459,14 @@ PrinterList printersIn(ipp_t* reply)
+             media.push_back(stringsOf(attribute));
+         else if (name == "media-supported")
+             printer.papers = stringsOf(attribute);
++        else if (name == "marker-names")
++            supplies = stringsOf(attribute);
++        else if (name == "marker-types")
++            supplyTypes = stringsOf(attribute);
++        else if (name == "marker-levels") {
++            for (int i = 0; i < ippGetCount(attribute); ++i)
++                levels.push_back(ippGetInteger(attribute, i));
++        }
+     });
+     return list;
+ }
+@@ -437,7 +526,8 @@ PrinterList readPrinters(const std::string& server)
+         "printer-make-and-model", "device-uri",          "printer-state",
+         "printer-state-reasons", "printer-is-accepting-jobs", "printer-type",
+         "queued-job-count",      "printer-is-temporary", "media-default",
+-        "media-supported",
++        "media-supported",       "marker-names",         "marker-levels",
++        "marker-types",
+     };
+     ipp_t* request = ippNewRequest(IPP_OP_CUPS_GET_PRINTERS);
+     ippAddStrings(request, IPP_TAG_OPERATION, IPP_TAG_KEYWORD, "requested-attributes", int(std::size(kWanted)),
+diff --git a/src/pages/printers/cupsreader.h b/src/pages/printers/cupsreader.h
+index cffb83f..6035c3d 100644
+--- a/src/pages/printers/cupsreader.h
++++ b/src/pages/printers/cupsreader.h
+@@ -14,6 +14,15 @@ typedef struct _ipp_s ipp_t;
+ 
+ namespace settings {
+ 
++struct Supply
++{
++    std::string name;
++    // Percent.
++    int level = 0;
++
++    bool operator==(const Supply&) const = default;
++};
++
+ struct Printer
+ {
+     enum class State {
+@@ -41,6 +50,8 @@ struct Printer
+     // What CUPS keeps as "media" beside the PPD and gives to such jobs: a
+     // size, a tray or both. Mostly nothing.
+     std::vector<std::string> storedMedia;
++    // As the printer told with the last job, if it did.
++    std::vector<Supply> supplies;
+ 
+     std::string title() const;
+     // False for one without a PPD, as while CUPS asks it what it can do. CUPS
+@@ -99,6 +110,10 @@ struct FoundPrinter
+ // control or invisible characters, which cups-pk-helper refuses, not endless.
+ std::string shownText(std::string_view text);
+ 
++// The printer at an address somebody types: "192.0.2.1", "printer.local:631"
++// or a whole ipp:// address. Nothing if it cannot be one.
++std::optional<FoundPrinter> printerAt(std::string_view address);
++
+ // CUPS sets such an address up by asking the printer itself.
+ bool needsNoDriver(std::string_view uri);
+ 
+diff --git a/src/pages/printers/printerdialog.cpp b/src/pages/printers/printerdialog.cpp
+index 17f72db..c93f667 100644
+--- a/src/pages/printers/printerdialog.cpp
++++ b/src/pages/printers/printerdialog.cpp
+@@ -12,6 +12,7 @@
+ #include "ui/button.h"
+ #include "ui/color_provider.h"
+ #include "ui/dialog_window.h"
++#include "ui/text_field.h"
+ #include "ui/window.h"
+ #include "pages/printers/printertexts.h"
+ #include "widgets/card.h"
+@@ -31,6 +32,8 @@ static constexpr double kWidth = 480;
+ static constexpr std::chrono::seconds kPoll(3);
+ // The dialog grows with its rows; a longer queue is counted.
+ static constexpr size_t kShownJobs = 6;
++static constexpr size_t kShownSupplies = 6;
++static constexpr double kFieldWidth = 300;
+ 
+ PrinterDialog::PrinterDialog(SettingsWindow& parent, Printers& printers, std::string name)
+     : FormDialog(parent, {}, kWidth)
+@@ -39,11 +42,30 @@ PrinterDialog::PrinterDialog(SettingsWindow& parent, Printers& printers, std::st
+ {
+     Card* facts = content()->addChild<Card>(Card::Style::List);
+     facts->setLayoutHints({.fillWidth = true});
++    m_title = facts->addChild<TextFieldRow>(tr("Name"), kFieldWidth)->field();
++    m_title->setName("printer:title");
++    m_title->setMaximumLength(60);
++    m_location = facts->addChild<TextFieldRow>(tr("Location"), kFieldWidth)->field();
++    m_location->setName("printer:location");
++    m_location->setMaximumLength(60);
++    m_title->onAccepted = m_location->onAccepted = [this] { finish(); };
+     m_state = facts->addChild<InfoRow>(tr("Status"));
+     m_state->setName("printer:state");
+     m_model = facts->addChild<InfoRow>(tr("Model"));
+-    m_location = facts->addChild<InfoRow>(tr("Location"));
+     m_address = facts->addChild<InfoRow>(tr("Address"));
++    m_scan = facts->addChild<NavigationItem>(tr("Open Scanner"));
++    m_scan->setName("printer:scan");
++    m_scan->setVisible(false);
++
++    m_supplySection = content()->addChild<Section>(tr("Supplies"));
++    m_supplySection->setName("printer:supplies");
++    m_supplySection->setLayoutHints({.fillWidth = true});
++    m_supplySection->setVisible(false);
++    m_supplyCard = m_supplySection->addChild<Card>(Card::Style::List);
++    m_supplyCard->setLayoutHints({.fillWidth = true});
++    m_moreSupplies = m_supplySection->addChild<Footnote>();
++    m_moreSupplies->setName("printer:more-supplies");
++    m_supplySection->addChild<Footnote>(tr("As of the last job that was printed."));
+ 
+     Section* queue = content()->addChild<Section>(tr("Print jobs"));
+     queue->setLayoutHints({.fillWidth = true});
+@@ -75,9 +97,9 @@ PrinterDialog::PrinterDialog(SettingsWindow& parent, Printers& printers, std::st
+             m_printers.setRunning(m_name, printer->state == Printer::State::Paused || !printer->accepting, answer());
+         }
+     };
+-    DialogButton* done = buttons->addChild<DialogButton>(tr("Done"), true);
+-    done->setName("printer:done");
+-    done->onClicked = [this] { close(); };
++    m_done = buttons->addChild<DialogButton>(tr("Done"), true);
++    m_done->setName("printer:done");
++    m_done->onClicked = [this] { finish(); };
+ 
+     m_changed = m_printers.changed.connect([this] { update(); });
+     // A slow server is not asked again before it has answered.
+@@ -93,6 +115,57 @@ PrinterDialog::PrinterDialog(SettingsWindow& parent, Printers& printers, std::st
+ 
+ PrinterDialog::~PrinterDialog() = default;
+ 
++void PrinterDialog::setScan(std::function<void()> scan)
++{
++    m_scan->setVisible(bool(scan));
++    m_scan->onClicked = std::move(scan);
++}
++
++void PrinterDialog::finish()
++{
++    std::optional<std::string> title;
++    std::optional<std::string> location;
++    if (m_title->text() != m_titleSet)
++        title = m_title->text();
++    if (m_location->text() != m_locationSet)
++        location = m_location->text();
++    if (!title && !location) {
++        close();
++        return;
++    }
++    if (m_printers.isBusy())
++        return;
++    setOwnChange();
++    m_printers.describe(m_name, title, location,
++                        [this, alive = std::weak_ptr<int>(m_alive), shown = answer()](const Printers::Outcome& outcome) {
++        shown(outcome);
++        if (!alive.expired() && isOpen() && outcome.problem == Printers::Problem::None)
++            close();
++    });
++}
++
++// Without anything typed it only closes, which is always possible.
++void PrinterDialog::showDone(bool changeable)
++{
++    m_done->setEnabled(changeable || (m_title->text() == m_titleSet && m_location->text() == m_locationSet));
++}
++
++void PrinterDialog::showSupplies(const std::vector<Supply>& supplies)
++{
++    if (supplies == m_supplies)
++        return;
++    m_supplies = supplies;
++    while (!m_supplyCard->children().empty())
++        m_supplyCard->takeChild(m_supplyCard->children().back().get());
++    for (size_t i = 0; i < supplies.size() && i < kShownSupplies; ++i)
++        m_supplyCard->addChild<InfoRow>(shownText(supplies[i].name), std::to_string(supplies[i].level) + " %");
++    const size_t more = supplies.size() > kShownSupplies ? supplies.size() - kShownSupplies : 0;
++    m_moreSupplies->setText(more ? format(trn("and {n} more", "and {n} more", more), {{"n", std::to_string(more)}})
++                                 : std::string());
++    m_moreSupplies->setVisible(more > 0);
++    m_supplySection->setVisible(!supplies.empty());
++}
++
+ // The next change is this dialog's, which it need not explain.
+ void PrinterDialog::setOwnChange()
+ {
+@@ -130,6 +203,9 @@ void PrinterDialog::update()
+         m_state->setValue(tr("The printing service does not answer"));
+         m_remove->setEnabled(false);
+         m_pause->setEnabled(false);
++        m_title->setEnabled(false);
++        m_location->setEnabled(false);
++        showDone(false);
+         showJobs();
+         return;
+     }
+@@ -144,7 +220,18 @@ void PrinterDialog::update()
+     setTitle(printer->title());
+     m_state->setValue(printerStateText(*printer));
+     m_model->setValue(shownText(printer->model));
+-    m_location->setValue(shownText(printer->location));
++    const auto fill = [](TextField* field, std::string& set, const std::string& value) {
++        // Not over what is being typed.
++        if (field->text() == set && value != set)
++            field->setText(value);
++        set = value;
++    };
++    fill(m_title, m_titleSet, printer->title());
++    fill(m_location, m_locationSet, shownText(printer->location));
++    m_title->setEnabled(changeable);
++    m_location->setEnabled(changeable);
++    showDone(changeable);
++    showSupplies(printer->supplies);
+     m_address->setValue(shownText(printer->uri));
+     m_isClass = printer->isClass;
+     // A class is several printers; the print settings manage it.
+@@ -222,6 +309,18 @@ void PrinterDialog::showJobs()
+         if (const std::string user = shownText(job.user); !user.empty())
+             detail += " · " + user;
+         texts->addChild<SecondaryLabel>(std::move(detail))->setLayoutHints({.fillWidth = true});
++        if (job.state != PrintJob::State::Printing) {
++            const bool hold = job.state != PrintJob::State::Held;
++            Button* button = row->addContent<Button>(hold ? tr("Hold") : tr("Resume"));
++            button->setName("printer:hold:" + std::to_string(job.id));
++            button->setEnabled(changeable);
++            button->onClicked = [this, id = job.id, hold] {
++                base::EventLoop::current()->post([this, id, hold, alive = std::weak_ptr<int>(m_alive)] {
++                    if (!alive.expired() && isOpen())
++                        m_printers.holdJob(m_name, id, hold, answer());
++                });
++            };
++        }
+         Button* cancel = row->addContent<Button>(tr("Cancel"));
+         cancel->setName("printer:cancel:" + std::to_string(job.id));
+         cancel->setEnabled(changeable);
+diff --git a/src/pages/printers/printerdialog.h b/src/pages/printers/printerdialog.h
+index 2fb7724..a544616 100644
+--- a/src/pages/printers/printerdialog.h
++++ b/src/pages/printers/printerdialog.h
+@@ -3,6 +3,7 @@
+ 
+ #pragma once
+ 
++#include <functional>
+ #include <memory>
+ #include <string>
+ #include <vector>
+@@ -15,6 +16,7 @@
+ namespace cutefish::ui {
+ class ConfirmDialog;
+ class DialogButton;
++class TextField;
+ }
+ 
+ namespace settings {
+@@ -22,6 +24,8 @@ namespace settings {
+ class Card;
+ class Footnote;
+ class InfoRow;
++class NavigationItem;
++class Section;
+ 
+ // A printer with its queue. Closes by itself when the printer is gone.
+ class PrinterDialog : public FormDialog
+@@ -30,13 +34,21 @@ public:
+     PrinterDialog(SettingsWindow& parent, Printers& printers, std::string name);
+     ~PrinterDialog() override;
+ 
++    // Opens the scan program with this device; empty for a printer that is
++    // no scanner.
++    void setScan(std::function<void()> scan);
++
+ private:
++    // Closes, after what was typed has been set.
++    void finish();
++    void showSupplies(const std::vector<Supply>& supplies);
+     void update();
+     void readJobs();
+     void showJobs();
+     void confirmRemove();
+     Printers::Done answer();
+     void setOwnChange();
++    void showDone(bool changeable);
+ 
+     Printers& m_printers;
+     // Of the dialog, for answers that come after it closed.
+@@ -45,7 +57,16 @@ private:
+     bool m_isClass = false;
+     InfoRow* m_state;
+     InfoRow* m_model;
+-    InfoRow* m_location;
++    cutefish::ui::TextField* m_title;
++    cutefish::ui::TextField* m_location;
++    // What the fields were given, to tell what was typed.
++    std::string m_titleSet;
++    std::string m_locationSet;
++    NavigationItem* m_scan;
++    Section* m_supplySection;
++    Card* m_supplyCard;
++    Footnote* m_moreSupplies;
++    std::vector<Supply> m_supplies;
+     InfoRow* m_address;
+     Card* m_queue;
+     Footnote* m_more;
+@@ -54,6 +75,7 @@ private:
+     bool m_ownChange = false;
+     cutefish::ui::DialogButton* m_remove;
+     cutefish::ui::DialogButton* m_pause;
++    cutefish::ui::DialogButton* m_done;
+     std::vector<PrintJob> m_jobs;
+     bool m_jobsKnown = false;
+     bool m_reading = false;
+diff --git a/src/pages/printers/printers.cpp b/src/pages/printers/printers.cpp
+index 0b37864..91510d2 100644
+--- a/src/pages/printers/printers.cpp
++++ b/src/pages/printers/printers.cpp
+@@ -114,6 +114,41 @@ std::vector<Scanner> scannersIn(const std::string& output)
+     return scanners;
+ }
+ 
++// "EPSON WF-2960 Series, driverless, cups-filters 2.0.1" is "epsonwf2960".
++static std::string modelKey(const std::string& model)
++{
++    std::string text = strings::toAsciiLower(shownText(model));
++    text = text.substr(0, text.find(','));
++    text = text.substr(0, text.find(" - ipp everywhere"));
++    std::string key;
++    for (const std::string& word : strings::split(text, ' ', strings::SplitBehavior::SkipEmptyParts)) {
++        if (word == "series")
++            continue;
++        std::copy_if(word.begin(), word.end(), std::back_inserter(key),
++                     [](char c) { return c != '-' && c != '_' && c != '.'; });
++    }
++    return key;
++}
++
++const Scanner* scannerOf(const Printer& printer, const std::vector<Printer>& printers,
++                         const std::vector<Scanner>& scanners)
++{
++    const std::string key = modelKey(printer.model);
++    if (key.empty() || printer.isClass
++        || std::count_if(printers.begin(), printers.end(),
++                         [&key](const Printer& other) { return modelKey(other.model) == key; }) != 1)
++        return nullptr;
++    const Scanner* found = nullptr;
++    for (const Scanner& scanner : scanners) {
++        if (modelKey(scanner.title()) != key)
++            continue;
++        if (found)
++            return nullptr;
++        found = &scanner;
++    }
++    return found;
++}
++
+ void dropUserDefault(const std::string& file)
+ {
+     if (file.empty())
+@@ -541,6 +576,75 @@ void Printers::cancelJob(int job, Done done)
+     change({call("JobCancelPurge", int32_t(job), false)}, std::move(done), {}, Kind::OfJobs);
+ }
+ 
++void Printers::holdJob(const std::string& printer, int job, bool hold, Done done)
++{
++    if (!begin(Kind::OfJobs))
++        return;
++    const auto set = [this, job](const char* until) {
++        return call("JobSetHoldUntil", int32_t(job), std::string(until));
++    };
++    if (!hold) {
++        change({set("no-hold")}, std::move(done), {}, Kind::OfJobs);
++        return;
++    }
++    // The helper asks for the password before it sees that this is no time.
++    ask({set("\t")}, done, [this, set, printer, job, done] {
++        // CUPS would stop one that has begun and print it anew later.
++        const Printer* there = m_list.find(printer);
++        using Jobs = std::optional<std::vector<PrintJob>>;
++        m_checkJobs = BackgroundTask::run<Jobs>(
++                [read = printerSources().jobs, printer, isClass = there && there->isClass](
++                        int*, const BackgroundTask::Post&) { return read(printer, isClass); },
++                [this, set, job, done](Jobs jobs) {
++                    const auto found = std::find_if(jobs ? jobs->begin() : std::vector<PrintJob>::iterator(),
++                                                    jobs ? jobs->end() : std::vector<PrintJob>::iterator(),
++                                                    [job](const PrintJob& other) { return other.id == job; });
++                    if (!jobs || found == jobs->end())
++                        end(done, {Problem::Failed}, Kind::OfJobs);
++                    else if (found->state == PrintJob::State::Printing)
++                        end(done, {Problem::AlreadyPrinting}, Kind::OfJobs);
++                    else
++                        change({set("indefinite")}, done, {}, Kind::OfJobs);
++                });
++    }, Kind::OfJobs);
++}
++
++void Printers::describe(const std::string& printer, const std::optional<std::string>& title,
++                        const std::optional<std::string>& location, Done done)
++{
++    if (!begin())
++        return;
++    // CUPS would make a printer of one that is gone.
++    const auto obstacle = [printer, title](const PrinterList& list) {
++        const Printer* there = list.find(printer);
++        if (!there || (title && shownText(*title).empty()))
++            return Problem::Failed;
++        if (title && !strings::equalsIgnoreAsciiCase(shownText(*title), there->title())
++            && freeTitle(shownText(*title), list) != shownText(*title))
++            return Problem::NameTaken;
++        return Problem::None;
++    };
++    std::vector<Step> steps;
++    if (title)
++        steps.push_back(call("PrinterSetInfo", printer, shownText(*title)));
++    if (location)
++        steps.push_back(call("PrinterSetLocation", printer, shownText(*location)));
++    look([this, printer, obstacle, steps = std::move(steps), done = std::move(done)](const PrinterList& list) {
++        if (const Problem problem = obstacle(list); problem != Problem::None) {
++            end(done, {problem});
++            return;
++        }
++        ask({askToEdit(printer)}, done, [this, obstacle, steps, done] {
++            look([this, obstacle, steps, done](const PrinterList& now) {
++                if (const Problem problem = obstacle(now); problem != Problem::None)
++                    end(done, {problem});
++                else
++                    change(steps, done);
++            });
++        });
++    });
++}
++
+ void Printers::add(const FoundPrinter& found, const std::string& title, Done done)
+ {
+     if (!begin())
+diff --git a/src/pages/printers/printers.h b/src/pages/printers/printers.h
+index 2063e64..d6b73a8 100644
+--- a/src/pages/printers/printers.h
++++ b/src/pages/printers/printers.h
+@@ -33,6 +33,11 @@ struct Scanner
+ // scanimage's answer to kScannerFormat.
+ std::vector<Scanner> scannersIn(const std::string& output);
+ 
++// The scanner that is the same device as this printer, by its model; nothing
++// if there are two of either, which only guessing could tell apart.
++const Scanner* scannerOf(const Printer& printer, const std::vector<Printer>& printers,
++                         const std::vector<Scanner>& scanners);
++
+ // Where the page looks; tests put their own in.
+ struct PrinterSources
+ {
+@@ -74,6 +79,8 @@ public:
+         NoAnswer,
+         // Somebody has a printer of that name already.
+         NameTaken,
++        // The job is, so it cannot be held any more.
++        AlreadyPrinting,
+         Failed,
+     };
+     struct Outcome
+@@ -128,6 +135,12 @@ public:
+     void setRunning(const std::string& printer, bool running, Done done);
+     void remove(const std::string& printer, Done done);
+     void cancelJob(int job, Done done);
++    // A held job stays in the queue while others print.
++    // One that is printing cannot be held.
++    void holdJob(const std::string& printer, int job, bool hold, Done done);
++    // What people see; only what is given changes.
++    void describe(const std::string& printer, const std::optional<std::string>& title,
++                  const std::optional<std::string>& location, Done done);
+     void add(const FoundPrinter& found, const std::string& title, Done done);
+ 
+ private:
+@@ -196,6 +209,7 @@ private:
+     bool m_readAgain = false;
+     BackgroundTask m_read;
+     BackgroundTask m_check;
++    BackgroundTask m_checkJobs;
+     std::unique_ptr<cutefish::base::Process> m_scan;
+     cutefish::base::Timer m_scanLimit;
+     cutefish::base::Timer m_settle;
+diff --git a/src/pages/printers/printerspage.cpp b/src/pages/printers/printerspage.cpp
+index 1c6be42..0e54c50 100644
+--- a/src/pages/printers/printerspage.cpp
++++ b/src/pages/printers/printerspage.cpp
+@@ -108,9 +108,9 @@ public:
+         m_other->addChild<Footnote>(tr("Shared Windows printers and printers that need a driver of their own are set up "
+                                        "there."));
+ 
+-        Section* scanners = content()->addChild<Section>(tr("Scanners"));
+-        scanners->setLayoutHints({.fillWidth = true});
+-        m_scanners = scanners->addChild<Card>(Card::Style::List);
++        m_scannerSection = content()->addChild<Section>(tr("Scanners"));
++        m_scannerSection->setLayoutHints({.fillWidth = true});
++        m_scanners = m_scannerSection->addChild<Card>(Card::Style::List);
+         m_scanners->setName("printers:scanners");
+         m_scanners->setLayoutHints({.fillWidth = true});
+ 
+@@ -168,6 +168,8 @@ private:
+         if (m_details || !m_printers.list().find(name))
+             return;
+         m_problem.clear();
++        m_opened = name;
++        m_offeredScan.clear();
+         m_details = std::make_unique<PrinterDialog>(settingsWindow(), m_printers, name);
+         m_details->onClosed = [this] { disposeDialog(m_details); };
+         m_details->show();
+@@ -197,9 +199,13 @@ private:
+         m_message->setText(m_problem);
+         m_message->setVisible(!m_problem.empty());
+ 
+-        if (!m_shown || *m_shown != list || m_shownLoaded != m_printers.isLoaded()) {
++        bool news = false;
++        if (!m_shown || *m_shown != list || m_shownLoaded != m_printers.isLoaded()
++            || m_shownScanners != m_printers.scanners()) {
+             m_shown = list;
+             m_shownLoaded = m_printers.isLoaded();
++            m_shownScanners = m_printers.scanners();
++            news = true;
+             showPrinters();
+         }
+         // Back to what is set, also after a change that failed.
+@@ -219,7 +225,33 @@ private:
+         m_paper->control()->setEnabled(changeable);
+         m_paper->setVisible(!m_choice.offered.empty());
+ 
+-        showScanners();
++        if (news || m_shownSearch != m_printers.isSearchingScanners() || m_scanners->children().empty())
++            showScanners();
++        offerScan();
++    }
++
++    // In the dialog of a printer that scans, too.
++    void offerScan()
++    {
++        if (!m_details)
++            return;
++        const PrinterList& list = m_printers.list();
++        const Printer* printer = list.find(m_opened);
++        const Scanner* scanner = printer ? scannerOf(*printer, list.printers, m_printers.scanners()) : nullptr;
++        const std::string device = scanner ? scanner->device : std::string();
++        // Only when it changes: a click on it may have led here.
++        if (device == m_offeredScan || !list.available)
++            return;
++        m_offeredScan = device;
++        if (scanner)
++            m_details->setScan([this, device] { scan(device); });
++        else
++            m_details->setScan({});
++    }
++
++    void scan(const std::string& device)
++    {
++        launch(kScanProgram, tr("The scan program (simple-scan) is not installed."), {device});
+     }
+ 
+     void showPrinters()
+@@ -237,6 +269,8 @@ private:
+             std::string detail = printerStateText(printer);
+             if (printer.name == m_shown->defaultPrinter)
+                 detail += std::string(" · ") + tr("Default");
++            if (scannerOf(printer, printers, m_printers.scanners()))
++                detail += std::string(" · ") + tr("Scanner");
+             if (printer.jobs > 0)
+                 detail += " · " + format(trn("{n} job", "{n} jobs", uint64_t(printer.jobs)),
+                                          {{"n", std::to_string(printer.jobs)}});
+@@ -285,15 +319,19 @@ private:
+ 
+     void showScanners()
+     {
+-        if (m_shownScanners == m_printers.scanners() && m_shownSearch == m_printers.isSearchingScanners()
+-            && !m_scanners->children().empty())
+-            return;
+-        m_shownScanners = m_printers.scanners();
+         m_shownSearch = m_printers.isSearchingScanners();
+         clear(m_scanners);
+-        for (const Scanner& scanner : m_shownScanners) {
++        // One that prints, too, is among the printers.
++        const std::vector<Printer>& printers = m_shown->printers;
++        std::vector<Scanner> alone = m_shownScanners;
++        for (const Printer& printer : printers) {
++            if (const Scanner* same = scannerOf(printer, printers, m_shownScanners))
++                std::erase(alone, *same);
++        }
++        m_scannerSection->setVisible(!alone.empty() || m_shownScanners.empty());
++        for (const Scanner& scanner : alone) {
+             // Two that are called the same differ in their address.
+-            const bool twice = std::count_if(m_shownScanners.begin(), m_shownScanners.end(), [&](const Scanner& other) {
++            const bool twice = std::count_if(alone.begin(), alone.end(), [&](const Scanner& other) {
+                 return base::strings::equalsIgnoreAsciiCase(other.title(), scanner.title());
+             }) > 1;
+             DeviceRow* row = m_scanners->addChild<DeviceRow>(scanner.title(),
+@@ -301,9 +339,7 @@ private:
+                                                                    : std::string(tr("Opens the scan program")),
+                                                              "scanner.svg", Color::rgb(0x34B4A7));
+             row->setName("printers:scanner");
+-            row->onClicked = [this, device = scanner.device] {
+-                launch(kScanProgram, tr("The scan program (simple-scan) is not installed."), {device});
+-            };
++            row->onClicked = [this, device = scanner.device] { scan(device); };
+         }
+         if (m_shownScanners.empty()) {
+             ListRow* none = m_scanners->addChild<ListRow>(m_shownSearch ? tr("Searching…") : tr("No scanners found"));
+@@ -335,6 +371,7 @@ private:
+     Footnote* m_progress;
+     Footnote* m_message;
+     Section* m_other;
++    Section* m_scannerSection;
+     Card* m_scanners;
+     std::string m_problem;
+     std::optional<PrinterList> m_shown;
+@@ -355,6 +392,8 @@ private:
+     // After the printers, which they use.
+     std::unique_ptr<AddPrinterDialog> m_adding;
+     std::unique_ptr<PrinterDialog> m_details;
++    std::string m_opened;
++    std::string m_offeredScan;
+ };
+ 
+ } // namespace
+diff --git a/src/pages/printers/printertexts.cpp b/src/pages/printers/printertexts.cpp
+index fc7a8f4..ae36220 100644
+--- a/src/pages/printers/printertexts.cpp
++++ b/src/pages/printers/printertexts.cpp
+@@ -75,6 +75,8 @@ static std::string problemText(const Printers::Outcome& outcome, bool adding)
+         return tr("The program that changes printers (cups-pk-helper) could not be started. Try again.");
+     case Printers::Problem::NameTaken:
+         return tr("There is a printer with this name already. Choose another one.");
++    case Printers::Problem::AlreadyPrinting:
++        return tr("The job is printing already. It can only be cancelled.");
+     case Printers::Problem::NotAllowed:
+         if (adding && outcome.changedSome)
+             return tr("The printer was added, but it is not set up. Remove it, then try again.");
+diff --git a/tests/logic/printers_test.cpp b/tests/logic/printers_test.cpp
+index c9cd045..fad10f9 100644
+--- a/tests/logic/printers_test.cpp
++++ b/tests/logic/printers_test.cpp
+@@ -232,6 +232,72 @@ TEST(PrinterReplies, TellStoredMediaFromThePpds)
+     EXPECT_EQ(mediaToStore(list.printers[3], 0), (Strings{"Tray2", "iso_a3_297x420mm"}));
+ }
+ 
++TEST(PrinterReplies, HoldSupplies)
++{
++    const std::unique_ptr<ipp_t, decltype(&ippDelete)> reply(ippNew(), ippDelete);
++    const char* const names[] = {"Black", "Cyan", "Waste"};
++    const int levels[] = {45, -1, 0};
++    ippAddString(reply.get(), IPP_TAG_PRINTER, IPP_TAG_NAME, "printer-name", nullptr, "a");
++    ippAddStrings(reply.get(), IPP_TAG_PRINTER, IPP_TAG_NAME, "marker-names", 3, nullptr, names);
++    ippAddIntegers(reply.get(), IPP_TAG_PRINTER, IPP_TAG_INTEGER, "marker-levels", 3, levels);
++    ippAddSeparator(reply.get());
++    // Nobody could tell which is which.
++    ippAddString(reply.get(), IPP_TAG_PRINTER, IPP_TAG_NAME, "printer-name", nullptr, "b");
++    ippAddStrings(reply.get(), IPP_TAG_PRINTER, IPP_TAG_NAME, "marker-names", 3, nullptr, names);
++    ippAddIntegers(reply.get(), IPP_TAG_PRINTER, IPP_TAG_INTEGER, "marker-levels", 2, levels);
++    ippAddSeparator(reply.get());
++    // The type counts, whatever the printer calls it.
++    const char* const called[] = {"Schwarz", "Gelb", "Resttonerbehälter"};
++    const char* const types[] = {"toner", "toner", "waste-toner"};
++    const int full[] = {45, 101, 90};
++    ippAddString(reply.get(), IPP_TAG_PRINTER, IPP_TAG_NAME, "printer-name", nullptr, "c");
++    ippAddStrings(reply.get(), IPP_TAG_PRINTER, IPP_TAG_NAME, "marker-names", 3, nullptr, called);
++    ippAddStrings(reply.get(), IPP_TAG_PRINTER, IPP_TAG_KEYWORD, "marker-types", 3, nullptr, types);
++    ippAddIntegers(reply.get(), IPP_TAG_PRINTER, IPP_TAG_INTEGER, "marker-levels", 3, full);
++    const PrinterList list = printersIn(reply.get());
++    ASSERT_EQ(list.printers.size(), 3u);
++    EXPECT_EQ(list.printers[2].supplies, (std::vector<Supply>{{"Schwarz", 45}}));
++    EXPECT_EQ(list.printers[0].supplies, (std::vector<Supply>{{"Black", 45}}));
++    EXPECT_TRUE(list.printers[1].supplies.empty());
++}
++
++TEST(PrinterAddresses, MayBeTyped)
++{
++    const auto uri = [](const char* text) {
++        const auto printer = printerAt(text);
++        return printer ? printer->uri : std::string("none");
++    };
++    EXPECT_EQ(uri(" 192.0.2.1 "), "ipp://192.0.2.1/ipp/print");
++    EXPECT_EQ(uri("printer.local:8631"), "ipp://printer.local:8631/ipp/print");
++    EXPECT_EQ(uri("2001:db8::1"), "ipp://[2001:db8::1]/ipp/print");
++    EXPECT_EQ(uri("ipps://printer.local/other"), "ipps://printer.local/other");
++    EXPECT_EQ(printerAt("ipp://192.0.2.1:631/ipp/print")->name, "192.0.2.1:631");
++    EXPECT_EQ(uri("ipp://192.0.2.1"), "ipp://192.0.2.1/ipp/print");
++    EXPECT_EQ(uri("IPPS://192.0.2.1:443/"), "ipps://192.0.2.1:443/ipp/print");
++    EXPECT_EQ(uri("[2001:db8::1]:8631"), "ipp://[2001:db8::1]:8631/ipp/print");
++    EXPECT_EQ(uri("a:65535"), "ipp://a:65535/ipp/print");
++    for (const char* wrong : {"a:0", "a:65536", "a:", "a:b", "a:1:2", "192.0.2", "192.0.2.300", "ipp://2001:db8::1/",
++                              "[2001:db8::1", "[a]", "[::1]x", "ipp://", "", " ", "a b", "http://a/", "smb://a/b", "user:secret@a", "ipp://user@a/", "-a", "a/b", "bü"})
++        EXPECT_EQ(uri(wrong), "none") << wrong;
++}
++
++TEST(Scanners, AreFoundInPrinters)
++{
++    Printer both = FakePrinting::printer("both");
++    both.model = "EPSON WF-2960 Series, driverless, cups-filters 2.0.1";
++    Printer other = FakePrinting::printer("other");
++    other.model = "HP LaserJet - IPP Everywhere";
++    const std::vector<Scanner> scanners = {{"airscan:e0:EPSON WF-2960 Series", "eSCL", "EPSON WF-2960 Series"},
++                                           {"pixma:1", "CANON", "LiDE"}};
++    EXPECT_EQ(scannerOf(both, {both, other}, scanners), &scanners[0]);
++    EXPECT_EQ(scannerOf(other, {both, other}, scanners), nullptr);
++    // Two of a kind: which one it is would be a guess.
++    EXPECT_EQ(scannerOf(both, {both, both}, scanners), nullptr);
++    EXPECT_EQ(scannerOf(both, {both}, {scanners[0], scanners[0]}), nullptr);
++    both.model.clear();
++    EXPECT_EQ(scannerOf(both, {both}, {{"x", "", ""}}), nullptr);
++}
++
+ TEST(PrintServer, IsTheOneOfTheHelper)
+ {
+     const Folder folder;
+@@ -753,6 +819,41 @@ TEST_F(PrintersTest, LooksAfterThePasswordWhichPrintersGetThePaper)
+     EXPECT_EQ(paperIndex(fake->list().find("free")->paper), 3);
+ }
+ 
++TEST_F(PrintersTest, DescribesOnlyAPrinterThatIsThere)
++{
++    fake->edit([](PrinterList& list) { list = listOf({"a", "b"}); });
++    Printers& model = open();
++    EXPECT_EQ(outcome([&](auto done) { model.describe("a", "Büro\u200B", "", done); }), Problem::None);
++    EXPECT_EQ(fake->calls, (Strings{"PrinterAddOption|a|media", "PrinterSetInfo|a|Büro", "PrinterSetLocation|a|"}));
++    fake->calls.clear();
++    EXPECT_EQ(outcome([&](auto done) { model.describe("a", "B", {}, done); }), Problem::NameTaken);
++    EXPECT_EQ(outcome([&](auto done) { model.describe("a", " ", {}, done); }), Problem::Failed);
++    // CUPS would make a new one of it.
++    EXPECT_EQ(outcome([&](auto done) { model.describe("gone", "Gone", {}, done); }), Problem::Failed);
++    EXPECT_TRUE(fake->calls.empty());
++    // Also when it goes while the password is asked for.
++    afterTheNextCall([](PrinterList& list) { list.printers.erase(list.printers.begin()); });
++    EXPECT_EQ(outcome([&](auto done) { model.describe("a", "New", "There", done); }), Problem::Failed);
++    EXPECT_FALSE(fake->list().find("a"));
++}
++
++TEST_F(PrintersTest, HoldsNoJobThatIsPrinting)
++{
++    fake->edit([](PrinterList& list) { list = listOf({"a"}); });
++    fake->setJobs({{7, "x", "ada", PrintJob::State::Waiting}});
++    Printers& model = open();
++    // It begins while the password is asked for.
++    fake->onCall = [this, loop = cutefish::base::EventLoop::current()->handle()] {
++        loop.post([this] { fake->setJobs({{7, "x", "ada", PrintJob::State::Printing}}); });
++    };
++    EXPECT_EQ(outcome([&](auto done) { model.holdJob("a", 7, true, done); }), Problem::AlreadyPrinting);
++    EXPECT_EQ(outcome([&](auto done) { model.holdJob("a", 8, true, done); }), Problem::Failed);
++    EXPECT_EQ(fake->calls, (Strings{"JobSetHoldUntil|7|?", "JobSetHoldUntil|8|?"}));
++    fake->setJobs({{7, "x", "ada", PrintJob::State::Waiting}});
++    EXPECT_EQ(outcome([&](auto done) { model.holdJob("a", 7, true, done); }), Problem::None);
++    EXPECT_EQ(fake->calls.back(), "JobSetHoldUntil|7|indefinite");
++}
++
+ TEST_F(PrintersTest, TellsWhyNothingChanged)
+ {
+     fake->edit([](PrinterList& list) { list = listOf({"a"}); });
+@@ -1002,12 +1103,22 @@ TEST_F(RealCups, IsChanged)
+     ASSERT_TRUE(jobs && jobs->size() == 1);
+     EXPECT_EQ((*jobs)[0].id, id);
+     EXPECT_EQ((*jobs)[0].title, "Brief an Jörg");
++    for (const bool hold : {true, false}) {
++        EXPECT_EQ(outcome([&](auto done) { model->holdJob("Drucker_B_ro", id, hold, done); })->problem, Problem::None);
++        jobs = readJobs("Drucker_B_ro", false);
++        ASSERT_TRUE(jobs && jobs->size() == 1);
++        EXPECT_EQ((*jobs)[0].state, hold ? PrintJob::State::Held : PrintJob::State::Waiting);
++    }
+     EXPECT_EQ(outcome([&](auto done) { model->cancelJob(id, done); })->problem, Problem::None);
+     jobs = readJobs("Drucker_B_ro", false);
+     EXPECT_TRUE(jobs && jobs->empty());
+ 
+     EXPECT_EQ(outcome([&](auto done) { model->setRunning("Drucker_B_ro", true, done); })->problem, Problem::None);
+     EXPECT_EQ(model->list().printers[0].state, Printer::State::Idle);
++    EXPECT_EQ(outcome([&](auto done) { model->describe("Drucker_B_ro", "Küche", "", done); })->problem, Problem::None);
++    EXPECT_EQ(model->list().printers[0].title(), "Küche");
++    EXPECT_EQ(model->list().printers[0].location, "");
++    EXPECT_NE(answerOf("lpstat -l -p Drucker_B_ro").find("Küche"), std::string::npos);
+     EXPECT_EQ(outcome([&](auto done) { model->remove("Drucker_B_ro", done); })->problem, Problem::None);
+     // CUPS calls it "not found" when there is none.
+     EXPECT_TRUE(model->list().available);
+@@ -1146,6 +1257,11 @@ TEST_F(RealCups, LeavesAPrintingPrinterAlone)
+     EXPECT_EQ(ended->printing, (Strings{"Busy"}));
+     EXPECT_EQ(paperIndex(model->list().find("Free")->paper), other);
+     EXPECT_EQ(paperIndex(model->list().find("Busy")->paper), systemPaper());
++    const auto jobs = readJobs("Busy", false);
++    ASSERT_TRUE(jobs && jobs->size() == 1);
++    EXPECT_EQ(outcome([&](auto done) { model->holdJob("Busy", (*jobs)[0].id, true, done); })->problem,
++              Problem::AlreadyPrinting);
++    EXPECT_NE(answerOf("lpstat -p Busy").find("now printing"), std::string::npos) << answerOf("lpstat -p Busy");
+     const std::string log = "grep -c 'restarted because the printer was modified' /var/log/cups/error_log";
+     const std::string before = answerOf(log);
+     // What it would have come to; the log has it from the level "info" on.
+diff --git a/tests/scenarios/printers_test.cpp b/tests/scenarios/printers_test.cpp
+index 9dc5ba1..b1d4a50 100644
+--- a/tests/scenarios/printers_test.cpp
++++ b/tests/scenarios/printers_test.cpp
+@@ -2,10 +2,13 @@
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
+ #include <gtest/gtest.h>
++#include <sys/stat.h>
++#include <unistd.h>
+ 
+ #include <atomic>
+ #include <chrono>
+ #include <cstdlib>
++#include <fstream>
+ #include <memory>
+ #include <optional>
+ #include <string>
+@@ -62,6 +65,8 @@ struct PrintersPageTest : ::testing::Test
+             Printer odd = FakePrinting::printer("Odd;`id`");
+             odd.state = Printer::State::Paused;
+             odd.reasons = {"media-empty-error"};
++            office.supplies = {{"Black", 45}, {"Cyan", 80}, {"Magenta", 81}, {"Yellow", 82}, {"Photo black", 83},
++                               {"Grey", 84}, {"Light grey", 85}, {"Gloss", 86}};
+             list.printers = {office, odd};
+             list.defaultPrinter = "Office";
+         });
+@@ -190,7 +195,7 @@ TEST_F(PrintersPageTest, ShowsTheQueueAndRemovesAfterAsking)
+     };
+     ASSERT_TRUE(shown("printer:cancel:7"));
+     EXPECT_EQ(details->texts("printer:job:7"), (Strings{"Brief an Jörg.odt", "Printing · ada", "Cancel"}));
+-    EXPECT_EQ(details->texts("printer:job:8"), (Strings{"Print job 8", "Waiting", "Cancel"}));
++    EXPECT_EQ(details->texts("printer:job:8"), (Strings{"Print job 8", "Waiting", "Hold", "Cancel"}));
+     save(details->window(), "queue");
+     details->click("printer:cancel:7");
+     ASSERT_TRUE(until([&] {
+@@ -317,6 +322,7 @@ TEST_F(PrintersPageTest, GoesOnAddingWithoutTheDialog)
+     details->layout();
+     EXPECT_FALSE(details->find("printer:remove")->isEnabled());
+     EXPECT_TRUE(details->shows("printer:waiting"));
++    EXPECT_FALSE(details->find("printer:title")->isEnabled());
+     save(details->window(), "waiting");
+     EXPECT_FALSE(page.shows("printers:message"));
+     details.reset();
+@@ -359,6 +365,138 @@ TEST_F(PrintersPageTest, SurvivesAChangeWithTheMenuOpen)
+     }
+ }
+ 
++TEST_F(PrintersPageTest, HoldsJobsAndDescribesAPrinter)
++{
++    withPrinters();
++    TestDriver& page = open();
++    ASSERT_TRUE(shows("printers:printer:Office"));
++    page.click("printers:printer:Office");
++    std::unique_ptr<TestDriver> details = dialog();
++    ASSERT_TRUE(details);
++    const auto says = [&](const Strings& texts) {
++        return until([&] {
++            details->layout();
++            return details->shows("printer:job:8") && details->texts("printer:job:8") == texts
++                    && details->find("printer:hold:8")->isEnabled();
++        });
++    };
++    ASSERT_TRUE(says({"Print job 8", "Waiting", "Hold", "Cancel"}));
++    EXPECT_FALSE(details->shows("printer:hold:7"));
++    EXPECT_TRUE(details->shows("printer:supplies"));
++    EXPECT_EQ(details->text("printer:more-supplies"), "and 2 more");
++    details->click("printer:hold:8");
++    ASSERT_TRUE(says({"Print job 8", "Held", "Resume", "Cancel"}));
++    details->click("printer:hold:8");
++    ASSERT_TRUE(says({"Print job 8", "Waiting", "Hold", "Cancel"}));
++
++    replaceText(*details, "printer:title", "Odd;`id`");
++    ASSERT_TRUE(until([&] { return details->find("printer:done")->isEnabled(); }));
++    details->click("printer:done");
++    ASSERT_TRUE(until([&] {
++        details->layout();
++        return details->shows("printer:message");
++    }));
++    EXPECT_EQ(details->text("printer:title"), "Odd;`id`");
++    replaceText(*details, "printer:title", "Family");
++    replaceText(*details, "printer:location", "Hall");
++    ASSERT_TRUE(until([&] { return details->find("printer:remove")->isEnabled(); }));
++    details->click("printer:done");
++    ASSERT_TRUE(dialogGone());
++    EXPECT_EQ(fake->list().find("Office")->info, "Family");
++    EXPECT_EQ(fake->list().find("Office")->location, "Hall");
++}
++
++// Nobody is to press "Done" in vain while CUPS asks another printer.
++TEST_F(PrintersPageTest, TellsWhyAPrinterCannotBeDescribedNow)
++{
++    withPrinters();
++    fake->silentPrinter = true;
++    TestDriver& page = open();
++    ASSERT_TRUE(shows("printers:add"));
++    page.click("printers:add");
++    std::unique_ptr<TestDriver> adding = dialog();
++    ASSERT_TRUE(adding);
++    adding->layout();
++    replaceText(*adding, "addprinter:address", "192.0.2.7");
++    adding->click("addprinter:add");
++    ASSERT_TRUE(until([&] { return fake->list().printers.size() == 3; }));
++    adding->click("addprinter:cancel");
++    adding.reset();
++    ASSERT_TRUE(dialogGone());
++    page.click("printers:printer:Office");
++    std::unique_ptr<TestDriver> details = dialog();
++    ASSERT_TRUE(details);
++    const auto soon = [&](const std::function<bool()>& condition) {
++        return until([&] {
++            details->layout();
++            return condition();
++        }, std::chrono::seconds(10));
++    };
++    ASSERT_TRUE(soon([&] { return details->shows("printer:hold:8") && details->shows("printer:waiting"); }));
++    EXPECT_FALSE(details->find("printer:title")->isEnabled());
++    EXPECT_FALSE(details->find("printer:location")->isEnabled());
++    // Nothing was typed, so it can still be closed; and jobs can be held.
++    EXPECT_TRUE(details->find("printer:done")->isEnabled());
++    details->click("printer:hold:8");
++    EXPECT_TRUE(soon([&] { return details->texts("printer:job:8").at(1) == "Held"; }));
++    // Once CUPS is done, it goes.
++    fake->edit([](PrinterList& list) { list.printers.pop_back(); });
++    ASSERT_TRUE(soon([&] { return details->find("printer:title")->isEnabled(); }));
++    EXPECT_FALSE(details->shows("printer:waiting"));
++    replaceText(*details, "printer:title", "Family");
++    details->click("printer:done");
++    ASSERT_TRUE(dialogGone());
++    EXPECT_EQ(fake->list().find("Office")->info, "Family");
++}
++
++TEST_F(PrintersPageTest, AddsAPrinterByItsAddress)
++{
++    TestDriver& page = open();
++    ASSERT_TRUE(shows("printers:add"));
++    page.click("printers:add");
++    std::unique_ptr<TestDriver> adding = dialog();
++    ASSERT_TRUE(adding);
++    adding->layout();
++    replaceText(*adding, "addprinter:address", "user@host");
++    EXPECT_FALSE(adding->find("addprinter:add")->isEnabled());
++    EXPECT_TRUE(adding->text("addprinter:status").starts_with("This is no address")) << adding->text("addprinter:status");
++    adding->layout();
++    save(adding->window(), "no-address");
++    replaceText(*adding, "addprinter:address", "192.0.2.7");
++    EXPECT_EQ(adding->text("addprinter:name"), "192.0.2.7");
++    save(adding->window(), "address");
++    replaceText(*adding, "addprinter:name", "Cellar");
++    adding->click("addprinter:add");
++    ASSERT_TRUE(dialogGone());
++    EXPECT_EQ(fake->calls.at(4), "PrinterAdd|Cellar|ipp://192.0.2.7/ipp/print|everywhere|Cellar|");
++}
++
++TEST_F(PrintersPageTest, ShowsADeviceThatScansOnce)
++{
++    withPrinters();
++    const std::string program = "/tmp/printers-page-scanimage";
++    std::ofstream(program) << "#!/bin/sh\nprintf 'airscan:e0:x\\teSCL\\tEPSON WF-2960 Series\\tip\\n"
++                              "pixma:1\\tCANON\\tLiDE\\tflatbed\\n'\n";
++    ASSERT_EQ(chmod(program.c_str(), 0755), 0);
++    printerSources().scanimage = program;
++    TestDriver& page = open();
++    ASSERT_TRUE(shows("printers:scanner"));
++    EXPECT_EQ(page.texts("printers:scanner"), (Strings{"CANON LiDE", "Opens the scan program"}));
++    EXPECT_FALSE(page.showsText("EPSON WF-2960 Series"));
++    ASSERT_TRUE(until([&] {
++        return page.shows("printers:printer:Office")
++                && page.texts("printers:printer:Office").at(1) == "Ready · Default · Scanner · 2 jobs";
++    }));
++    page.click("printers:printer:Office");
++    std::unique_ptr<TestDriver> details = dialog();
++    ASSERT_TRUE(details);
++    EXPECT_TRUE(until([&] {
++        details->layout();
++        return details->shows("printer:scan");
++    }));
++    unlink(program.c_str());
++}
++
+ TEST_F(PrintersPageTest, KeepsAPrinterOpenWhileTheServerIsSilent)
+ {
+     withPrinters();
+diff --git a/tests/support/printers_fake.h b/tests/support/printers_fake.h
+index 4ba63d8..58f6f26 100644
+--- a/tests/support/printers_fake.h
++++ b/tests/support/printers_fake.h
+@@ -236,6 +236,32 @@ private:
+             changed(list, name).storedMedia.clear();
+             return name + '|' + option;
+         });
++        serve("JobSetHoldUntil", "is", [this](dbus::MethodCall& call, PrinterList&) {
++            int32_t id = 0;
++            std::string until;
++            call.read(id, until);
++            // Only the permission is asked for with what is no time.
++            m_invalid = until != "no-hold" && until != "indefinite";
++            if (m_invalid)
++                return std::to_string(id) + "|?";
++            for (PrintJob& job : m_state->jobs) {
++                if (job.id == id)
++                    job.state = until == "no-hold" ? PrintJob::State::Waiting : PrintJob::State::Held;
++            }
++            return std::to_string(id) + '|' + until;
++        });
++        serve("PrinterSetInfo", "ss", [](dbus::MethodCall& call, PrinterList& list) {
++            std::string name, info;
++            call.read(name, info);
++            changed(list, name).info = info;
++            return name + '|' + info;
++        });
++        serve("PrinterSetLocation", "ss", [](dbus::MethodCall& call, PrinterList& list) {
++            std::string name, location;
++            call.read(name, location);
++            changed(list, name).location = location;
++            return name + '|' + location;
++        });
+         serve("JobCancelPurge", "ib", [this](dbus::MethodCall& call, PrinterList&) {
+             int32_t id = 0;
+             bool purge = false;
