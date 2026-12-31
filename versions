@@ -1,7 +1,8 @@
 # The CutefishOS projects this builds, in build order: name, repository, commit.
 # To update: raise the commits together, then check that patches/ still applies.
-# All of them are the state of 2026-12-30 18:50 UTC. The desktop comes after the
-# file manager, so the builds before it are taken from the store.
+# All of them are the state of 2026-12-30 18:50 UTC, the compositor is of
+# 2026-12-31 11:33 UTC. The desktop comes after the file manager, so the builds
+# before it are taken from the store.
 packaging https://github.com/cutefishos/packaging 4cbd29415a72fbdfaabe0d8644bee122be845544
 cutefish-toolkit https://github.com/cutefishos/cutefish-toolkit 1c57baeebb72694fe76f16c55bce4fa8a6767f42
 cutefish-framework https://github.com/cutefishos/cutefish-framework 60d51bc5b8f078bdf02e86c9161fa7ba614c00c4
@@ -9,7 +10,7 @@ icons https://github.com/cutefishos/icons e8cd78d458b1405aa50afa1074c360eed7d7fa
 filemanager https://github.com/cutefishos/filemanager 2802e80925231eb734800bb549febb8697f696cc
 wallpapers https://github.com/cutefishos/wallpapers d0e37fb7e9a6498b0d5f31c51a7df3facbae15c9
 cutefish-core https://github.com/cutefishos/cutefish-core 8edee0da05094ffb79ad4cb821d8ebb9837d3895
-cutefish-compositor https://github.com/cutefishos/cutefish-compositor f1c5c57c9e568bedfbdda40887c6b5fcda099dee
+cutefish-compositor https://github.com/cutefishos/cutefish-compositor af7c610a98c09631fc9b5a4f0a5d2e9e911b4eb1
 cutefish-dm https://github.com/cutefishos/cutefish-dm 7a706da2ef31a59650cab18c7850a0d23ed5fe06
 settings https://github.com/cutefishos/settings af7816e4c4ed0f44afbb34aed36d8de6eacf1cf3
 xdg-desktop-portal-cutefish https://github.com/cutefishos/xdg-desktop-portal-cutefish 00b5828a55b5f103cfbe84dc91ee7011c965b1bb

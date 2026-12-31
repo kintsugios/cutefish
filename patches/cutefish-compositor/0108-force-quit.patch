@@ -1,5 +1,5 @@
 diff --git a/po/de.po b/po/de.po
-index 2ed9762..7ba3dad 100644
+index 77e7851..a482643 100644
 --- a/po/de.po
 +++ b/po/de.po
 @@ -841,3 +841,39 @@ msgstr "Energie"
@@ -274,7 +274,7 @@ index 07e5a59..c036759 100644
  // the one it types under Shift, and the one the first Latin layout has on
  // the key, each lower-cased, with the accelerator Modifier flags held.
 diff --git a/src/core/compositor_shell.cpp b/src/core/compositor_shell.cpp
-index d288eab..bc9d5ac 100644
+index 297201f..e89b461 100644
 --- a/src/core/compositor_shell.cpp
 +++ b/src/core/compositor_shell.cpp
 @@ -63,6 +63,7 @@
@@ -285,7 +285,7 @@ index d288eab..bc9d5ac 100644
  #include "shell/notresponding/not_responding_sheets.h"
  #include "shell/notification/notification_ui.h"
  #include "shell/notification/notifications.h"
-@@ -768,6 +769,19 @@ void CompositorShell::initShell()
+@@ -776,6 +777,19 @@ void CompositorShell::initShell()
      environment.shortcutMatcher = [this](uint32_t keysym, uint32_t modifiers, uint32_t evdevCode) {
          return shortcutMatcher(keysym, modifiers, evdevCode);
      };
@@ -305,7 +305,7 @@ index d288eab..bc9d5ac 100644
      m_shell = std::make_unique<shell::Shell>(environment);
      if (m_acceleratorFilter) {
          m_acceleratorFilter->onKeyPressed = [this](const accelerators::Accelerator &accelerator) {
-@@ -796,6 +810,7 @@ void CompositorShell::initShell()
+@@ -804,6 +818,7 @@ void CompositorShell::initShell()
      auto *clipboard = m_shell->addComponent(std::make_unique<shell::ClipboardPicker>(
              m_shell.get(), std::make_unique<shell::ClipboardHistory>(environment.bus, *m_seat.selection())));
      m_shell->addComponent(std::make_unique<shell::NotRespondingSheets>(m_shell.get()));
@@ -313,7 +313,7 @@ index d288eab..bc9d5ac 100644
      auto *screenshot = m_shell->addComponent(std::make_unique<shell::ScreenCapture>(
              m_shell.get(), screenCaptureServices(dockWindow, wallpaper)));
      auto *secrets = m_shell->addComponent(shell::SecretPrompts::create(m_shell.get()));
-@@ -866,6 +881,17 @@ void CompositorShell::initShell()
+@@ -874,6 +889,17 @@ void CompositorShell::initShell()
              launchpadService->hide();
              search->toggle();
          };
@@ -1428,7 +1428,7 @@ index 0000000..1e66c79
 +
 +#endif // CUTEFISH_SHELL_FORCEQUIT_FORCE_QUIT_WINDOW_H_
 diff --git a/src/shell/menubar/app_menus_model.cpp b/src/shell/menubar/app_menus_model.cpp
-index 2448454..921c535 100644
+index 4cd0759..f0c35c3 100644
 --- a/src/shell/menubar/app_menus_model.cpp
 +++ b/src/shell/menubar/app_menus_model.cpp
 @@ -118,6 +118,9 @@ void AppMenusModel::buildUserMenu()
@@ -1654,7 +1654,7 @@ index f0eda70..17de926 100644
  target_compile_definitions(screenshot_test PRIVATE CUTEFISH_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
      SCREENSHOT_EXECUTABLE="$<TARGET_FILE:cutefish-screenshot>")
 diff --git a/tests/shell/app_menus_test.cpp b/tests/shell/app_menus_test.cpp
-index 8aba3a8..e1fa035 100644
+index cf1b919..32adf9f 100644
 --- a/tests/shell/app_menus_test.cpp
 +++ b/tests/shell/app_menus_test.cpp
 @@ -315,6 +315,7 @@ protected:
@@ -1674,8 +1674,8 @@ index 8aba3a8..e1fa035 100644
          environment.bus = dbus::Connection::session(core::mainLoop());
          environment.servicesSettings = directory.filePath("services.conf");
          shell = std::make_unique<shell::Shell>(environment);
-@@ -468,6 +471,20 @@ TEST_F(AppMenusTest, TheUserEntryAloneWithNothingFocusedAndNoDesktopMenu)
-     EXPECT_EQ(3, view->entry(1)->leftInset());
+@@ -497,6 +500,20 @@ TEST_F(AppMenusTest, TheDesktopOffersOnlyToHideTheOthers)
+     EXPECT_EQ("hideApplication " + std::to_string(id), windows->requests.back());
  }
  
 +TEST_F(AppMenusTest, TheUserMenuOpensForceQuit)

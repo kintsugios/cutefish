@@ -1,0 +1,18 @@
+GTK windows keep their thin border
+
+_GTK_FRAME_EXTENTS was read but not announced, so GTK 3 drew a thick frame
+instead of a shadow.
+
+diff --git a/src/xwayland/xwm.cpp b/src/xwayland/xwm.cpp
+index 3718278..4a6b2f6 100644
+--- a/src/xwayland/xwm.cpp
++++ b/src/xwayland/xwm.cpp
+@@ -1035,6 +1035,8 @@ void Xwm::setup()
+                         "_NET_WM_PING",
+                         "_NET_FRAME_EXTENTS",
+                         "_NET_REQUEST_FRAME_EXTENTS",
++                        // Without it GTK takes shadows for impossible and draws a thick frame instead.
++                        "_GTK_FRAME_EXTENTS",
+                         "_NET_WM_MOVERESIZE",
+                         "_NET_DESKTOP_GEOMETRY",
+                         "_NET_WORKAREA",
