@@ -1,0 +1,75 @@
+name: Packages
+
+# Builds the packages on GitHub's machines and puts them in the release
+# "packages", always the newest state. They are signed and published in
+# https://kintsugios.github.io/apt elsewhere: the signing key is not here.
+
+on:
+  push:
+    branches: [look]
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    # A build of everything takes about 50 minutes, one of a single program 7
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      # The finished builds by content: only what a change affects is compiled again
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/store/built
+          key: built-${{ hashFiles('versions', 'patches/**', 'build-packages.sh') }}-${{ github.run_id }}
+          restore-keys: |
+            built-${{ hashFiles('versions', 'patches/**', 'build-packages.sh') }}-
+            built-
+      - name: Build
+        run: ./build.sh
+        env:
+          STORE: ${{ runner.temp }}/store
+          CPUS: 4
+          MEMORY: 14g
+      # After a failure too: the next run goes on from there
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ${{ runner.temp }}/store/built
+          key: built-${{ hashFiles('versions', 'patches/**', 'build-packages.sh') }}-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: result
+          retention-days: 7
+
+  release:
+    if: github.event_name != 'pull_request' && github.ref_name == 'look'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+      # One archive: GitHub changes the "~" in the names of single files
+      - name: Replace the release
+        run: |
+          tar -C packages -cf packages.tar .
+          gh release view packages >/dev/null 2>&1 \
+            || gh release create packages --prerelease --title "Newest packages" --notes "Built from the newest commit. Install them from https://kintsugios.github.io/apt instead."
+          gh release upload packages packages.tar --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

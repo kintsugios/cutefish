@@ -17,8 +17,11 @@ OUTPUT=${OUTPUT:-output-desktop}
 NAME="kintsugios-cutefish-${GITHUB_RUN_ID:-local}-$$"
 
 trap 'docker rm -f "${NAME}" >/dev/null 2>&1 || true' EXIT
+# A cancelled job is killed before the line above can clean up. Only old ones:
+# another build may run next to this one.
+docker container prune -f --filter label=kintsugios-cutefish --filter until=3h >/dev/null || true
 docker pull -q "${IMAGE}"
-docker create --name "${NAME}" --cpus "${CPUS}" --memory "${MEMORY}" -e JOBS="${CPUS}" -e OUTPUT="${OUTPUT}" \
+docker create --name "${NAME}" --label kintsugios-cutefish --cpus "${CPUS}" --memory "${MEMORY}" -e JOBS="${CPUS}" -e OUTPUT="${OUTPUT}" \
   -v "${STORE}:/store" "${IMAGE}" bash /repo/build-packages.sh /store >/dev/null
 docker cp -q . "${NAME}:/repo"
 docker start -a "${NAME}"

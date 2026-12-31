@@ -53,20 +53,40 @@ checkout() {  # <project> <url> <commit>: the sources with our patches as one co
     git -C "${WORK}/$1" commit -q --allow-empty --date="@${NOW} +0000" -m "KintsugiOS patches"
 }
 
-key="$(. /etc/os-release; echo "${VERSION_ID}")"
+RELEASE="$(. /etc/os-release; echo "${VERSION_ID}")"
+declare -A KEYS=()    # project -> key of its build
+declare -A OWNER=()   # binary package -> project
+
+project_key() {  # <project> <commit>: changes when the project or anything it is built from does
+  local project=$1 commit=$2 packaging="${WORK}/packaging" package
+  local control="${packaging}/debian/${project}/debian/control"
+  for package in $(awk '$1 == "Package:" {print $2}' "${control}"); do OWNER[${package}]=${project}; done
+  {
+    echo "${RELEASE} ${project} ${commit}"
+    cat "${REPO}/patches/${project}"/*.patch 2>/dev/null || true
+    # Its own packaging only: a new dependency of one doesn't rebuild the others
+    git -C "${packaging}" rev-parse "HEAD:debian/build.sh" "HEAD:debian/${project}"
+    # The packages carry no ABI version: what is built against another one follows it
+    for package in $(sed -n '/^Build-Depends/,/^[A-Z][A-Za-z-]*:/p' "${control}" | grep -oE '[a-z0-9][a-z0-9+.-]+' | sort -u); do
+      [ -z "${OWNER[${package}]:-}" ] || [ "${OWNER[${package}]}" = "${project}" ] || echo "${package} ${KEYS[${OWNER[${package}]}]}"
+    done
+  } | sha256sum | cut -c1-16
+}
+
 # From descriptor 3: apt and debhelper would read the list from stdin
 while read -r project url commit <&3; do
   [[ -z "${project}" || "${project}" == \#* ]] && continue
-  # Each key contains the one before, so whatever comes later is rebuilt too
-  key=$( { echo "${key} ${project} ${commit}"; cat "${REPO}/patches/${project}"/*.patch 2>/dev/null || true; } \
-    | sha256sum | cut -c1-16)
-  info "${project} ${commit:0:7} (${key})"
-  built="${STORE}/built/${project}-${key}"
-
   if [ "${project}" = packaging ]; then
+    info "${project} ${commit:0:7}"
     checkout "${project}" "${url}" "${commit}"
     continue
   fi
+  # Not in a subshell alone: OWNER must be known to the projects after it
+  project_key "${project}" "${commit}" >"${WORK}/key"
+  key=$(<"${WORK}/key")
+  KEYS[${project}]=${key}
+  info "${project} ${commit:0:7} (${key})"
+  built="${STORE}/built/${project}-${key}"
   if [ -d "${built}" ]; then
     info "  unchanged, from the store"
     apt-get install -y -q "${built}"/*.deb >/dev/null

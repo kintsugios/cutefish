@@ -12,9 +12,8 @@ Builds programs of [CutefishOS](https://github.com/cutefishos) for KintsugiOS
   it in its `cutefish-mimeapps.list`. A list in `/etc/xdg` or a user's own choice
   comes first.
 
-This branch, `desktop`, is a trial: it also builds the whole Cutefish desktop
-(session, compositor, login screen, settings, portal) for the branch
-`cutefish-desktop` of iso-builder.
+It also builds the whole Cutefish desktop: session, compositor, login screen,
+settings and portal. The branch `main` is older and has only the programs.
 
 This repository holds no Cutefish sources, only:
 
@@ -25,14 +24,19 @@ This repository holds no Cutefish sources, only:
 
 ## Build
 
-Every push to `main` builds on our build server. This branch is started by
-hand (Actions, Packages, Run workflow). The `.deb` files end up there in
-`output-desktop` below `STORE`, those of `main` in
-`output`, whose packages all go into the normal ISO. A project is only
-compiled again if its commit, its patches or a project before it changed; the
-first build compiles Skia and takes the longest.
+Every push to `look` builds on GitHub and puts the packages in the release
+[packages](https://github.com/kintsugios/cutefish/releases/tag/packages). From there
+they are signed and published in [KintsugiOS's package source](https://github.com/kintsugios/apt),
+which is started by hand.
 
-By hand, with less load: `STORE=/some/dir CPUS=4 MEMORY=6g ./build.sh`
+A project is only compiled again if its commit, its patches, its packaging or
+a project it is built from changed. A change to one program takes about 7 minutes;
+one to the toolkit or framework compiles Skia or everything after it and takes up
+to 50. GitHub forgets the finished builds after a week without a run; the next
+run then compiles everything.
+
+By hand, with less load: `STORE=/some/dir CPUS=4 MEMORY=6g ./build.sh`.
+The packages are then in `result`, the finished builds stay below `STORE`.
 
 ## Disk Utility
 
@@ -192,9 +196,6 @@ add Cutefish's own package source for Debian.
 ## License
 
 Cutefish is BSD-3-Clause, by Reion Wong; the pointer acceleration in
-`cutefish-compositor` comes from Apple and is under the APSL 2.0. Our patches are under the same license.
-
-## License
-
-BSD-3-Clause, like Cutefish itself. The sources of Cutefish are fetched when
-building and keep their own licenses; the icons are GPL-3.0.
+`cutefish-compositor` comes from Apple and is under the APSL 2.0. Our patches are
+BSD-3-Clause too. The sources of Cutefish are fetched when building and keep their
+own licenses; the icons are GPL-3.0.
