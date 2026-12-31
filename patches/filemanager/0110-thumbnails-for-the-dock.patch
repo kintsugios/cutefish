@@ -6,7 +6,7 @@ download is not in there until a window has shown it. With makeThumbnail() on
 D-Bus the dock asks the file manager to make one.
 
 diff --git a/src/app/application.cpp b/src/app/application.cpp
-index a3f0210..2084193 100644
+index a3f0210..d1c7878 100644
 --- a/src/app/application.cpp
 +++ b/src/app/application.cpp
 @@ -12,6 +12,7 @@
@@ -17,34 +17,19 @@ index a3f0210..2084193 100644
  #include "model/foldermodel.h"
  #include "ops/operations.h"
  #include "preview/fontpreview.h"
-@@ -42,6 +43,8 @@ static constexpr const char* kServiceName = "org.cutefish.FileManager";
- static constexpr const char* kFreedesktopServiceName = "org.freedesktop.FileManager1";
- static constexpr const char* kPreviewServiceName = "org.cutefish.FilePreview";
- static constexpr const char* kChooserServiceName = "org.cutefish.FileChooser";
-+// The first of the cache's sizes that is large enough at twice the scale.
-+static constexpr int kDockThumbnailSize = 256;
- 
- Application::Application(ui::Application& app, bool daemon, bool dbusActivated)
-     : m_app(app)
-@@ -95,6 +98,13 @@ void Application::exportObjects()
+@@ -95,6 +96,7 @@ void Application::exportObjects()
      m_fileManager->addMethod("openFiles", [this](const std::vector<std::string>& paths) { openFiles(paths); });
      m_fileManager->addMethod("moveToTrash", [this](const std::vector<std::string>& paths) { moveToTrash(paths); });
      m_fileManager->addMethod("emptyTrash", [this] { emptyTrash(); });
-+    // For the dock: the compositor decodes no files itself, only what is in
-+    // the thumbnail cache.
-+    m_fileManager->addMethod("makeThumbnail", "s", "b", [](base::dbus::MethodCall& call) {
-+        std::string path;
-+        call.read(path);
-+        thumbnails::make(path, kDockThumbnailSize, [call](bool made) mutable { call.reply(made); });
-+    });
++    thumbnails::serve(*m_fileManager);
      m_fileManager->publish();
  
      m_freedesktop = std::make_unique<base::dbus::Object>(m_bus, "/org/freedesktop/FileManager1",
 diff --git a/src/core/thumbnails.cpp b/src/core/thumbnails.cpp
-index e17a089..6dc2d9b 100644
+index e17a089..a64d16f 100644
 --- a/src/core/thumbnails.cpp
 +++ b/src/core/thumbnails.cpp
-@@ -4,6 +4,7 @@
+@@ -4,15 +4,20 @@
  #include "core/thumbnails.h"
  
  #include "base/event_loop.h"
@@ -52,7 +37,11 @@ index e17a089..6dc2d9b 100644
  #include "base/paths.h"
  #include "base/thread_pool.h"
  
-@@ -13,6 +14,8 @@
+ #include "cutefish/files/thumbnails/thumbnail_cache.h"
++#include "ui/image_info.h"
+ 
+ #include <deque>
++#include <exception>
  #include <map>
  #include <tuple>
  
@@ -61,58 +50,213 @@ index e17a089..6dc2d9b 100644
  namespace fm::thumbnails {
  
  bool canThumbnail(const std::string& mimeType)
-@@ -162,4 +165,15 @@ base::Subscription load(const std::string& path, int64_t modified, int width, in
+@@ -55,6 +60,11 @@ struct Cache
+ static constexpr size_t kCacheBytes = 50 * 1024 * 1024;
+ static constexpr size_t kCacheSize = 200;
+ static constexpr int kWorkers = 2;
++static constexpr int64_t kLargestFile = 64 * 1024 * 1024;
++static constexpr int64_t kMostPixels = 100 * 1000 * 1000;
++static constexpr size_t kMostCalls = 32;
++// The first of the cache's sizes that is large enough for a dock at twice the scale.
++static constexpr int kServedSize = 256;
+ 
+ static Cache& cache()
+ {
+@@ -162,4 +172,68 @@ base::Subscription load(const std::string& path, int64_t modified, int width, in
      return request->second.connect(std::move(done));
  }
  
-+void make(const std::string& path, int size, std::function<void(bool)> done)
++namespace {
++
++struct Maker
 +{
-+    pool().post([path, size, done = std::move(done), loop = base::EventLoop::current()->handle()] {
-+        struct stat file;
-+        const bool made = !isOnMount(path) && ::stat(path.c_str(), &file) == 0 && S_ISREG(file.st_mode)
-+                && canThumbnail(base::mime::typeForFile(path))
-+                && !files::ThumbnailCache::self()->requestThumbnail(path, base::Size(size, size)).path.empty();
-+        loop.post([done, made] { done(made); });
++    // Away from those the windows wait for.
++    base::ThreadPool worker {1};
++    std::map<uint64_t, base::dbus::MethodCall> calls;
++    uint64_t next = 0;
++};
++
++} // namespace
++
++static Maker& maker()
++{
++    static Maker instance;
++    return instance;
++}
++
++// On a worker. A thumbnailer has a process of its own; what is decoded in this
++// one has a limit, as nobody has asked to see the file.
++static bool makeForCache(const std::string& path)
++{
++    struct stat file;
++    if (isOnMount(path) || ::stat(path.c_str(), &file) != 0 || !S_ISREG(file.st_mode))
++        return false;
++    const std::string type = base::mime::typeForFile(path);
++    if (!canThumbnail(type))
++        return false;
++    if (type.starts_with("image/") || type.starts_with("font/")) {
++        const ui::ImageInfo info = ui::readImageInfo(path, type);
++        if (file.st_size > kLargestFile
++            || (info.readable && !info.vector
++                && (info.width <= 0 || int64_t(info.width) * info.height > kMostPixels)))
++            return false;
++    }
++    const base::Size size(kServedSize, kServedSize);
++    return !files::ThumbnailCache::self()->requestThumbnail(path, size).path.empty();
++}
++
++void serve(base::dbus::Object& object)
++{
++    object.addMethod("makeThumbnail", "s", "b", [](base::dbus::MethodCall& call) {
++        Maker& m = maker();
++        if (m.calls.size() >= kMostCalls) {
++            call.replyError("org.cutefish.FileManager.Error.Busy", "Too many thumbnails are waited for");
++            return;
++        }
++        std::string path;
++        call.read(path);
++        // The call stays on this thread; the bus's messages belong to it.
++        const uint64_t id = ++m.next;
++        m.calls.emplace(id, call);
++        m.worker.post([path, id, loop = base::EventLoop::current()->handle()] {
++            bool made = false;
++            try {
++                made = makeForCache(path);
++            } catch (const std::exception&) {
++                // Such as one too large for the memory.
++            }
++            loop.post([id, made] { maker().calls.extract(id).mapped().reply(made); });
++        });
 +    });
 +}
 +
  } // namespace fm::thumbnails
 diff --git a/src/core/thumbnails.h b/src/core/thumbnails.h
-index 721a524..781f5eb 100644
+index 721a524..30c1a3a 100644
 --- a/src/core/thumbnails.h
 +++ b/src/core/thumbnails.h
-@@ -28,5 +28,8 @@ ui::Bitmap cached(const std::string& path, int64_t modified, int width, int heig
+@@ -5,6 +5,7 @@
+ 
+ #include "core/common.h"
+ 
++#include "base/dbus.h"
+ #include "base/signal.h"
+ #include "ui/bitmap.h"
+ 
+@@ -28,5 +29,9 @@ ui::Bitmap cached(const std::string& path, int64_t modified, int width, int heig
  // Disconnecting the last viewer drops a request that has not started.
  base::Subscription load(const std::string& path, int64_t modified, int width, int height,
                          std::function<void(const ui::Bitmap& image)> done);
-+// Makes a file's thumbnail for the disk cache alone, for a box of `size`
-+// device pixels; `done` is called here with whether the cache has it.
-+void make(const std::string& path, int size, std::function<void(bool made)> done);
++// Adds makeThumbnail(path), for the dock: the compositor decodes no files
++// itself, only what is in the disk cache. It makes the entry and answers
++// whether there is one, or with an error when too many wait already.
++void serve(base::dbus::Object& object);
  
  } // namespace fm::thumbnails
 diff --git a/tests/foldermodel_test.cpp b/tests/foldermodel_test.cpp
-index 753f212..bcb9986 100644
+index 753f212..1e4ed9d 100644
 --- a/tests/foldermodel_test.cpp
 +++ b/tests/foldermodel_test.cpp
-@@ -98,6 +98,23 @@ TEST_F(ThumbnailQueueTest, DropsRecycledRowsAndKeepsOtherViewers)
+@@ -14,6 +14,7 @@
+ #include "ops/operations.h"
+ 
+ #include "base/dbus.h"
++#include "base/file.h"
+ #include "base/process.h"
+ #include "base/url.h"
+ #include "cutefish/files/thumbnails/thumbnail_cache.h"
+@@ -98,6 +99,96 @@ TEST_F(ThumbnailQueueTest, DropsRecycledRowsAndKeepsOtherViewers)
      EXPECT_FALSE(files::ThumbnailCache::self()->hasCachedThumbnail(skipped, {64, 64}));
  }
  
-+TEST_F(ThumbnailQueueTest, MakesOneForTheCacheAlone)
++// Asked for over the bus, by another connection as the dock's.
++class ThumbnailServiceTest : public ThumbnailQueueTest
++{
++protected:
++    static constexpr const char* kService = "org.cutefish.FileManager.Test";
++
++    void SetUp() override
++    {
++        ThumbnailQueueTest::SetUp();
++        fm::thumbnails::serve(object);
++        ASSERT_TRUE(object.publish());
++        ASSERT_TRUE(service->requestName(kService));
++    }
++
++    void TearDown() override
++    {
++        calls.clear();
++        ThumbnailQueueTest::TearDown();
++    }
++
++    void ask(const std::string& path)
++    {
++        calls.push_back(proxy.callAsync(
++                "makeThumbnail", [this](const base::dbus::Reply& reply) { replies.push_back(reply); }, path));
++    }
++
++    std::string answer(const std::string& path)
++    {
++        replies.clear();
++        ask(path);
++        if (!runUntil(loop(), [&] { return !replies.empty(); }))
++            return "none";
++        return replies[0].isError() ? replies[0].error().name : replies[0].value<bool>().value_or(false) ? "made" : "no";
++    }
++
++    using Connection = base::dbus::Connection;
++    std::unique_ptr<Connection> service = Connection::open(Connection::Bus::Session, &loop());
++    base::dbus::Object object {service.get(), "/FileManager", "org.cutefish.FileManager"};
++    std::unique_ptr<Connection> connection = Connection::open(Connection::Bus::Session, &loop());
++    base::dbus::Proxy proxy {connection.get(), kService, "/FileManager", "org.cutefish.FileManager"};
++    std::vector<base::dbus::PendingCall> calls;
++    std::vector<base::dbus::Reply> replies;
++};
++
++TEST_F(ThumbnailServiceTest, MakesOneForTheCache)
 +{
 +    const std::string path = directory.filePath("sample.png");
 +    const std::string text = directory.filePath("text.txt");
 +    ASSERT_TRUE(writeFile(text, "no picture"));
-+    const std::string folder = directory.filePath("folder.png");
-+    std::filesystem::create_directory(folder);
-+    std::vector<bool> made;
-+    for (const std::string& file : {path, text, folder, directory.filePath("gone.png")}) {
-+        const size_t before = made.size();
-+        fm::thumbnails::make(file, 256, [&](bool ok) { made.push_back(ok); });
-+        ASSERT_TRUE(runUntil(loop(), [&] { return made.size() > before; })) << file;
-+    }
-+    EXPECT_EQ((std::vector<bool> {true, false, false, false}), made);
++    std::filesystem::create_directory(directory.filePath("folder.png"));
++    EXPECT_EQ("made", answer(path));
 +    EXPECT_TRUE(files::ThumbnailCache::self()->hasCachedThumbnail(path, {256, 256}));
++    EXPECT_EQ("no", answer(text));
++    EXPECT_EQ("no", answer(directory.filePath("folder.png")));
++    EXPECT_EQ("no", answer(directory.filePath("gone.png")));
++}
++
++TEST_F(ThumbnailServiceTest, LeavesWhatIsTooLarge)
++{
++    const std::string file = directory.filePath("large.png");
++    std::filesystem::copy_file(directory.filePath("sample.png"), file);
++    std::filesystem::resize_file(file, 64 * 1024 * 1024 + 1);
++    EXPECT_EQ("no", answer(file));
++    EXPECT_FALSE(files::ThumbnailCache::self()->hasCachedThumbnail(file, {256, 256}));
++
++    // A small file of 65535 x 65535 pixels.
++    std::string png = *base::file::read(directory.filePath("sample.png"));
++    png.replace(16, 8, std::string("\0\0\xff\xff\0\0\xff\xff", 8));
++    const std::string bomb = directory.filePath("bomb.png");
++    ASSERT_TRUE(writeFile(bomb, png));
++    EXPECT_EQ("no", answer(bomb));
++}
++
++TEST_F(ThumbnailServiceTest, AFloodIsTurnedAwayAndTheRestAnswered)
++{
++    for (int i = 0; i < 200; ++i) {
++        const std::string file = directory.filePath(std::to_string(i) + ".png");
++        std::filesystem::copy_file(directory.filePath("sample.png"), file);
++        ask(file);
++    }
++    ASSERT_TRUE(runUntil(loop(), [&] { return replies.size() == 200; }));
++    const auto made = std::count_if(replies.begin(), replies.end(),
++                                    [](const base::dbus::Reply& reply) { return reply.value<bool>().value_or(false); });
++    const auto busy = std::count_if(replies.begin(), replies.end(), [](const base::dbus::Reply& reply) {
++        return reply.error().name == "org.cutefish.FileManager.Error.Busy";
++    });
++    EXPECT_GE(made, 32);
++    EXPECT_EQ(200, made + busy);
 +}
 +
  TEST_F(ThumbnailQueueTest, LargeThumbnailsAreEvictedByBytes)
