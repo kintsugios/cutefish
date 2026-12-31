@@ -1,0 +1,458 @@
+diff --git a/po/de.po b/po/de.po
+index 920fa12..8055484 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -3217,3 +3217,33 @@ msgstr "Zum vorherigen Fenster der Anwendung wechseln"
+ #: src/pages/shortcuts/shortcutsmodel.cpp
+ msgid "Force quit applications"
+ msgstr "Programme sofort beenden"
++
++msgid "Disk encryption"
++msgstr "Laufwerksverschlüsselung"
++
++msgid "Encrypt the disk"
++msgstr "Laufwerk verschlüsseln"
++
++msgid "Recovery key"
++msgstr "Wiederherstellungsschlüssel"
++
++msgid "Create New Key…"
++msgstr "Neu erstellen …"
++
++msgid "One moment…"
++msgstr "Einen Moment …"
++
++msgid "When the computer starts, you choose your account and type its password. That unlocks the disk and logs you in."
++msgstr "Beim Start des Computers wählen Sie Ihren Account und geben sein Passwort ein. Das entsperrt das Laufwerk und meldet Sie an."
++
++msgid "The disk opens by itself when the computer starts: anyone who has the computer can read your files."
++msgstr "Das Laufwerk öffnet sich beim Start von selbst: Wer den Computer in die Hände bekommt, kann Ihre Dateien lesen."
++
++msgid "This could not be changed. Log out, log in with your password, and try again."
++msgstr "Das konnte nicht geändert werden. Melden Sie sich ab, mit Ihrem Passwort wieder an und versuchen Sie es noch einmal."
++
++msgid "Your Recovery Key"
++msgstr "Ihr Wiederherstellungsschlüssel"
++
++msgid "Write it down and keep it in a safe place, not on this computer. If you forget your password, it is the only way to your files. Earlier recovery keys are no longer valid."
++msgstr "Schreiben Sie ihn auf und bewahren Sie ihn an einem sicheren Ort auf, nicht auf diesem Computer. Wenn Sie Ihr Passwort vergessen, kommen Sie nur damit an Ihre Dateien. Frühere Wiederherstellungsschlüssel gelten nicht mehr."
+diff --git a/src/pages/accounts/accountspage.cpp b/src/pages/accounts/accountspage.cpp
+index b98872f..3a40aa4 100644
+--- a/src/pages/accounts/accountspage.cpp
++++ b/src/pages/accounts/accountspage.cpp
+@@ -112,6 +112,7 @@ private:
+                 settingsWindow(), account->userName(), own ? std::make_unique<PasswordChanger>() : nullptr);
+         m_changePassword->onPasswordSubmitted = [account](const std::string& password) {
+             account->setPassword(cryptPassword(password));
++            sharePasswordWithDisk(account->userName(), password);
+         };
+         m_changePassword->onClosed = [this] { disposeDialog(m_changePassword); };
+         m_changePassword->show();
+diff --git a/src/pages/accounts/password.cpp b/src/pages/accounts/password.cpp
+index 2a6fa05..b6116ad 100644
+--- a/src/pages/accounts/password.cpp
++++ b/src/pages/accounts/password.cpp
+@@ -4,7 +4,13 @@
+ #include "pages/accounts/password.h"
+ 
+ #include <crypt.h>
++#include <cstdlib>
++#include <memory>
+ #include <random>
++#include <unistd.h>
++#include <vector>
++
++#include "base/process.h"
+ 
+ namespace settings {
+ 
+@@ -23,4 +29,22 @@ std::string cryptPassword(const std::string& password)
+     return hashed ? std::string(hashed) : std::string();
+ }
+ 
++void sharePasswordWithDisk(const std::string& userName, const std::string& password)
++{
++    using cutefish::base::Process;
++    // Never destroyed: that would end one that still runs when the settings close.
++    static auto& running = *new std::vector<std::unique_ptr<Process>>;
++    std::erase_if(running, [](const auto& process) { return !process->isRunning(); });
++
++    // For tests, called without pkexec
++    const char* direct = std::getenv("KINTSUGIOS_ENCRYPTION");
++    const std::string tool = direct ? direct : "/usr/sbin/kintsugios-encryption";
++    if (access(tool.c_str(), X_OK) != 0)
++        return;
++    auto process = std::make_unique<Process>();
++    process->setStandardInput(password);
++    if (direct ? process->start(tool, {"sync", userName}) : process->start("pkexec", {tool, "sync", userName}))
++        running.push_back(std::move(process));
++}
++
+ } // namespace settings
+diff --git a/src/pages/accounts/password.h b/src/pages/accounts/password.h
+index fd5855c..eaa91c7 100644
+--- a/src/pages/accounts/password.h
++++ b/src/pages/accounts/password.h
+@@ -10,4 +10,9 @@ namespace settings {
+ // The password as AccountsService takes it: SHA-512 crypt(3) with a fresh salt.
+ std::string cryptPassword(const std::string& password);
+ 
++// An encrypted disk is to know the password too, before the account's first
++// login: the package kintsugios-encryption sees to it, in the background,
++// once the service has set the password. Without the package nothing happens.
++void sharePasswordWithDisk(const std::string& userName, const std::string& password);
++
+ } // namespace settings
+diff --git a/src/pages/accounts/userdialogs.cpp b/src/pages/accounts/userdialogs.cpp
+index c138ad2..a58324e 100644
+--- a/src/pages/accounts/userdialogs.cpp
++++ b/src/pages/accounts/userdialogs.cpp
+@@ -209,6 +209,8 @@ void AddUserDialog::add()
+                              account->setPasswordMode(accounts::UserAccount::RegularPassword);
+                              account->setIconFileName(accounts::randomPresetPicture());
+                              account->setPassword(cryptPassword(password));
++                             // The new account does not know its own name yet
++                             sharePasswordWithDisk(m_name->text(), password);
+                              close();
+                          });
+ }
+diff --git a/src/pages/privacy/diskencryption.cpp b/src/pages/privacy/diskencryption.cpp
+new file mode 100644
+index 0000000..9fcbf3a
+--- /dev/null
++++ b/src/pages/privacy/diskencryption.cpp
+@@ -0,0 +1,142 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "pages/privacy/diskencryption.h"
++
++#include <cstdlib>
++#include <utility>
++
++#include "base/i18n.h"
++#include "base/strings.h"
++#include "ui/button.h"
++#include "ui/cell_layout.h"
++#include "ui/color_provider.h"
++#include "ui/dialog_window.h"
++#include "ui/label.h"
++#include "ui/switch.h"
++#include "widgets/card.h"
++#include "widgets/formdialog.h"
++#include "widgets/listrow.h"
++#include "window/settingswindow.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using cutefish::i18n::tr;
++
++namespace settings {
++
++static constexpr double kKeyDialogWidth = 420;
++// pkexec's own exit codes: not allowed, and the question for it dismissed.
++static constexpr int kNotAuthorized = 127;
++static constexpr int kDismissed = 126;
++
++static const char* tool()
++{
++    // For tests, called without pkexec
++    const char* program = std::getenv("KINTSUGIOS_ENCRYPTION");
++    return program ? program : "/usr/sbin/kintsugios-encryption";
++}
++
++DiskEncryption::DiskEncryption(SettingsWindow& window)
++    : Section(tr("Disk encryption"))
++    , m_window(window)
++{
++    Card* card = addChild<Card>(Card::Style::List);
++    card->setName("encryption:card");
++    m_switch = card->addChild<SwitchRow>(tr("Encrypt the disk"));
++    m_switch->control()->setName("encryption:switch");
++    m_switch->onToggled = [this](bool on) { change(on ? "on" : "off"); };
++    m_recovery = card->addChild<ListRow>(tr("Recovery key"));
++    m_recovery->setInteractive(false);
++    Button* renew = m_recovery->addContent<Button>(tr("Create New Key…"));
++    renew->setName("encryption:recovery");
++    renew->onClicked = [this] { change("recovery"); };
++    m_note = addChild<Footnote>();
++    m_problem = addChild<Footnote>();
++    m_problem->setName("encryption:problem");
++    m_problem->setColor(accent::red);
++    m_problem->setVisible(false);
++    setVisible(false);
++    reload();
++}
++
++DiskEncryption::~DiskEncryption() = default;
++
++void DiskEncryption::run(const std::string& command, std::function<void(bool, const std::string&)> done)
++{
++    m_process.onFinished = [this, done = std::move(done)](int exitCode, bool crashed) {
++        const bool dismissed = exitCode == kDismissed || exitCode == kNotAuthorized;
++        m_problem->setVisible(crashed || (exitCode != 0 && !dismissed));
++        done(exitCode == 0 && !crashed, m_process.standardOutput());
++    };
++    const bool direct = std::getenv("KINTSUGIOS_ENCRYPTION");
++    const bool started = direct ? m_process.start(tool(), {command}) : m_process.start("pkexec", {tool(), command});
++    if (!started)
++        m_process.onFinished(-1, true);
++}
++
++void DiskEncryption::reload()
++{
++    run("status", [this](bool done, const std::string& output) {
++        const auto says = [&output](const char* text) { return output.find(text) != std::string::npos; };
++        m_available = done && says("\"ready\": true");
++        m_on = says("\"on\": true");
++        // Not installed is not a problem
++        m_problem->setVisible(false);
++        update();
++    });
++}
++
++void DiskEncryption::update()
++{
++    setVisible(m_available);
++    m_switch->setChecked(m_on);
++    m_switch->control()->setEnabled(!m_busy);
++    m_recovery->setVisible(m_on);
++    m_recovery->setEnabled(!m_busy);
++    m_note->setText(m_busy ? tr("One moment…")
++                    : m_on ? tr("When the computer starts, you choose your account and type its password. That unlocks "
++                                "the disk and logs you in.")
++                           : tr("The disk opens by itself when the computer starts: anyone who has the computer can "
++                                "read your files."));
++    m_problem->setText(tr("This could not be changed. Log out, log in with your password, and try again."));
++}
++
++void DiskEncryption::change(const std::string& command)
++{
++    if (m_busy)
++        return;
++    m_busy = true;
++    update();
++    run(command, [this, command](bool done, const std::string& output) {
++        m_busy = false;
++        if (done && command != "recovery")
++            m_on = command == "on";
++        update();
++        const std::string key(base::strings::trimmed(output));
++        if (done && command != "off" && !key.empty())
++            showKey(key);
++    });
++}
++
++void DiskEncryption::showKey(const std::string& key)
++{
++    disposeDialog(m_dialog);
++    m_dialog = std::make_unique<FormDialog>(m_window, tr("Your Recovery Key"), kKeyDialogWidth);
++    Card* card = m_dialog->content()->addChild<Card>();
++    card->setLayoutHints({.fillWidth = true});
++    Label* label = card->addChild<Label>(key);
++    label->setName("encryption:key");
++    label->setFontSize(17);
++    label->setTextAlignment(Label::TextAlignment::Center);
++    label->setLayoutHints({.fillWidth = true});
++    m_dialog->content()->addChild<Footnote>(
++            tr("Write it down and keep it in a safe place, not on this computer. If you forget your password, it is the "
++               "only way to your files. Earlier recovery keys are no longer valid."));
++    DialogButton* done = m_dialog->addButtonRow()->addChild<DialogButton>(tr("Done"), true);
++    done->setName("encryption:done");
++    done->onClicked = [this] { m_dialog->close(); };
++    m_dialog->onClosed = [this] { disposeDialog(m_dialog); };
++    m_dialog->show();
++}
++
++} // namespace settings
+diff --git a/src/pages/privacy/diskencryption.h b/src/pages/privacy/diskencryption.h
+new file mode 100644
+index 0000000..acab4fc
+--- /dev/null
++++ b/src/pages/privacy/diskencryption.h
+@@ -0,0 +1,48 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <functional>
++#include <memory>
++#include <string>
++
++#include "base/process.h"
++#include "widgets/sections.h"
++
++namespace settings {
++
++class Card;
++class FormDialog;
++class ListRow;
++class SettingsWindow;
++class SwitchRow;
++
++// Whether the password of an account unlocks the disk when the computer
++// starts, and the recovery key. The package kintsugios-encryption does it, as
++// root; without it or on an unencrypted disk the section is not there.
++class DiskEncryption : public Section
++{
++public:
++    explicit DiskEncryption(SettingsWindow& window);
++    ~DiskEncryption() override;
++
++private:
++    void run(const std::string& command, std::function<void(bool done, const std::string& output)> done);
++    void reload();
++    void update();
++    void change(const std::string& command);
++    void showKey(const std::string& key);
++
++    SettingsWindow& m_window;
++    cutefish::base::Process m_process;
++    std::unique_ptr<FormDialog> m_dialog;
++    SwitchRow* m_switch;
++    ListRow* m_recovery;
++    Footnote* m_note;
++    Footnote* m_problem;
++    bool m_available = false;
++    bool m_on = false;
++    bool m_busy = false;
++};
++
++} // namespace settings
+diff --git a/src/pages/privacy/privacypage.cpp b/src/pages/privacy/privacypage.cpp
+index 76b17b4..731cae8 100644
+--- a/src/pages/privacy/privacypage.cpp
++++ b/src/pages/privacy/privacypage.cpp
+@@ -12,6 +12,7 @@
+ #include "base/i18n.h"
+ #include "base/signal.h"
+ #include "pages/privacy/deviceaccess.h"
++#include "pages/privacy/diskencryption.h"
+ #include "ui/button.h"
+ #include "ui/cell_layout.h"
+ #include "ui/icon.h"
+@@ -159,6 +160,7 @@ public:
+         : Page(window, tr("Privacy"))
+     {
+         content()->addChild<DeviceAccess>(dbus::Connection::system());
++        content()->addChild<DiskEncryption>(window);
+ 
+         Section* section = content()->addChild<Section>(tr("Computer control"));
+         m_unavailable = section->addChild<NoteCard>(
+diff --git a/src/window/pagelist.cpp b/src/window/pagelist.cpp
+index a51e242..c44c229 100644
+--- a/src/window/pagelist.cpp
++++ b/src/window/pagelist.cpp
+@@ -67,7 +67,8 @@ static std::vector<PageInfo> makePages()
+          .keywords = trNoop("audio, volume, speakers, headphones, microphone, input, output")});
+     add({.id = "privacy", .name = "privacy", .title = trNoop("Privacy"), .icon = "lock",
+          .iconColor = Color::rgb(0x418CFF), .group = 4,
+-         .keywords = trNoop("computer control, agents, allowed apps, permissions, device access, camera, microphone")});
++         .keywords = trNoop("computer control, agents, allowed apps, permissions, device access, camera, microphone, "
++                            "disk encryption, FileVault, recovery key")});
+     add({.id = "power", .name = "power", .title = trNoop("Power"), .icon = "power.svg",
+          .iconColor = Color::rgb(0xFE8433), .group = 4,
+          .keywords = trNoop("energy, performance, power saving, sleep, turn off display")});
+diff --git a/tests/scenarios/privacy_encryption_test.cpp b/tests/scenarios/privacy_encryption_test.cpp
+new file mode 100644
+index 0000000..9daf694
+--- /dev/null
++++ b/tests/scenarios/privacy_encryption_test.cpp
+@@ -0,0 +1,98 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <gtest/gtest.h>
++
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++
++#include "pages/accounts/password.h"
++#include "scenario.h"
++#include "ui/switch.h"
++
++using namespace cutefish::ui;
++
++namespace {
++
++// Stands in for kintsugios-encryption: the state is a file next to it.
++struct EncryptionTest : ::testing::Test
++{
++    void SetUp() override
++    {
++        std::filesystem::create_directories(directory);
++        std::ofstream(tool) << "#!/bin/sh\nstate=\"" << directory << "/state\"\ncase $1 in\n"
++                               "status) printf '{\"encrypted\": true, \"ready\": true, \"on\": %s}' \"$(cat \"$state\")\" ;;\n"
++                               "on) [ ! -e \"$state.deny\" ] || exit 126; echo true >\"$state\"; echo ABCD-EFGH-JKMN-PQRS-TVWX-2345 ;;\n"
++                               "sync) printf '%s ' \"$2\" >\"$state.sync\"; cat >>\"$state.sync\"; echo >>\"$state.sync\" ;;\n"
++                               "off) echo false >\"$state\" ;;\nrecovery) echo 2345-EFGH-JKMN-PQRS-TVWX-ABCD ;;\nesac\n";
++        std::filesystem::permissions(tool, std::filesystem::perms::owner_all);
++        setState("false");
++        setenv("KINTSUGIOS_ENCRYPTION", tool.c_str(), 1);
++    }
++
++    void TearDown() override
++    {
++        unsetenv("KINTSUGIOS_ENCRYPTION");
++        std::filesystem::remove_all(directory);
++    }
++
++    void setState(const std::string& on) { std::ofstream(directory + "/state") << on; }
++
++    const std::string directory = ::testing::TempDir() + "encryption";
++    const std::string tool = directory + "/tool";
++};
++
++} // namespace
++
++TEST_F(EncryptionTest, SwitchedOnItShowsTheRecoveryKey)
++{
++    Scenario scenario("privacy");
++    TestDriver& driver = scenario.driver;
++    ASSERT_TRUE(TestDriver::waitFor([&] { return driver.shows("encryption:switch"); }));
++    const auto* toggle = driver.find<Switch>("encryption:switch");
++    EXPECT_FALSE(toggle->isChecked());
++    EXPECT_FALSE(driver.shows("encryption:recovery"));
++
++    std::ofstream(directory + "/state.deny") << "x";
++    driver.click("encryption:switch");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return !toggle->isChecked() && toggle->isEnabled(); }));
++    EXPECT_FALSE(driver.shows("encryption:problem"));
++    std::filesystem::remove(directory + "/state.deny");
++
++    driver.click("encryption:switch");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return driver.shows("encryption:recovery") && toggle->isEnabled(); }));
++    EXPECT_TRUE(toggle->isChecked());
++    const auto dialog = scenario.dialog();
++    ASSERT_NE(dialog, nullptr);
++    EXPECT_TRUE(dialog->showsText("ABCD-EFGH-JKMN-PQRS-TVWX-2345"));
++    if (const char* shots = std::getenv("ENCRYPTION_SHOTS")) {
++        scenario.settingsWindow().window().grab().savePng(std::string(shots) + "/encryption.png");
++        driver.dialog()->grab().savePng(std::string(shots) + "/key.png");
++    }
++    dialog->click("encryption:done");
++    EXPECT_TRUE(TestDriver::waitFor([&] { return !driver.dialog(); }));
++
++    driver.click("encryption:switch");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return toggle->isEnabled() && !driver.shows("encryption:recovery"); }));
++    EXPECT_FALSE(toggle->isChecked());
++    EXPECT_FALSE(driver.dialog());
++}
++
++TEST_F(EncryptionTest, TheDiskLearnsThePasswordOfAnotherAccount)
++{
++    Scenario scenario("privacy");
++    settings::sharePasswordWithDisk("ada", "new pass-1");
++    std::string told;
++    EXPECT_TRUE(TestDriver::waitFor([&] {
++        std::ifstream file(directory + "/state.sync");
++        return std::getline(file, told) && !file.eof();
++    }));
++    EXPECT_EQ(told, "ada new pass-1");
++}
++
++TEST_F(EncryptionTest, NoSectionWithoutTheTool)
++{
++    setenv("KINTSUGIOS_ENCRYPTION", "/nowhere", 1);
++    Scenario scenario("privacy");
++    EXPECT_FALSE(TestDriver::waitFor([&] { return scenario.driver.shows("encryption:switch"); }));
++}

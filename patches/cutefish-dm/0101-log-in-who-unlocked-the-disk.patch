@@ -1,0 +1,223 @@
+diff --git a/daemon/config.h b/daemon/config.h
+index 698cb1b..6772473 100644
+--- a/daemon/config.h
++++ b/daemon/config.h
+@@ -22,6 +22,9 @@ struct Config {
+     // The automatic login again whenever its session ends, rather than the
+     // login screen; for the live medium, whose user knows no password.
+     bool autologinRelogin = false;
++    // Who unlocked the encrypted disk when the computer started, and with which
++    // password: two lines, root's alone. Logged in with it, once.
++    std::string diskLoginPath = "/run/kintsugios-encryption/login";
+     std::string statePath = "/var/lib/cutefish-dm/state.conf";
+     std::string backgroundDirectory = "/var/lib/cutefish-dm/backgrounds";
+     std::string runtimeDirectory = "/run/cutefish-dm";
+diff --git a/daemon/daemon.cpp b/daemon/daemon.cpp
+index 28a4335..f500e61 100644
+--- a/daemon/daemon.cpp
++++ b/daemon/daemon.cpp
+@@ -4,6 +4,7 @@
+ #include <fcntl.h>
+ #include <filesystem>
+ #include <pwd.h>
++#include <sys/stat.h>
+ #include <unistd.h>
+ 
+ #include "base/event_loop.h"
+@@ -163,7 +164,7 @@ bool Daemon::start()
+ 
+     // A run that ended mid-login may have left it in KD_GRAPHICS with nobody on it.
+     restoreTextMode(m_config.sessionVt);
+-    if (!autologin())
++    if (!diskLogin() && !autologin())
+         startGreeter();
+     return true;
+ }
+@@ -185,8 +186,49 @@ bool Daemon::autologin()
+ 
+ bool Daemon::startAutologin()
+ {
+-    const std::string &id = m_config.autologinSession.empty() ? m_config.defaultSession : m_config.autologinSession;
+-    const auto entry = findSession(m_config.sessionDirectories, id);
++    return startSessionOf(m_config.autologinUser, m_config.autologinSession, true, nullptr);
++}
++
++bool Daemon::diskLogin()
++{
++    const std::string &path = m_config.diskLoginPath;
++    const int fd = open(path.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
++    if (fd < 0)
++        return false;
++
++    struct stat info = {};
++    std::string text(4096, '\0');
++    ssize_t size = 0;
++    if (fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_uid == geteuid() && !(info.st_mode & 077))
++        size = read(fd, text.data(), text.size());
++    // Read once: neither a restarted daemon nor anyone else finds it again.
++    if (ftruncate(fd, 0) != 0 || unlink(path.c_str()) != 0)
++        CF_WARNING(base::LogCategory::defaultCategory()) << "Cannot remove" << path;
++    close(fd);
++    text.resize(size_t(std::max<ssize_t>(size, 0)));
++
++    const size_t end = text.find('\n');
++    if (end == std::string::npos || end == 0 || end + 1 == text.size()) {
++        wipe(text);
++        return false;
++    }
++    const std::string user = text.substr(0, end);
++    auto password = std::make_shared<std::string>(text.substr(end + 1));
++    wipe(text);
++    return startSessionOf(user, m_state.session(user), false, std::move(password));
++}
++
++bool Daemon::startSessionOf(const std::string &user, const std::string &session, bool automatic,
++                            std::shared_ptr<std::string> password)
++{
++    auto entry = findSession(m_config.sessionDirectories, session.empty() ? m_config.defaultSession : session);
++    // The session of the last login may be uninstalled by now.
++    const bool fallBack = !entry && !automatic && !session.empty();
++    if (fallBack)
++        entry = findSession(m_config.sessionDirectories, m_config.defaultSession);
++    const std::string id = session.empty() || fallBack ? m_config.defaultSession : session;
++    if (!entry && password)
++        wipe(*password);
+     if (!entry) {
+         CF_WARNING(base::LogCategory::defaultCategory()) << "No session" << id << "to log in to automatically";
+         return false;
+@@ -196,10 +238,21 @@ bool Daemon::startAutologin()
+     start.command = {DM_SESSION_WRAPPER};
+     start.command.insert(start.command.end(), entry->exec.begin(), entry->exec.end());
+     start.environment = sessionEnvironment(*entry, m_config.sessionVt);
+-    start.autologin = true;
++    start.autologin = automatic;
+ 
+     m_login = std::make_unique<HelperProcess>();
+     auto *login = m_login.get();
++    if (password) {
++        login->onQuestion = [login, password](const std::string &style, const std::string &) {
++            // The password once; what else PAM asks needs the login screen.
++            if (style != "secret") {
++                login->answer(style == "visible" ? Json("") : Json());
++                return;
++            }
++            login->answer(Json(*password));
++            wipe(*password);
++        };
++    }
+     login->onAuthenticated = [this, id, start = std::move(start)] {
+         m_state.remember(m_login->user(), id);
+         launchSession(start);
+@@ -218,7 +271,7 @@ bool Daemon::startAutologin()
+         }
+     };
+ 
+-    login->login(m_config.sessionService, m_config.autologinUser, false, m_config.sessionVt);
++    login->login(m_config.sessionService, user, password != nullptr, m_config.sessionVt);
+     return true;
+ }
+ 
+diff --git a/daemon/daemon.h b/daemon/daemon.h
+index d3db702..b91f864 100644
+--- a/daemon/daemon.h
++++ b/daemon/daemon.h
+@@ -57,6 +57,12 @@ private:
+     bool autologin();
+     // The same without the once-per-boot check.
+     bool startAutologin();
++    // Logs in whoever unlocked the disk at boot, with the password given there;
++    // false when nobody did.
++    bool diskLogin();
++    // Starts `user`'s session without the login screen, which comes when it fails.
++    bool startSessionOf(const std::string &user, const std::string &session, bool automatic,
++                        std::shared_ptr<std::string> password);
+     void startGreeter();
+     void showGreeter();
+     void stopGreeter();
+diff --git a/daemon/state.cpp b/daemon/state.cpp
+index 710b4d5..28768c7 100644
+--- a/daemon/state.cpp
++++ b/daemon/state.cpp
+@@ -18,4 +18,9 @@ void State::remember(const std::string &user, const std::string &session)
+     settings.sync();
+ }
+ 
++std::string State::session(const std::string &user) const
++{
++    return cutefish::base::Settings(m_path).stringValue("Sessions/" + user);
++}
++
+ } // namespace dm
+diff --git a/daemon/state.h b/daemon/state.h
+index be33144..920f07e 100644
+--- a/daemon/state.h
++++ b/daemon/state.h
+@@ -12,6 +12,8 @@ public:
+     explicit State(std::string path);
+ 
+     void remember(const std::string &user, const std::string &session);
++    // The session of `user`'s last login; empty for a first one.
++    std::string session(const std::string &user) const;
+ 
+ private:
+     std::string m_path;
+diff --git a/tests/dm_test.cpp b/tests/dm_test.cpp
+index 9a1c371..80650e1 100644
+--- a/tests/dm_test.cpp
++++ b/tests/dm_test.cpp
+@@ -825,6 +825,55 @@ TEST_F(DaemonTest, AutologinStartsTheSessionOncePerBoot)
+     EXPECT_FALSE(loggedIn());
+ }
+ 
++// Whoever unlocked the disk at boot is logged in with the same password.
++class DiskLoginTest : public DaemonTest
++{
++protected:
++    void unlockedWith(const std::string &login, mode_t mode = 0600)
++    {
++        writeFile(directory.path() + "/cutefish-wayland.desktop", "[Desktop Entry]\nName=Cutefish\nExec=/bin/sh\n");
++        config.diskLoginPath = directory.path() + "/login";
++        writeFile(config.diskLoginPath, login);
++        chmod(config.diskLoginPath.c_str(), mode);
++        restart();
++    }
++
++    bool loggedIn()
++    {
++        return base::file::read(config.statePath).value_or("").find("alice=cutefish-wayland") != std::string::npos;
++    }
++};
++
++TEST_F(DiskLoginTest, LogsInWithThePasswordOnce)
++{
++    unlockedWith("alice\nright");
++    EXPECT_FALSE(std::filesystem::exists(config.diskLoginPath));
++    EXPECT_TRUE(runUntil([&] { return loggedIn(); }));
++}
++
++TEST_F(DiskLoginTest, AWrongPasswordLeavesTheLoginScreen)
++{
++    unlockedWith("alice\nwrong");
++    EXPECT_FALSE(std::filesystem::exists(config.diskLoginPath));
++    runFor(1s);
++    EXPECT_FALSE(loggedIn());
++}
++
++TEST_F(DiskLoginTest, AFileOthersCanReadIsRemovedUnused)
++{
++    unlockedWith("alice\nright", 0644);
++    EXPECT_FALSE(std::filesystem::exists(config.diskLoginPath));
++    runFor(1s);
++    EXPECT_FALSE(loggedIn());
++}
++
++TEST_F(DiskLoginTest, AnEmptyFileIsNoLogin)
++{
++    unlockedWith("");
++    runFor(1s);
++    EXPECT_FALSE(loggedIn());
++}
++
+ // An automatic login whose session ends by itself.
+ class AutologinTest : public DaemonTest
+ {
