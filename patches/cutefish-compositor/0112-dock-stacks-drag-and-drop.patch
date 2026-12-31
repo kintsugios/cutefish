@@ -4,10 +4,14 @@ Folders come to the dock, change places and leave it by dragging. Files dropped
 on one go into it by way of the file manager's service, and a notification tells
 what went wrong. Items can be dragged out of an open folder.
 
+The dock learns only after a moment what is dragged over it, and now tells the
+drag then: a pointer already at rest was refused until it moved once more. This
+also goes for files dropped on an application.
+
 Needs 0111-dock-stacks-fan-and-list.patch before it.
 
 diff --git a/po/de.po b/po/de.po
-index d243291..8091bcf 100644
+index 7a0101c..f5983ef 100644
 --- a/po/de.po
 +++ b/po/de.po
 @@ -934,6 +934,26 @@ msgstr "Im Dateimanager zeigen"
@@ -37,6 +41,20 @@ index d243291..8091bcf 100644
  #: src/shell/dock/stack_grid.cpp
  msgid "Open in File Manager"
  msgstr "Im Dateimanager öffnen"
+diff --git a/src/input/drag.h b/src/input/drag.h
+index ec22f39..34fb4e9 100644
+--- a/src/input/drag.h
++++ b/src/input/drag.h
+@@ -153,6 +153,9 @@ public:
+                        uint32_t actions);
+     std::shared_ptr<DragOffer> createOffer(bool legacy);
+     void motion(Timestamp timestamp, const base::PointF& location);
++    // Asks the target again where the pointer is, for one that has learnt more
++    // about what is dragged.
++    void renewAnswer() { motion(Timestamp {}, m_location); }
+     void button(Timestamp timestamp, uint32_t button, bool pressed);
+     bool key(uint32_t code, bool pressed);
+     void drop();
 diff --git a/src/shell/dock/dock_stacks.cpp b/src/shell/dock/dock_stacks.cpp
 index 2563446..cdbd2ef 100644
 --- a/src/shell/dock/dock_stacks.cpp
@@ -401,7 +419,7 @@ index 35687df..23c708d 100644
  };
  
 diff --git a/src/shell/dock/dock_window.h b/src/shell/dock/dock_window.h
-index f3e5f4a..6dd53dd 100644
+index f3e5f4a..01e22c1 100644
 --- a/src/shell/dock/dock_window.h
 +++ b/src/shell/dock/dock_window.h
 @@ -94,6 +94,7 @@ public:
@@ -436,7 +454,15 @@ index f3e5f4a..6dd53dd 100644
          // A slot held open for an icon the dock does not have yet.
          bool gap = false;
          DockIcon *hovered = nullptr;
-@@ -215,6 +220,11 @@ private:
+@@ -203,6 +208,7 @@ private:
+     void onDragEnded();
+     void finishIconDrag();
+     void dropEnter(ui::DropOffer *offer, const ui::PointF &position);
++    void renewDropAnswer();
+     uint32_t dropMove(const ui::PointF &position);
+     void dropLeave();
+     uint32_t dropAt(const ui::PointF &position);
+@@ -215,6 +221,11 @@ private:
      void anchorApplicationArea();
      void updateDropSlot();
      void updateDropGap();
@@ -448,7 +474,7 @@ index f3e5f4a..6dd53dd 100644
      void announceGeometry();
      DockIcon *iconAt(const ui::PointF &position) const;
      void reorderMinimized();
-@@ -227,6 +237,8 @@ private:
+@@ -227,6 +238,8 @@ private:
      void stackClicked(DockIcon *icon, uint32_t modifiers);
      void openStack(DockIcon *icon);
      void closeStack();
@@ -458,7 +484,7 @@ index f3e5f4a..6dd53dd 100644
      void openStackList(DockIcon *icon, bool waits);
      static void addStackListEntries(ui::Menu &menu, DockStacks &stacks, const std::shared_ptr<StackContents> &contents);
 diff --git a/src/shell/dock/dock_window_interaction.cpp b/src/shell/dock/dock_window_interaction.cpp
-index 55cb5fe..01c7e89 100644
+index 55cb5fe..7e1619d 100644
 --- a/src/shell/dock/dock_window_interaction.cpp
 +++ b/src/shell/dock/dock_window_interaction.cpp
 @@ -6,8 +6,11 @@
@@ -597,7 +623,15 @@ index 55cb5fe..01c7e89 100644
      const auto readId = [this, offer](const char *mime, bool desktop) {
          offer->read(mime, [this, alive = m_alive, generation = m_drop.generation, desktop](std::string data) {
              if (!*alive || generation != m_drop.generation)
-@@ -510,7 +535,7 @@ void DockWindow::dropEnter(ui::DropOffer *offer, const ui::PointF &position)
+@@ -501,6 +526,7 @@ void DockWindow::dropEnter(ui::DropOffer *offer, const ui::PointF &position)
+                 enterApplicationArea();
+                 updateDropSlot();
+                 updateDropGap();
++                renewDropAnswer();
+             }
+         });
+     };
+@@ -510,7 +536,7 @@ void DockWindow::dropEnter(ui::DropOffer *offer, const ui::PointF &position)
          readId(kApplicationMime, false);
      if (m_drop.desktop)
          readId(kDesktopMime, true);
@@ -606,7 +640,7 @@ index 55cb5fe..01c7e89 100644
          offer->read("text/uri-list", [this, alive = m_alive, generation = m_drop.generation](std::string data) {
              if (!*alive || generation != m_drop.generation)
                  return;
-@@ -525,17 +550,40 @@ void DockWindow::dropEnter(ui::DropOffer *offer, const ui::PointF &position)
+@@ -525,22 +551,51 @@ void DockWindow::dropEnter(ui::DropOffer *offer, const ui::PointF &position)
              m_drop.paths = paths;
              // Typing reads the files, which a slow mount must not make the
              // compositor wait for.
@@ -633,8 +667,7 @@ index 55cb5fe..01c7e89 100644
 +                if (found->size() < count)
 +                    return;
 +                m_drop.fileTypes = *found;
-+                if (m_drop.offer)
-+                    dropMove(m_drop.position);
++                renewDropAnswer();
 +            };
 +            const MountTable mounts;
 +            std::map<std::string, std::pair<Mount, std::vector<std::string>>> volumes;
@@ -653,12 +686,24 @@ index 55cb5fe..01c7e89 100644
 +                });
 +            }
 +            // A folder takes them without their types.
-+            if (m_drop.offer)
-+                dropMove(m_drop.position);
++            renewDropAnswer();
          });
      }
      dropMove(position);
-@@ -560,12 +608,15 @@ uint32_t DockWindow::dropMove(const ui::PointF &position)
+ }
+ 
++// What is dragged is known only some time after it came, and a pointer at rest
++// asks no more: until it moved again the drop would be refused.
++void DockWindow::renewDropAnswer()
++{
++    if (m_drop.offer)
++        m_shell->seat()->drag()->renewAnswer();
++}
++
+ uint32_t DockWindow::dropMove(const ui::PointF &position)
+ {
+     m_drop.position = position;
+@@ -560,12 +615,15 @@ uint32_t DockWindow::dropMove(const ui::PointF &position)
          updateDropGap();
      }
      setDropHovered(iconAt(position));
@@ -674,7 +719,7 @@ index 55cb5fe..01c7e89 100644
      if (opener)
          return ui::CopyAction;
      if (m_drop.hovered == m_trash && m_drop.files && m_drop.offer)
-@@ -585,6 +636,11 @@ void DockWindow::dropLeave()
+@@ -585,6 +643,11 @@ void DockWindow::dropLeave()
          m_drop.hasLastAlong = false;
          updateDropGap();
      }
@@ -686,7 +731,7 @@ index 55cb5fe..01c7e89 100644
      m_drop.offer = nullptr;
  }
  
-@@ -626,6 +682,8 @@ uint32_t DockWindow::dropAt(const ui::PointF &position)
+@@ -626,6 +689,8 @@ uint32_t DockWindow::dropAt(const ui::PointF &position)
              resize(true);
              announceGeometry();
          }
@@ -695,7 +740,7 @@ index 55cb5fe..01c7e89 100644
      } else if (DockIcon *opener = fileDropApplication()) {
          if (m_dock->applications().openFiles(opener->key(), m_drop.paths))
              action = ui::CopyAction;
-@@ -807,7 +865,8 @@ void DockWindow::updateDropSlot()
+@@ -807,7 +872,8 @@ void DockWindow::updateDropSlot()
  
  void DockWindow::updateDropGap()
  {
@@ -706,7 +751,7 @@ index 55cb5fe..01c7e89 100644
          return;
      m_drop.gap = gap;
 diff --git a/src/shell/dock/dock_window_stacks.cpp b/src/shell/dock/dock_window_stacks.cpp
-index 8dcdca0..96ef0c1 100644
+index 94680e0..a2f83d7 100644
 --- a/src/shell/dock/dock_window_stacks.cpp
 +++ b/src/shell/dock/dock_window_stacks.cpp
 @@ -6,6 +6,7 @@
@@ -743,7 +788,7 @@ index 8dcdca0..96ef0c1 100644
          }
          const StackContents *contents = stacks.knownContents(row);
          const bool missing = contents && contents->state() == StackContents::State::Missing;
-@@ -237,6 +243,110 @@ void DockWindow::closeStack()
+@@ -241,6 +247,112 @@ void DockWindow::closeStack()
          m_stackPopup->close();
  }
  
@@ -815,9 +860,11 @@ index 8dcdca0..96ef0c1 100644
 +uint32_t DockWindow::stackDropActions() const
 +{
 +    if (m_drop.stackSlot >= 0) {
-+        // One that comes to the dock stays where it is as well.
-+        const bool copies = !m_drop.stack && m_drop.offer && (m_drop.offer->sourceActions() & ui::CopyAction);
-+        return copies ? ui::CopyAction : ui::MoveAction;
++        if (m_drop.stack)
++            return ui::MoveAction;
++        // One that comes to the dock stays where it is as well. Told of a move,
++        // whoever gave it might remove it.
++        return m_drop.offer && (m_drop.offer->sourceActions() & ui::CopyAction) ? ui::CopyAction : ui::NoAction;
 +    }
 +    if (!m_drop.paths.empty() && m_drop.hovered && m_drop.hovered->kind() == DockIcon::Kind::Stack)
 +        return ui::dropActions(ui::CopyAction | ui::MoveAction, ui::MoveAction);
@@ -855,7 +902,7 @@ index 8dcdca0..96ef0c1 100644
  {
      DockStacks &stacks = m_dock->stacks();
 diff --git a/src/shell/dock/stack_popup.cpp b/src/shell/dock/stack_popup.cpp
-index 0738f78..1909205 100644
+index 3a3033e..ea40bae 100644
 --- a/src/shell/dock/stack_popup.cpp
 +++ b/src/shell/dock/stack_popup.cpp
 @@ -9,9 +9,12 @@
@@ -871,15 +918,15 @@ index 0738f78..1909205 100644
  #include "ui/event.h"
  #include "ui/keys.h"
  #include "ui/theme.h"
-@@ -135,6 +138,7 @@ void StackPopup::showLevel()
-             later([this, index, modifiers] { activate(index, modifiers); });
-         };
+@@ -133,6 +136,7 @@ void StackPopup::showLevel()
+         if (m_fan)
+             m_fan->onPressedBeside = [this] { later([this] { close(); }); };
          m_view->onBack = [this] { later([this] { back(); }); };
 +        m_view->onDragged = [this](StackCell &cell, ui::PointF point) { drag(cell, point); };
          auto root = std::make_unique<Root>(this, m_view);
          m_root = root.get();
          m_window->setContentView(std::move(root));
-@@ -306,6 +310,29 @@ bool StackPopup::keyPress(const ui::KeyEvent &event)
+@@ -301,6 +305,29 @@ bool StackPopup::keyPress(const ui::KeyEvent &event)
      return true;
  }
  
@@ -897,7 +944,7 @@ index 0738f78..1909205 100644
 +    };
 +    source.actions = ui::CopyAction | ui::MoveAction;
 +    source.iconScale = m_window->scale();
-+    source.icon = cell.icon()->grab(source.iconScale);
++    source.icon = cell.icon()->dragImage(source.iconScale);
 +    source.hotSpot = point;
 +    source.onFinished = [this, alive = std::weak_ptr<bool>(m_alive)](ui::DropAction) {
 +        if (!alive.expired())
@@ -1165,7 +1212,7 @@ index 5d57f38..b6ffd82 100644
 +    std::filesystem::remove(away);
 +}
 diff --git a/tests/shell/shell_components_test.cpp b/tests/shell/shell_components_test.cpp
-index 0234f1c..8b1c8be 100644
+index 07b1770..6c491ac 100644
 --- a/tests/shell/shell_components_test.cpp
 +++ b/tests/shell/shell_components_test.cpp
 @@ -2,14 +2,17 @@
@@ -1210,7 +1257,24 @@ index 0234f1c..8b1c8be 100644
                                                    directory.filePath("shell.conf"),
                                                    std::make_unique<shell::TrashMonitor>(
                                                            directory.filePath("mountinfo"),
-@@ -2266,6 +2274,218 @@ TEST_F(DockStackTest, AListIsAMenuWithASubmenuForEachFolder)
+@@ -2246,6 +2254,16 @@ TEST_F(DockStackTest, AFanIsHitWhereItsTurnedItemsAre)
+     openGrid(dock);
+     fan = dock->openStack()->fan();
+     settleFan(fan);
++
++    // Dragged out from where the turn shows most.
++    const base::PointF from = at(last - 1, 0, 0);
++    beginDrag(clock += 20, from, {from.x() + 20, from.y()});
++    ASSERT_TRUE(seat.drag()->active());
++    release(clock += 20);
++    EXPECT_TRUE(test::runUntil([&] {
++        frame();
++        return !dock->openStack();
++    }));
+ }
+ 
+ TEST_F(DockStackTest, AFanFitsTheRoomThereIs)
+@@ -2405,6 +2423,297 @@ TEST_F(DockStackTest, AListIsAMenuWithASubmenuForEachFolder)
      EXPECT_EQ(nullptr, dock->openMenu());
  }
  
@@ -1288,6 +1352,85 @@ index 0234f1c..8b1c8be 100644
 +    ASSERT_TRUE(test::runUntil([&] { return !view->finished.empty(); }));
 +    // It stays where it is as well.
 +    EXPECT_EQ(ui::CopyAction, view->finished.back());
++}
++
++// One jump and one small step more, all of it before the dock knows what is
++// dragged: what comes after that is a pointer at rest.
++TEST_F(DockStackTest, AFolderFromTheFileManagerIsTakenFromAPointerAtRest)
++{
++    class Source final : public ui::View
++    {
++    public:
++        explicit Source(std::string uris)
++            : m_uris(std::move(uris))
++        {
++        }
++
++        bool acceptsPointer() const override { return true; }
++
++        uint32_t actions = ui::CopyAction | ui::MoveAction | ui::AskAction;
++        std::vector<ui::DropAction> finished;
++
++    protected:
++        // As the file manager's view does.
++        void pointerPress(const ui::PointerEvent &) override
++        {
++            ui::DragSource source;
++            source.mimeTypes = {"text/uri-list", "application/vnd.portal.filetransfer"};
++            source.data = [uris = m_uris](const std::string &type) {
++                return type == "text/uri-list" ? uris : std::string();
++            };
++            source.actions = actions;
++            source.onFinished = [this](ui::DropAction action) { finished.push_back(action); };
++            startDrag(std::move(source));
++        }
++
++    private:
++        std::string m_uris;
++    };
++
++    auto *dock = openStacks("name folder grid " + folder);
++    const std::string other = directory.filePath("Other");
++    std::filesystem::create_directory(other);
++    directory.write("Other/kept.txt", "x");
++    shell::DockStacks &stacks = dock->dock().stacks();
++    shell::ShellWindow window(shell.get(), wm::WindowRole::Panel);
++    auto content = std::make_unique<Source>("file://" + other + "\r\n");
++    Source *source = content.get();
++    window.setContentView(std::move(content));
++    window.setGeometry(base::Rect(0, 0, 200, kMenuBar));
++    window.show();
++    frame();
++    const base::PointF centre = centreOf(dock, dock->stackIcon(folder));
++
++    // One that can only be moved away stays where it is.
++    source->actions = ui::MoveAction;
++    beginDrag(1, {50, 10}, {centre.x() - 30, centre.y()});
++    move(5, centre.x() - 29, centre.y());
++    ASSERT_TRUE(test::runUntil([&] { return dock->stackPresentation()->placeholder() == 0; }));
++    EXPECT_FALSE(seat.drag()->targetAcceptsDrop());
++    release(10);
++    EXPECT_EQ(1, stacks.count());
++    source->finished.clear();
++    ASSERT_TRUE(test::runUntil([&] {
++        frame();
++        return !dock->stackPresentation()->isRunning() && dock->stackPresentation()->placeholder() < 0;
++    }));
++
++    source->actions = ui::CopyAction | ui::MoveAction | ui::AskAction;
++    const base::PointF now = centreOf(dock, dock->stackIcon(folder));
++    beginDrag(20, {50, 10}, {now.x() - 30, now.y()});
++    move(24, now.x() - 29, now.y());
++    ASSERT_TRUE(test::runUntil([&] { return dock->stackPresentation()->placeholder() == 0; }));
++    test::processPendingEvents();
++    EXPECT_TRUE(seat.drag()->targetAcceptsDrop());
++    release(30);
++    EXPECT_EQ(0, stacks.indexOf(other));
++    EXPECT_EQ(1, stacks.indexOf(folder));
++    ASSERT_TRUE(test::runUntil([&] { return !source->finished.empty(); }));
++    EXPECT_EQ(ui::CopyAction, source->finished.back());
++    EXPECT_TRUE(std::filesystem::exists(other + "/kept.txt"));
++    EXPECT_FALSE(std::filesystem::exists(folder + "/Other"));
 +}
 +
 +TEST_F(DockStackTest, AFileDroppedOnAFolderGoesIntoIt)

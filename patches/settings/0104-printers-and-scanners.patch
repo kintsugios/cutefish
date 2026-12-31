@@ -2012,10 +2012,10 @@ index 0000000..2fb7724
 +} // namespace settings
 diff --git a/src/pages/printers/printers.cpp b/src/pages/printers/printers.cpp
 new file mode 100644
-index 0000000..0b37864
+index 0000000..abafa17
 --- /dev/null
 +++ b/src/pages/printers/printers.cpp
-@@ -0,0 +1,671 @@
+@@ -0,0 +1,733 @@
 +// SPDX-FileCopyrightText: Copyright 2026 KintsugiOS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -2025,6 +2025,7 @@ index 0000000..0b37864
 +#include <unistd.h>
 +
 +#include <algorithm>
++#include <cctype>
 +#include <chrono>
 +#include <cstdio>
 +#include <cstdlib>
@@ -2114,20 +2115,81 @@ index 0000000..0b37864
 +    return text.empty() ? shownText(device) : text;
 +}
 +
++// Webcams, and what a backend makes up to be tested with, count as scanners for SANE.
++static bool isNoScanner(const std::string& device, const std::string& type)
++{
++    return (':' + device).find(":v4l:") != std::string::npos || device.find("/dev/video") != std::string::npos
++            || type == "virtual device" || type == "video capture device";
++}
++
++// "ip=192.0.2.1, 2001:db8::1", as sane-airscan tells it for the type.
++static std::vector<std::string> addressesIn(const std::string& type)
++{
++    std::vector<std::string> addresses;
++    if (!type.starts_with("ip="))
++        return addresses;
++    for (const std::string& part : strings::split(type.substr(3), ',', strings::SplitBehavior::SkipEmptyParts)) {
++        if (const std::string address(strings::trimmed(part)); !address.empty())
++            addresses.push_back(address);
++    }
++    return addresses;
++}
++
++// Whether a device such as "escl:https://192.0.2.1:443" is at the address, not
++// at a longer one that has it inside.
++static bool isAt(const std::string& device, const std::string& address)
++{
++    const bool six = address.find(':') != std::string::npos;
++    const auto goesOn = [six](char c) {
++        return six ? c == ':' || std::isxdigit(static_cast<unsigned char>(c)) : c == '.' || (c >= '0' && c <= '9');
++    };
++    for (size_t at = device.find(address); at != std::string::npos; at = device.find(address, at + 1)) {
++        const size_t end = at + address.size();
++        if ((at == 0 || !goesOn(device[at - 1])) && (end == device.size() || !goesOn(device[end])))
++            return true;
++    }
++    return false;
++}
++
 +std::vector<Scanner> scannersIn(const std::string& output)
 +{
-+    std::vector<Scanner> scanners;
++    struct Found
++    {
++        Scanner scanner;
++        // Only sane-airscan tells them.
++        std::vector<std::string> addresses;
++    };
++    std::vector<Found> all;
 +    for (const std::string& line : strings::split(output, '\n', strings::SplitBehavior::SkipEmptyParts)) {
 +        const std::vector<std::string> fields = strings::split(line, '\t');
-+        // Webcams count as scanners for SANE.
-+        if (fields.size() != 4 || fields[0].empty() || fields[0].starts_with("v4l:"))
++        if (fields.size() != 4 || fields[0].empty() || isNoScanner(fields[0], fields[3]))
 +            continue;
-+        Scanner scanner{fields[0], fields[1], fields[2]};
-+        // Two with one title may be two devices, or one through two backends:
-+        // nothing here can tell.
-+        const auto same = [&scanner](const Scanner& other) { return other.device == scanner.device; };
-+        if (std::none_of(scanners.begin(), scanners.end(), same))
-+            scanners.push_back(std::move(scanner));
++        Found found{{fields[0], fields[1], fields[2]}, {}};
++        if (fields[0].starts_with("airscan:"))
++            found.addresses = addressesIn(fields[3]);
++        all.push_back(std::move(found));
++    }
++
++    // One device through several backends is told by its address: two of one
++    // model have two. What sane-airscan reaches too is left to it.
++    std::vector<Scanner> scanners;
++    for (const Found& found : all) {
++        const Scanner& scanner = found.scanner;
++        const bool same = std::any_of(scanners.begin(), scanners.end(), [&scanner](const Scanner& other) {
++            return other.device == scanner.device;
++        });
++        const bool reached = std::any_of(all.begin(), all.end(), [&found](const Found& other) {
++            const std::vector<std::string>& addresses = other.addresses;
++            if (found.addresses.empty()) {
++                return std::any_of(addresses.begin(), addresses.end(),
++                                   [&found](const std::string& address) { return isAt(found.scanner.device, address); });
++            }
++            // By both of its protocols, if its settings say so.
++            return found.scanner.vendor == "WSD" && other.scanner.vendor == "eSCL"
++                    && found.scanner.model == other.scanner.model && found.addresses == addresses;
++        });
++        if (!same && !reached)
++            scanners.push_back(scanner);
 +    }
 +    return scanners;
 +}
@@ -3434,10 +3496,10 @@ index a51e242..61712a6 100644
      add({.id = "about", .name = "about", .title = trNoop("About"), .icon = "about.svg",
 diff --git a/tests/logic/printers_test.cpp b/tests/logic/printers_test.cpp
 new file mode 100644
-index 0000000..c9cd045
+index 0000000..fdbb6ae
 --- /dev/null
 +++ b/tests/logic/printers_test.cpp
-@@ -0,0 +1,1234 @@
+@@ -0,0 +1,1271 @@
 +// SPDX-FileCopyrightText: Copyright 2026 KintsugiOS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -3762,11 +3824,48 @@ index 0000000..c9cd045
 +    Strings titles;
 +    for (const Scanner& scanner : scanners)
 +        titles.push_back(scanner.title());
-+    // Three devices or one through three backends, two of which name a
-+    // protocol as the maker: nobody can tell, so all are there.
++    // Two backends name a protocol as the maker. Without an address nobody can
++    // tell whether it is one device, so all are there.
 +    EXPECT_EQ(titles, (Strings{"EPSON WF-2960", "Epson WF-2960", "EPSON WF-2960", "CANON CanoScan"}));
 +    EXPECT_EQ(scannersIn("a:1\tA\tB\tc\na:1\tA\tB\tc\n").size(), 1u);
 +    EXPECT_TRUE(scannersIn("").empty());
++}
++
++TEST(Scanners, AreNoCameras)
++{
++    EXPECT_TRUE(scannersIn("v4l:/dev/video0\tNoname\tHD Webcam\tvirtual device\n"
++                           "net:localhost:v4l:/dev/video2\tNoname\tHD Webcam\tvirtual device\n"
++                           "a line without an end v4l:/dev/video0\tNoname\tHD Webcam\tvirtual device\n"
++                           "v4l:/dev/video1\tVideo4Linux2\tHD Webcam\tvideo capture device\n")
++                        .empty());
++}
++
++TEST(Scanners, AreThereOnceForEachAddress)
++{
++    const auto devices = [](const std::string& output) {
++        Strings found;
++        for (const Scanner& scanner : scannersIn(output))
++            found.push_back(scanner.device);
++        return found;
++    };
++    const std::string escl = "\tEpson\tWF-2960 Series\tplaten,adf scanner\n";
++    const std::string airscan = "\teSCL\tEPSON WF-2960 Series\tip=";
++    EXPECT_EQ(devices("escl:https://192.0.2.10:443" + escl + "airscan:e0:A" + airscan + "192.0.2.10\n"),
++              (Strings{"airscan:e0:A"}));
++    EXPECT_EQ(devices("airscan:e0:A" + airscan + "192.0.2.10, 2001:db8::1\n" + "escl:http://[2001:db8::1]:80" + escl
++                      + "epson2:net:192.0.2.10" + escl),
++              (Strings{"airscan:e0:A"}));
++    // Another of the same model, at another address.
++    EXPECT_EQ(devices("escl:https://192.0.2.1:443" + escl + "escl:https://192.0.2.101:443" + escl + "airscan:e0:A"
++                      + airscan + "192.0.2.10\n" + "airscan:e1:B" + airscan + "192.0.2.11\n"
++                      + "escl:http://[2001:db8::12]:80" + escl + "airscan:e2:C" + airscan + "2001:db8::1\n"),
++              (Strings{"escl:https://192.0.2.1:443", "escl:https://192.0.2.101:443", "airscan:e0:A", "airscan:e1:B",
++                       "escl:http://[2001:db8::12]:80", "airscan:e2:C"}));
++    // By both protocols of sane-airscan.
++    EXPECT_EQ(devices("airscan:w1:A\tWSD\tEPSON WF-2960 Series\tip=192.0.2.10\nairscan:e0:A" + airscan
++                      + "192.0.2.10\n"),
++              (Strings{"airscan:e0:A"}));
++    EXPECT_EQ(devices("escl:https://192.0.2.10:443" + escl), (Strings{"escl:https://192.0.2.10:443"}));
 +}
 +
 +TEST(UserDefault, IsDroppedAlone)

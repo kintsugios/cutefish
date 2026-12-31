@@ -2,13 +2,14 @@ Folders in the dock
 
 A folder stands between the applications and the minimized windows, with its
 icon or its first items on top of each other, and opens as a grid. Its menu
-sorts it and chooses how it looks. "Downloads" is there at first.
+sorts it and chooses how it looks. "Downloads" is there at first. While one is
+open its icon is a pane of glass that points back at the dock.
 
 Folders are read on threads of the volume they are on, so one on a dead mount
 holds up neither the dock nor the others. Files are never decoded here.
 
 diff --git a/po/de.po b/po/de.po
-index 7ba3dad..8e904ad 100644
+index a482643..7b909c4 100644
 --- a/po/de.po
 +++ b/po/de.po
 @@ -877,3 +877,75 @@ msgstr "Nicht gespeicherte Änderungen gehen verloren."
@@ -649,7 +650,7 @@ index a4c7ee6..161d5c5 100644
      std::unique_ptr<base::dbus::Object> m_object;
      std::vector<base::Subscription> m_subscriptions;
 diff --git a/src/shell/dock/dock_icon.cpp b/src/shell/dock/dock_icon.cpp
-index 1d2d84e..b52461e 100644
+index 1d2d84e..874fcd2 100644
 --- a/src/shell/dock/dock_icon.cpp
 +++ b/src/shell/dock/dock_icon.cpp
 @@ -15,6 +15,7 @@
@@ -660,7 +661,41 @@ index 1d2d84e..b52461e 100644
  #include "shell/shell_window.h"
  #include "ui/animation.h"
  #include "ui/embedded_window.h"
-@@ -241,6 +242,23 @@ void DockIcon::setIcon(std::string name, bool file)
+@@ -183,6 +184,33 @@ private:
+     double m_radius = 0;
+ };
+ 
++class DockIcon::OpenFace final : public ui::View
++{
++protected:
++    void paint(ui::Painter &painter) override
++    {
++        const ui::Theme &theme = ui::Theme::current();
++        const double side = localRect().width;
++        const double size = side * kTile;
++        const ui::RectF tile {(side - size) / 2, (side - size) / 2, size, size};
++        const double radius = size * kTileRadius;
++        painter.drawSmoothRectangle(tile, radius, ui::Color {255, 255, 255, 255}.withAlpha(theme.darkMode ? 0.18 : 0.45));
++        paintGlassRim(painter, tile, radius);
++        const double width = size * 0.44;
++        const double height = size * 0.27;
++        const double x = side / 2;
++        const double y = side / 2;
++        ui::Path triangle;
++        triangle.addPolygon({{x - width / 2, y - height / 2}, {x + width / 2, y - height / 2}, {x, y + height / 2}});
++        painter.fillPath(triangle, theme.text.withAlpha(0.75));
++    }
++
++private:
++    // Of the icon's square, and of the pane.
++    static constexpr double kTile = 0.76;
++    static constexpr double kTileRadius = 0.16;
++};
++
+ DockIcon::DockIcon(DockWindow *dock, Kind kind)
+     : m_dock(dock)
+     , m_kind(kind)
+@@ -241,6 +269,33 @@ void DockIcon::setIcon(std::string name, bool file)
      updateFace();
  }
  
@@ -681,25 +716,52 @@ index 1d2d84e..b52461e 100644
 +    updateFace();
 +}
 +
++void DockIcon::setOpen(bool open)
++{
++    if (open == m_open)
++        return;
++    m_open = open;
++    if (open && !m_openFace)
++        m_openFace = addChild<OpenFace>();
++    updateFace();
++}
++
  void DockIcon::updateFace()
  {
      if (m_iconIsFile) {
-@@ -255,11 +273,13 @@ void DockIcon::updateFace()
+@@ -248,18 +303,22 @@ void DockIcon::updateFace()
+             m_themeFace->setVisible(false);
+         if (!m_svgFace)
+             m_svgFace = addChild<SvgFace>();
+-        m_svgFace->setVisible(m_thumbnail.isNull() && !m_dragHidden);
++        m_svgFace->setVisible(m_thumbnail.isNull() && !m_open && !m_dragHidden);
+         m_svgFace->setFile(m_iconName);
+     } else {
+         if (m_svgFace)
              m_svgFace->setVisible(false);
          if (!m_themeFace)
              m_themeFace = addChild<FileThemeIcon>(m_iconName, m_iconRect.width);
 -        m_themeFace->setVisible(m_thumbnail.isNull() && !m_dragHidden);
-+        m_themeFace->setVisible(m_thumbnail.isNull() && m_pile.empty() && !m_dragHidden);
++        m_themeFace->setVisible(m_thumbnail.isNull() && m_pile.empty() && !m_open && !m_dragHidden);
          m_themeFace->setIconName(m_iconName);
      }
      if (m_thumbnailFace)
          m_thumbnailFace->setVisible(!m_thumbnail.isNull() && !m_dragHidden);
 +    if (m_pileFace)
-+        m_pileFace->setVisible(!m_pile.empty() && !m_dragHidden);
++        m_pileFace->setVisible(!m_pile.empty() && !m_open && !m_dragHidden);
++    if (m_openFace)
++        m_openFace->setVisible(m_open && !m_dragHidden);
      if (m_badge) {
          m_badge->setIconName(m_iconName);
          m_badge->setVisible(!m_thumbnail.isNull() && !m_dragHidden);
-@@ -280,13 +300,21 @@ void DockIcon::updateMask()
+@@ -274,19 +333,27 @@ void DockIcon::updateFace()
+ 
+ void DockIcon::updateMask()
+ {
+-    const bool dimmed = (isDimmed() || m_dropHover) && m_thumbnail.isNull();
++    const bool dimmed = (isDimmed() || m_dropHover) && m_thumbnail.isNull() && !m_open;
+     if (dimmed && m_iconIsFile && !m_svgMask) {
+         m_svgMask = addChild<SvgFace>();
          m_svgMask->setFile(m_iconName);
          m_svgMask->setTint(ui::Color {0, 0, 0, 255});
          setIconRect(m_iconRect);
@@ -723,13 +785,14 @@ index 1d2d84e..b52461e 100644
      if (m_svgMask)
          m_svgMask->setVisible(dimmed && m_iconIsFile);
  
-@@ -380,12 +408,13 @@ void DockIcon::setIconRect(const ui::RectF &rect)
+@@ -380,12 +447,14 @@ void DockIcon::setIconRect(const ui::RectF &rect)
      const double magnified = magnifiedIconRect().width / art.width;
      const ui::Transform transform = artworkTransform(art, m_scale * magnified);
      for (ui::View *face : {static_cast<ui::View *>(m_themeFace), static_cast<ui::View *>(m_svgFace),
 -                           static_cast<ui::View *>(m_themeMask), static_cast<ui::View *>(m_svgMask)}) {
 +                           static_cast<ui::View *>(m_themeMask), static_cast<ui::View *>(m_svgMask),
-+                           static_cast<ui::View *>(m_pileFace), static_cast<ui::View *>(m_pileMask)}) {
++                           static_cast<ui::View *>(m_pileFace), static_cast<ui::View *>(m_pileMask),
++                           static_cast<ui::View *>(m_openFace)}) {
          if (!face)
              continue;
          face->setGeometry(art);
@@ -739,7 +802,7 @@ index 1d2d84e..b52461e 100644
          face->setOpacity(m_opacity * (mask ? 0.4 : 1));
      }
      if (m_themeFace)
-@@ -488,6 +517,10 @@ void DockIcon::prepareMagnifiedSize(int size)
+@@ -488,6 +557,10 @@ void DockIcon::prepareMagnifiedSize(int size)
      m_preparedName = m_iconName;
      if (size <= 0 || m_iconName.empty())
          return;
@@ -750,7 +813,7 @@ index 1d2d84e..b52461e 100644
      if (!m_iconIsFile) {
          FileThemeIcon::preload({m_iconName}, size, scale);
          if (m_kind == Kind::Minimized)
-@@ -656,7 +689,7 @@ void DockIcon::pointerRelease(const ui::PointerEvent &event)
+@@ -656,7 +729,7 @@ void DockIcon::pointerRelease(const ui::PointerEvent &event)
      m_pressedButton = -1;
      updateMask();
      if (inside && !held && event.button != ui::MouseButton::Right)
@@ -760,7 +823,7 @@ index 1d2d84e..b52461e 100644
          m_dock->iconHovered(this, true);
  }
 diff --git a/src/shell/dock/dock_icon.h b/src/shell/dock/dock_icon.h
-index 7d2ffe7..0f84f3e 100644
+index 7d2ffe7..b48b51e 100644
 --- a/src/shell/dock/dock_icon.h
 +++ b/src/shell/dock/dock_icon.h
 @@ -8,8 +8,10 @@
@@ -790,22 +853,35 @@ index 7d2ffe7..0f84f3e 100644
          Trash,
      };
  
-@@ -52,6 +56,9 @@ public:
+@@ -52,6 +56,12 @@ public:
      // Null shows the icon.
      void setThumbnail(const ui::Bitmap *thumbnail, double aspect);
      bool hasThumbnail() const { return !m_thumbnail.isNull(); }
 +    // The first items of a folder on top of each other; none show the icon.
 +    void setPile(const std::vector<StackItem> &items, const std::shared_ptr<StackContents> &contents);
 +    const std::vector<StackItem> &pile() const { return m_pile; }
++    // A pane of glass that points back at the dock, while its folder is open.
++    void setOpen(bool open);
++    bool isOpen() const { return m_open; }
      void setBadgeOpacity(double opacity);
      double badgeOpacity() const { return m_badgeOpacity; }
      // 0 for none.
-@@ -134,6 +141,10 @@ private:
+@@ -103,6 +113,7 @@ protected:
+ 
+ private:
+     class Bounce;
++    class OpenFace;
+     class SvgFace;
+     class ThumbnailFace;
+     class ThumbnailMask;
+@@ -134,6 +145,12 @@ private:
      ThumbnailMask *m_thumbnailMask = nullptr;
      ui::Image m_thumbnail;
      double m_thumbnailAspect = 1;
 +    StackPile *m_pileFace = nullptr;
 +    StackPile *m_pileMask = nullptr;
++    OpenFace *m_openFace = nullptr;
++    bool m_open = false;
 +    std::vector<StackItem> m_pile;
 +    std::shared_ptr<StackContents> m_pileContents;
      double m_badgeOpacity = 1;
@@ -1820,10 +1896,10 @@ index e7af446..6529ab7 100644
                                                          + 2 * m_metrics.lengthPadding))
 diff --git a/src/shell/dock/dock_window_stacks.cpp b/src/shell/dock/dock_window_stacks.cpp
 new file mode 100644
-index 0000000..fd16ebb
+index 0000000..c01a4f3
 --- /dev/null
 +++ b/src/shell/dock/dock_window_stacks.cpp
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,176 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1933,6 +2009,7 @@ index 0000000..fd16ebb
 +        place.available = {double(area.x()), double(area.y()), double(area.width()), double(area.height())};
 +    }
 +    m_openStack = icon->key();
++    icon->setOpen(true);
 +    m_stackPopup = std::make_unique<StackPopup>(m_window->window(), place, contents);
 +    m_stackPopup->onOpen = [&stacks](const std::string &path) { stacks.openItem(path); };
 +    m_stackPopup->onShowInFileManager = [&stacks](const std::string &path) { stacks.showInFileManager(path); };
@@ -1942,8 +2019,11 @@ index 0000000..fd16ebb
 +        core::mainLoop()->post([closed] {});
 +        m_magnifier.setHeld(false);
 +        resumeMagnification(true);
-+        if (DockIcon *icon = stackIcon(std::exchange(m_openStack, {})); icon && icon->isPointerOver())
-+            showTooltip(icon);
++        if (DockIcon *icon = stackIcon(std::exchange(m_openStack, {}))) {
++            icon->setOpen(false);
++            if (icon->isPointerOver())
++                showTooltip(icon);
++        }
 +    };
 +    updateInputRegion();
 +}
@@ -2976,10 +3056,10 @@ index 0000000..002bb70
 +#endif // CUTEFISH_SHELL_DOCK_STACK_GRID_H_
 diff --git a/src/shell/dock/stack_item_icon.cpp b/src/shell/dock/stack_item_icon.cpp
 new file mode 100644
-index 0000000..cbd22ce
+index 0000000..921461a
 --- /dev/null
 +++ b/src/shell/dock/stack_item_icon.cpp
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,156 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2992,10 +3072,31 @@ index 0000000..cbd22ce
 +#include "shell/common/file_theme_icon.h"
 +#include "ui/icon.h"
 +#include "ui/painter.h"
++#include "ui/theme.h"
 +
 +namespace cutefish::shell {
 +
 +static constexpr ui::Color kBlack {0, 0, 0, 255};
++static constexpr double kRim = 0.75;
++
++static ui::Path ring(const ui::RectF &rect, double radius, double width)
++{
++    ui::Path path;
++    path.setFillRule(ui::Path::FillRule::EvenOdd);
++    path.addRoundedRect(rect, radius, radius);
++    const double inner = std::max(0.0, radius - width);
++    path.addRoundedRect(rect.adjusted(width, width, -width, -width), inner, inner);
++    return path;
++}
++
++void paintGlassRim(ui::Painter &painter, const ui::RectF &rect, double radius)
++{
++    const bool dark = ui::Theme::current().darkMode;
++    painter.fillPath(ring(rect.adjusted(-0.5, -0.5, 0.5, 0.5), radius + 0.5, 0.5), kBlack.withAlpha(dark ? 0.35 : 0.14));
++    const ui::Color light {255, 255, 255, 255};
++    painter.fillPath(ring(rect, radius, kRim),
++                     ui::LinearGradient::vertical(rect, light.withAlpha(dark ? 0.5 : 0.9), light.withAlpha(dark ? 0.2 : 0.5)));
++}
 +
 +StackItemIcon::StackItemIcon()
 +    : m_icon(addChild<FileThemeIcon>())
@@ -3117,10 +3218,10 @@ index 0000000..cbd22ce
 +} // namespace cutefish::shell
 diff --git a/src/shell/dock/stack_item_icon.h b/src/shell/dock/stack_item_icon.h
 new file mode 100644
-index 0000000..ab5f9fd
+index 0000000..50a4200
 --- /dev/null
 +++ b/src/shell/dock/stack_item_icon.h
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,77 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -3141,6 +3242,10 @@ index 0000000..ab5f9fd
 +}
 +
 +namespace cutefish::shell {
++
++// The rim of a pane of glass: light where the light falls on it, and a fine
++// dark line around it that keeps it off a white background.
++void paintGlassRim(ui::Painter &painter, const ui::RectF &rect, double radius);
 +
 +// An item of a folder: its thumbnail when there is one, else its type's icon.
 +class StackItemIcon : public ui::View

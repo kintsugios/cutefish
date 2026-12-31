@@ -247,8 +247,9 @@ none.
   job again when that changes, so a printer that is printing keeps its size.
 - Scanners are looked for once, for 30 seconds at most, and open `simple-scan` with
   that scanner. A device that prints and scans is one entry, if the model of both is the
-  same and there is only one of it. A scanner that SANE reaches in two ways is there
-  twice, as it cannot be told from two scanners.
+  same and there is only one of it. Webcams, which SANE lists too, are left out. A
+  scanner that SANE reaches in several ways is there once, through `sane-airscan`, if
+  the address is the same. Without an address it cannot be told from two scanners.
 
 It reads through libcups in threads of its own and changes through `cups-pk-helper`,
 never as root itself. On Linux Mint members of `sudo` and `lpadmin` need no password
@@ -294,15 +295,17 @@ stays away.
 - **Model, menu and grid** (`0110`): the context menu sorts, chooses between the
   folder's icon and its first items on top of each other, and removes the folder. The
   grid scrolls, and folders open inside it. Arrows, Return, Escape and typing a name
-  work.
+  work. While it is open the icon is a pane of glass with a triangle.
 - **Fan and list** (`0111`): "Automatic" is a fan as long as everything fits, at most
-  ten items, else the grid. One chosen as a fan is as tall as the screen allows. A dock at the side has no fan.
+  ten items, else the grid. One chosen as a fan is as tall as the screen allows. A dock
+  at the side has no fan. See below for its shape.
 - **Drag and drop** (`0112`): folders come to the dock, change places and leave it by
-  dragging. Files dropped on one go into the folder, items can be dragged out.
+  dragging. A folder put there is never moved or copied. Files dropped on one go into
+  the folder, items can be dragged out.
 - **What is new, and a closer look** (`0113`): the icon of "Downloads" bounces when a
   download is complete. A file held over a folder for a moment opens it in the file
-  manager. The space bar shows the current item in Quick Look; a click into that
-  window leaves the stack open.
+  manager. The space bar shows the current item in Quick Look, above the stack; a click
+  into that window leaves the stack open.
 - Folders are read on threads of their volume, so a dead network mount holds up nothing
   but its own stack. A link to a folder on a network volume shows as a folder if the
   volume tells so within 300 ms, else as a file, which still opens.
@@ -321,6 +324,24 @@ stays away.
   whoever gave it the files. What needs an administrator is refused.
 - Settings: `Dock/Stacks` in `shell.conf`, a list of entries such as
   `added stack fan /home/user/Downloads`.
+
+The shape of the fan was measured in two pictures, one of a fan of eight in macOS 10.15
+and one of a short fan in macOS 26. In points:
+
+| | Measured | Here |
+|---|---|---|
+| From item to item, and icon size | 64 to 64.5 | 64, whatever size the dock has |
+| Arc | a circle of about 3000, upright at the dock's icon, 79.5 below the first item | the same |
+| Tilt | 1.6° at the first item, 1.2° more at each | the same |
+| Name | plate 27 to 30 high, corners about 7 | 28 and 7 |
+| Current item | plate 64 high, corners 10.5 to 11, behind name and icon | 64 and 11 |
+| Disc of the last entry | 0.92 of an icon | the same |
+| Tile in the dock | 0.76 of an icon | the same |
+
+Assumed, as no picture shows it: that a long fan of macOS 26 has the arc of macOS 10.15,
+the tile with an open grid, names cut at 240 points with their padding, the fan leaning
+the other way with its names on the right near the left edge of the screen, and that it
+shrinks to 0.8 before it shows fewer items.
 
 The tests are `dock_stacks_test` and `DockStackTest` in `shell_components_test`.
 

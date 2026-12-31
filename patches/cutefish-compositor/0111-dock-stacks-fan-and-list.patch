@@ -1,12 +1,14 @@
 Folders in the dock: as a fan and as a list
 
-"Automatic" is a fan for up to ten items and a grid for more. A list is a menu
-with a submenu for each folder.
+"Automatic" is a fan for up to ten items and a grid for more; one chosen as a
+fan has as many as the screen is high for. The items stand on an arc and are
+turned with it, their names on glass. A list is a menu with a submenu for each
+folder.
 
 Needs 0110-dock-stacks.patch before it.
 
 diff --git a/po/de.po b/po/de.po
-index 8e904ad..d243291 100644
+index 7b909c4..7a0101c 100644
 --- a/po/de.po
 +++ b/po/de.po
 @@ -949,3 +949,29 @@ msgstr "Der Ordner wurde nicht gefunden."
@@ -117,7 +119,7 @@ index e4439b6..f3e5f4a 100644
      base::Subscription m_dockMenuUpdate;
      bool m_dockMenuPrepared = false;
 diff --git a/src/shell/dock/dock_window_stacks.cpp b/src/shell/dock/dock_window_stacks.cpp
-index fd16ebb..8dcdca0 100644
+index c01a4f3..94680e0 100644
 --- a/src/shell/dock/dock_window_stacks.cpp
 +++ b/src/shell/dock/dock_window_stacks.cpp
 @@ -5,6 +5,7 @@
@@ -169,16 +171,16 @@ index fd16ebb..8dcdca0 100644
  
      // Where the icons stand until it closes.
      m_magnifier.setHeld(true);
-@@ -107,7 +119,7 @@ void DockWindow::openStack(DockIcon *icon)
-         place.available = {double(area.x()), double(area.y()), double(area.width()), double(area.height())};
+@@ -108,7 +120,7 @@ void DockWindow::openStack(DockIcon *icon)
      }
      m_openStack = icon->key();
+     icon->setOpen(true);
 -    m_stackPopup = std::make_unique<StackPopup>(m_window->window(), place, contents);
 +    m_stackPopup = std::make_unique<StackPopup>(m_window->window(), place, contents, stacks.at(row).view);
      m_stackPopup->onOpen = [&stacks](const std::string &path) { stacks.openItem(path); };
      m_stackPopup->onShowInFileManager = [&stacks](const std::string &path) { stacks.showInFileManager(path); };
      m_stackPopup->onOpenInFileManager = [&stacks](const std::string &path) { stacks.openInFileManager(path); };
-@@ -122,8 +134,105 @@ void DockWindow::openStack(DockIcon *icon)
+@@ -126,8 +138,105 @@ void DockWindow::openStack(DockIcon *icon)
      updateInputRegion();
  }
  
@@ -284,7 +286,7 @@ index fd16ebb..8dcdca0 100644
      if (m_stackPopup)
          m_stackPopup->close();
  }
-@@ -162,6 +271,17 @@ void DockWindow::addStackMenuEntries(ui::Menu &menu, const std::string &path)
+@@ -166,6 +275,17 @@ void DockWindow::addStackMenuEntries(ui::Menu &menu, const std::string &path)
      }
      menu.addSeparator();
  
@@ -304,10 +306,10 @@ index fd16ebb..8dcdca0 100644
      options->addItem(tr("Show in File Manager"), [&stacks, path] { stacks.showInFileManager(path); });
 diff --git a/src/shell/dock/stack_fan.cpp b/src/shell/dock/stack_fan.cpp
 new file mode 100644
-index 0000000..203230e
+index 0000000..725ae9f
 --- /dev/null
 +++ b/src/shell/dock/stack_fan.cpp
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,535 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -316,44 +318,113 @@ index 0000000..203230e
 +
 +#include <algorithm>
 +#include <cmath>
-+#include <optional>
++#include <numbers>
 +#include <utility>
 +
 +#include "base/i18n.h"
++#include "base/transform.h"
 +#include "shell/dock/stack_item_icon.h"
 +#include "ui/animation.h"
 +#include "ui/event.h"
 +#include "ui/label.h"
 +#include "ui/painter.h"
 +#include "ui/theme.h"
++#include "ui/window.h"
 +
 +using cutefish::i18n::tr;
 +using cutefish::i18n::trn;
 +
 +namespace cutefish::shell {
 +
-+static constexpr double kNameWidth = 220;
-+static constexpr double kNamePadding = 10;
-+static constexpr double kNameHeight = 24;
-+static constexpr double kNameGap = 8;
-+static constexpr double kMargin = 6;
-+// Of a column at its longest; a shorter one bends less.
-+static constexpr double kBend = 90;
++// The arc is a part of a circle that is upright this far below the first item,
++// about where the folder's icon is.
++static constexpr double kRadius = 3000;
++static constexpr double kBeforeFirst = 79.5;
++// From the tip to the middle of the first item.
++static constexpr double kFirst = 37;
++
++static constexpr double kNameWidth = 240;
++static constexpr double kNamePadding = 16;
++static constexpr double kNameHeight = 28;
++static constexpr double kNameRadius = 7;
++static constexpr double kNameGap = 5;
++// The pane behind the current item, past its name and its icon.
++static constexpr double kPaneBeforeName = 9;
++static constexpr double kPanePastIcon = 7;
++static constexpr double kPaneRadius = 11;
++// Of the icon's size.
++static constexpr double kDisc = 0.92;
++
++static constexpr double kShadow = 3;
++static constexpr ui::PointF kShadowOffset {0, 1};
++// Past the items, for their shadows.
++static constexpr double kMargin = 10;
++// The glass bends what is behind it at the edge of its rect, which is kept off
++// the window.
++static constexpr double kGlassOutset = 40;
++
 +static constexpr std::chrono::milliseconds kOpening(280);
 +// The last item starts this much of the time after the first.
 +static constexpr double kStagger = 0.35;
 +
++static double radians(double degrees)
++{
++    return degrees * std::numbers::pi / 180;
++}
++
++static ui::RectF turnedBounds(const ui::RectF &rect, double degrees)
++{
++    const base::RectF bounds = base::AffineTransform::fromRotation(degrees).mapRect(
++            base::RectF(rect.x, rect.y, rect.width, rect.height));
++    return {bounds.x(), bounds.y(), bounds.width(), bounds.height()};
++}
++
++// Turned about its middle.
++class TiltedLabel final : public ui::Label
++{
++public:
++    void setTilt(double degrees)
++    {
++        m_tilt = degrees;
++        requestPaint();
++    }
++
++    ui::RectF visualRect() const override
++    {
++        const ui::RectF rect = localRect();
++        const double more = std::ceil(rect.width * std::abs(std::sin(radians(m_tilt))) / 2) + 1;
++        return rect.adjusted(-2, -more, 2, more);
++    }
++
++protected:
++    void paint(ui::Painter &painter) override
++    {
++        painter.save();
++        painter.rotate(m_tilt, {localRect().width / 2, localRect().height / 2});
++        ui::Label::paint(painter);
++        painter.restore();
++    }
++
++private:
++    double m_tilt = 0;
++};
++
++// The parts of an item are given from the middle of its icon, as if it were not
++// turned.
 +class StackFan::Cell final : public StackCell
 +{
 +public:
 +    Cell(StackFan *fan, int index)
 +        : StackCell(fan, index)
 +        , m_fan(fan)
-+        , m_name(addChild<ui::Label>())
++        , m_name(addChild<TiltedLabel>())
 +    {
++        // Kept as painted while the others pass over it.
++        setLayered(true);
 +        m_name->setElide(ui::Label::Elide::Middle);
 +        m_name->setVerticallyCentered(true);
 +        m_name->setTextAlignment(ui::Label::TextAlignment::Center);
++        m_name->setSubpixelAntialiasing(false);
 +        const std::vector<StackItem> &items = fan->m_contents->items();
 +        if (index < fan->m_items) {
 +            m_name->setText(items[size_t(index)].name);
@@ -363,68 +434,157 @@ index 0000000..203230e
 +        const int more = int(items.size()) - fan->m_items;
 +        m_name->setText(more > 0 ? trn("{n} More in File Manager", "{n} More in File Manager", more)
 +                                 : tr("Open in File Manager"));
-+        icon()->setIconName("system-file-manager", "folder");
++        icon()->setVisible(false);
 +    }
 +
-+    double width() const
++    using StackCell::pointerMove;
++    using StackCell::pointerPress;
++    using StackCell::pointerRelease;
++
++    // The fan knows which item is under the pointer.
++    bool acceptsPointer() const override { return false; }
++
++    // Of the name's plate.
++    double nameWidth() const { return std::min(kNameWidth, std::ceil(m_name->sizeHint().width) + 2 * kNamePadding); }
++
++    ui::RectF namePlate() const
 +    {
-+        return kIconSize + kNameGap + std::min(kNameWidth, std::ceil(m_name->sizeHint().width) + 2 * kNamePadding);
++        const double width = nameWidth();
++        const double beside = kPitch * m_fan->m_scale / 2 + kNameGap;
++        return {m_fan->m_mirrored ? beside : -beside - width, -kNameHeight / 2, width, kNameHeight};
 +    }
 +
-+    void currentChanged()
++    // Behind all of the current one.
++    ui::RectF pane() const
 +    {
-+        if (m_fan->m_current == index())
-+            m_name->setColor(ui::Theme::current().highlightedText);
-+        else
-+            m_name->setColor(std::nullopt);
-+        requestPaint();
++        const double side = kPitch * m_fan->m_scale;
++        const double name = side / 2 + kNameGap + nameWidth() + kPaneBeforeName;
++        const double icon = side / 2 + kPanePastIcon;
++        return {m_fan->m_mirrored ? -icon : -name, -side / 2, name + icon, side};
 +    }
 +
-+    // With the shadow of the name.
-+    ui::RectF visualRect() const override { return localRect().adjusted(-10, 0, 10, 0); }
++    ui::RectF disc() const
++    {
++        const double size = kPitch * m_fan->m_scale * kDisc;
++        return {-size / 2, -size / 2, size, size};
++    }
++
++    bool isLast() const { return index() == m_fan->m_items; }
++    bool isCurrent() const { return index() == m_fan->m_current; }
++
++    // On the arc, its bounds on whole pixels.
++    void setRow(const Row &row)
++    {
++        const ui::RectF bounds = turnedBounds(pane(), row.tilt);
++        const double x = std::floor(row.centre.x + bounds.x);
++        const double y = std::floor(row.centre.y + bounds.y);
++        m_tilt = row.tilt;
++        m_centre = {row.centre.x - x, row.centre.y - y};
++        setGeometry({x, y, std::ceil(row.centre.x + bounds.right()) - x, std::ceil(row.centre.y + bounds.bottom()) - y});
++        icon()->setTilt(m_tilt);
++        m_name->setTilt(m_tilt);
++    }
++
++    ui::PointF centre() const { return m_centre; }
++
++    // In the fan, wherever the opening has it.
++    void addGlass(ui::Path &path) const
++    {
++        // It cannot fade.
++        if (opacity() < 0.5)
++            return;
++        ui::Path glass;
++        const ui::RectF name = namePlate();
++        glass.addRoundedRect(name, kNameRadius, kNameRadius);
++        if (isLast())
++            glass.addEllipse(disc());
++        if (isCurrent())
++            glass.addRoundedRect(pane(), kPaneRadius, kPaneRadius);
++        const ui::PointF at = geometry().topLeft() + m_centre + transform().translation;
++        path.addPath(glass.transformed(base::AffineTransform::fromRotation(m_tilt)).translated(at.x, at.y));
++    }
++
++    ui::RectF visualRect() const override { return localRect().adjusted(-kMargin, -kMargin, kMargin, kMargin); }
 +
 +protected:
 +    void layout() override
 +    {
-+        const ui::RectF rect = localRect();
-+        const double name = rect.width - kIconSize - kNameGap;
-+        icon()->setGeometry({m_fan->m_mirrored ? 0 : rect.width - kIconSize, (rect.height - kIconSize) / 2, kIconSize,
-+                             kIconSize});
-+        m_plate = {m_fan->m_mirrored ? kIconSize + kNameGap : 0, (rect.height - kNameHeight) / 2, name, kNameHeight};
-+        m_name->setGeometry(m_plate.adjusted(kNamePadding, 0, -kNamePadding, 0));
++        const double side = kPitch * m_fan->m_scale;
++        icon()->setGeometry({m_centre.x - side / 2, m_centre.y - side / 2, side, side});
++        const ui::RectF text = namePlate().adjusted(kNamePadding, 0, -kNamePadding, 0);
++        // Each part turns about its own middle, which is where the item's turn
++        // brings it.
++        const double along = text.x + text.width / 2;
++        const ui::PointF middle {m_centre.x + along * std::cos(radians(m_tilt)),
++                                 m_centre.y + along * std::sin(radians(m_tilt))};
++        m_name->setGeometry({middle.x - text.width / 2, middle.y - text.height / 2, text.width, text.height});
 +    }
 +
 +    void paint(ui::Painter &painter) override
 +    {
-+        const ui::Theme &theme = ui::Theme::current();
-+        const bool current = m_fan->m_current == index();
-+        ui::Color plate = current ? theme.highlight : theme.secondBackground;
-+        if (!current)
-+            plate.a = 225;
-+        painter.drawShadow(m_plate, kNameHeight / 2, 3, ui::Color {0, 0, 0, 60}, {0, 1});
-+        painter.fillRoundedRect(m_plate, kNameHeight / 2, plate);
-+    }
-+
-+    void pointerEnter() override { m_fan->setCurrent(index()); }
-+    void pointerLeave() override
-+    {
-+        if (m_fan->m_current == index())
-+            m_fan->setCurrent(-1);
++        painter.save();
++        painter.translate(m_centre);
++        painter.rotate(m_tilt, {});
++        if (isCurrent())
++            paintPane(painter, pane(), kPaneRadius);
++        paintPane(painter, namePlate(), kNameRadius);
++        if (isLast()) {
++            const ui::RectF rect = disc();
++            paintPane(painter, rect, rect.width / 2);
++            paintArrow(painter, rect.width / 2);
++        }
++        painter.restore();
 +    }
 +
 +private:
++    static void paintPane(ui::Painter &painter, const ui::RectF &rect, double radius)
++    {
++        painter.drawOuterShadow(rect, radius, ui::Corners::Circular, kShadow, ui::Color {0, 0, 0, 70}, kShadowOffset);
++        paintGlassRim(painter, rect, radius);
++    }
++
++    // Leads out of the stack: up from the left and over to the right.
++    static void paintArrow(ui::Painter &painter, double radius)
++    {
++        const auto at = [radius](double x, double y) { return ui::PointF {x * radius, y * radius}; };
++        ui::Path arrow;
++        arrow.moveTo(at(0.01, -0.57));
++        arrow.lineTo(at(0.50, -0.30));
++        arrow.lineTo(at(0.18, 0.18));
++        arrow.lineTo(at(0.13, -0.03));
++        arrow.cubicTo(at(-0.24, 0), at(-0.34, 0.28), at(-0.18, 0.65));
++        arrow.cubicTo(at(-0.64, 0.12), at(-0.32, -0.30), at(0.06, -0.34));
++        arrow.close();
++        painter.fillPath(arrow, ui::Theme::current().text.withAlpha(0.75));
++    }
++
 +    StackFan *m_fan;
-+    ui::Label *m_name;
-+    ui::RectF m_plate;
++    TiltedLabel *m_name;
++    // Of the icon, in the cell.
++    ui::PointF m_centre;
++    double m_tilt = 0;
 +};
 +
-+StackFan::StackFan() = default;
++StackFan::StackFan()
++{
++    setTracksHover(true);
++}
 +
 +StackFan::~StackFan() = default;
 +
-+int StackFan::capacity(double height)
++// With a long name on the last one, whose far end the tilt lifts.
++int StackFan::capacity(double height, double scale)
 +{
-+    return std::clamp(int(std::floor((height - 2 * kMargin) / kPitch)) - 1, 0, kMostItems);
++    const double pitch = kPitch * scale;
++    int items = -1;
++    const auto top = [&](int index) {
++        const double angle = (kBeforeFirst + index * kPitch) / kRadius;
++        return kFirst * scale + index * pitch + (pitch / 2 + kNameGap + kNameWidth + kPaneBeforeName) * std::sin(angle)
++                + pitch / 2 * std::cos(angle) + kMargin;
++    };
++    while (top(items + 1) <= height)
++        ++items;
++    return std::max(items, 0);
 +}
 +
 +void StackFan::setContents(std::shared_ptr<StackContents> contents, const std::string &)
@@ -437,38 +597,54 @@ index 0000000..203230e
 +
 +void StackFan::update()
 +{
-+    // One that goes from under the pointer changes the current one, which
-+    // reaches for the cells.
-+    const int current = m_current;
-+    const std::string path = m_currentPath;
++    m_pressed = nullptr;
++    // Another item may be under the pointer.
++    m_hovered = -1;
 +    for (Cell *cell : std::exchange(m_cells, {}))
 +        takeChild(cell);
-+    m_current = current;
-+    m_currentPath = path;
 +}
 +
 +ui::RectF StackFan::fit(const ui::RectF &room, ui::PointF tip)
 +{
 +    update();
-+    m_items = std::min(int(m_contents->items().size()), capacity(tip.y - room.y));
++    const int count = int(m_contents->items().size());
++    const double height = tip.y - room.y;
++    m_items = count <= capacity(height, kSmallest) ? count : std::max(capacity(height, 1), 1);
++    m_scale = 1;
++    while (m_scale > kSmallest && capacity(height, m_scale) < m_items)
++        m_scale = std::max(kSmallest, m_scale - 0.02);
++
 +    double widest = 0;
 +    for (int index = 0; index < cellCount(); ++index) {
 +        m_cells.push_back(addChild<Cell>(this, index));
-+        widest = std::max(widest, m_cells.back()->width());
++        widest = std::max(widest, m_cells.back()->nameWidth());
 +    }
-+    const double left = widest - kIconSize / 2 + kMargin;
-+    const double right = kIconSize / 2 + kMargin;
-+    m_mirrored = tip.x - left < room.x;
++    const double half = kPitch * m_scale / 2;
++    m_mirrored = tip.x - (half + kNameGap + widest + kPaneBeforeName + kMargin) < room.x;
 +    // Away from the names, as far as the screen goes.
-+    const double length = double(m_items) / kMostItems;
-+    const double most = (m_mirrored ? tip.x - room.x : room.right() - tip.x) - right;
-+    m_bend = std::clamp(kBend * length * length, 0.0, std::max(0.0, most));
++    const double beside = (m_mirrored ? tip.x - room.x : room.right() - tip.x) - half - kPanePastIcon - kMargin;
++    const double length = (kBeforeFirst + m_items * kPitch) * m_scale;
++    arrange(std::clamp(2 * beside / (length * length), 0.0, 1 / (kRadius * m_scale)));
 +
-+    const double height = cellCount() * kPitch + 2 * kMargin;
-+    const double before = std::ceil(m_mirrored ? right + m_bend : left);
-+    const double after = std::ceil(m_mirrored ? left : right + m_bend);
-+    const ui::RectF rect {std::round(tip.x - before), tip.y - height, before + after, height};
-+    m_origin = {tip.x - rect.x, height - kMargin - kPitch / 2};
++    double left = 0;
++    double top = 0;
++    double right = 0;
++    for (int index = 0; index < cellCount(); ++index) {
++        const Row &row = m_rows[size_t(index)];
++        const ui::RectF bounds = turnedBounds(m_cells[size_t(index)]->pane(), row.tilt);
++        left = std::min(left, row.centre.x + bounds.x);
++        right = std::max(right, row.centre.x + bounds.right());
++        top = std::min(top, row.centre.y + bounds.y);
++    }
++    const double x = std::max(room.x, std::floor(tip.x + left - kMargin));
++    const double y = std::max(room.y, std::floor(tip.y + top - kMargin));
++    const ui::RectF rect {x, y, std::min(room.right(), std::ceil(tip.x + right + kMargin)) - x, tip.y - y};
++    const ui::PointF origin {tip.x - rect.x, tip.y - rect.y};
++    for (int index = 0; index < cellCount(); ++index) {
++        m_rows[size_t(index)].centre += origin;
++        m_cells[size_t(index)]->setRow(m_rows[size_t(index)]);
++    }
++
 +    if (!m_currentPath.empty()) {
 +        const auto first = m_contents->items().begin();
 +        const auto it = std::find_if(first, first + m_items,
@@ -479,6 +655,25 @@ index 0000000..203230e
 +    }
 +    requestLayout();
 +    return rect;
++}
++
++// From the tip, upwards.
++void StackFan::arrange(double curvature)
++{
++    m_rows.clear();
++    const double sign = m_mirrored ? -1 : 1;
++    const auto on = [curvature](double length) -> ui::PointF {
++        if (curvature < 1e-9)
++            return {0, length};
++        return {(1 - std::cos(length * curvature)) / curvature, std::sin(length * curvature) / curvature};
++    };
++    const double first = on(kBeforeFirst * m_scale).y;
++    for (int index = 0; index < cellCount(); ++index) {
++        const double length = (kBeforeFirst + index * kPitch) * m_scale;
++        const ui::PointF point = on(length);
++        m_rows.push_back({{sign * point.x, first - point.y - kFirst * m_scale},
++                          sign * length * curvature * 180 / std::numbers::pi});
++    }
 +}
 +
 +void StackFan::open()
@@ -497,44 +692,58 @@ index 0000000..203230e
 +
 +void StackFan::layout()
 +{
-+    for (int index = 0; index < int(m_cells.size()); ++index) {
-+        const double along = m_items > 0 ? double(index) / m_items : 0;
-+        const double side = m_bend * along * along * (m_mirrored ? -1 : 1);
-+        const double x = std::round(m_origin.x + side);
-+        const double width = m_cells[size_t(index)]->width();
-+        m_cells[size_t(index)]->setGeometry({m_mirrored ? x - kIconSize / 2 : x + kIconSize / 2 - width,
-+                                             m_origin.y - index * kPitch - kPitch / 2, width, kPitch});
-+    }
 +    place();
 +}
 +
-+// Each out of the icon to its place, those further up a little later.
++// Each from the first one, over the icon, to its place, those further up a little
++// later.
 +void StackFan::place()
 +{
 +    for (int index = 0; index < int(m_cells.size()); ++index) {
-+        Cell *cell = m_cells[size_t(index)];
 +        const double start = m_items > 0 ? kStagger * index / m_items : 0;
 +        const double t = std::clamp((m_progress - start) / (1 - kStagger), 0.0, 1.0);
 +        const double left = std::pow(1 - t, 3);
 +        ui::Transform transform;
-+        if (left > 0) {
-+            const ui::RectF rect = cell->geometry();
-+            const double icon = rect.x + (m_mirrored ? kIconSize / 2 : rect.width - kIconSize / 2);
-+            transform.translation = {(m_origin.x - icon) * left, (m_origin.y - rect.y) * left};
-+        }
-+        cell->setTransform(transform);
-+        cell->setOpacity(1 - left);
++        if (left > 0)
++            transform.translation = (m_rows.front().centre - m_rows[size_t(index)].centre) * left;
++        m_cells[size_t(index)]->setTransform(transform);
++        m_cells[size_t(index)]->setOpacity(1 - left);
 +    }
++    updateGlass();
++}
++
++// One glass for all of them, so that what is behind is blurred once.
++void StackFan::updateGlass()
++{
++    if (!window())
++        return;
++    m_glass.clear();
++    for (const Cell *cell : m_cells)
++        cell->addGlass(m_glass);
++    // Without a shape all of the rect would be glass.
++    const ui::RectF rect = m_glass.isEmpty()
++            ? ui::RectF {}
++            : localRect().adjusted(-kGlassOutset, -kGlassOutset, kGlassOutset, kGlassOutset);
++    if (rect != m_glassRect) {
++        m_glassRect = rect;
++        window()->setBackgroundBlur(rect, 0);
++    }
++    window()->setBackgroundBlurShape(m_glass);
 +}
 +
 +void StackFan::setCurrent(int index)
 +{
-+    m_current = std::clamp(index, -1, cellCount() - 1);
++    const int before = std::exchange(m_current, std::clamp(index, -1, cellCount() - 1));
 +    const std::vector<StackItem> &items = m_contents->items();
 +    m_currentPath = m_current >= 0 && m_current < std::min(m_items, int(items.size())) ? items[size_t(m_current)].path
 +                                                                                      : std::string();
-+    for (Cell *cell : m_cells)
-+        cell->currentChanged();
++    if (m_current == before)
++        return;
++    for (const int changed : {before, m_current}) {
++        if (changed >= 0 && changed < int(m_cells.size()))
++            m_cells[size_t(changed)]->requestPaint();
++    }
++    updateGlass();
 +}
 +
 +// Up leads away from the dock.
@@ -552,13 +761,96 @@ index 0000000..203230e
 +    return {origin.x, origin.y, rect.width, rect.height};
 +}
 +
++ui::PointF StackFan::iconCentre(int index) const
++{
++    return mapToWindow(m_rows[size_t(index)].centre);
++}
++
++ui::PointF StackFan::alongRow(int index, ui::PointF point) const
++{
++    const Row &row = m_rows[size_t(index)];
++    const ui::PointF from = point - row.centre;
++    const double cos = std::cos(radians(row.tilt));
++    const double sin = std::sin(radians(row.tilt));
++    return {from.x * cos + from.y * sin, from.y * cos - from.x * sin};
++}
++
++int StackFan::rowAt(ui::PointF point) const
++{
++    int found = -1;
++    double nearest = 0;
++    for (int index = 0; index < int(m_cells.size()); ++index) {
++        const ui::PointF along = alongRow(index, point);
++        // Two of them overlap a little at one end.
++        if (m_cells[size_t(index)]->pane().contains(along) && (found < 0 || std::abs(along.y) < nearest)) {
++            found = index;
++            nearest = std::abs(along.y);
++        }
++    }
++    return found;
++}
++
++void StackFan::pointerPress(const ui::PointerEvent &event)
++{
++    const int row = rowAt(event.position);
++    m_pressed = row >= 0 ? m_cells[size_t(row)] : nullptr;
++    if (!m_pressed) {
++        if (onPressedBeside)
++            onPressedBeside();
++        return;
++    }
++    ui::PointerEvent inCell = event;
++    inCell.position = m_pressed->centre() + alongRow(row, event.position);
++    m_pressed->pointerPress(inCell);
++}
++
++void StackFan::pointerMove(const ui::PointerEvent &event)
++{
++    if (!m_pressed)
++        return;
++    ui::PointerEvent inCell = event;
++    inCell.position = m_pressed->centre() + alongRow(m_pressed->index(), event.position);
++    m_pressed->pointerMove(inCell);
++}
++
++void StackFan::pointerRelease(const ui::PointerEvent &event)
++{
++    Cell *cell = std::exchange(m_pressed, nullptr);
++    if (!cell)
++        return;
++    ui::PointerEvent inCell = event;
++    inCell.position = rowAt(event.position) == cell->index() ? cell->centre() : ui::PointF {-1, -1};
++    cell->pointerRelease(inCell);
++}
++
++void StackFan::hoverChanged()
++{
++    if (!isHovered())
++        setHovered(-1);
++}
++
++void StackFan::hoverMove(const ui::PointerEvent &event)
++{
++    setHovered(rowAt(event.position));
++}
++
++// A pointer that rests leaves the current one to the keys.
++void StackFan::setHovered(int row)
++{
++    if (row == m_hovered)
++        return;
++    const int before = std::exchange(m_hovered, row);
++    if (row >= 0 || m_current == before)
++        setCurrent(row);
++}
++
 +} // namespace cutefish::shell
 diff --git a/src/shell/dock/stack_fan.h b/src/shell/dock/stack_fan.h
 new file mode 100644
-index 0000000..3ddbda0
+index 0000000..093e9c4
 --- /dev/null
 +++ b/src/shell/dock/stack_fan.h
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,115 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -566,11 +858,13 @@ index 0000000..3ddbda0
 +#ifndef CUTEFISH_SHELL_DOCK_STACK_FAN_H_
 +#define CUTEFISH_SHELL_DOCK_STACK_FAN_H_
 +
++#include <functional>
 +#include <memory>
 +#include <string>
 +#include <vector>
 +
 +#include "shell/dock/stack_view.h"
++#include "ui/path.h"
 +
 +namespace cutefish::ui {
 +class Animation;
@@ -578,20 +872,22 @@ index 0000000..3ddbda0
 +
 +namespace cutefish::shell {
 +
-+// The first items in a slightly curved column that rises from the icon, the
-+// first one next to the dock.
++// The first items along an arc that rises from the icon and leans to the side,
++// the first one next to the dock. Each is turned as the arc is where it stands,
++// its name with it.
 +class StackFan : public StackView
 +{
 +public:
-+    static constexpr double kIconSize = 48;
-+    static constexpr double kPitch = 60;
-+    static constexpr int kMostItems = 10;
++    // From one item to the next, which is also the size of their icons.
++    static constexpr double kPitch = 64;
++    // It gets this much smaller before it shows fewer items.
++    static constexpr double kSmallest = 0.8;
 +
 +    StackFan();
 +    ~StackFan() override;
 +
-+    // As many items as there is room for above the dock.
-+    static int capacity(double height);
++    // As many items as there is room for above the dock, at a scale.
++    static int capacity(double height, double scale);
 +
 +    void setContents(std::shared_ptr<StackContents> contents, const std::string &header) override;
 +    void update() override;
@@ -600,35 +896,71 @@ index 0000000..3ddbda0
 +    ui::RectF fit(const ui::RectF &room, ui::PointF tip);
 +    // Lets the items rise out of the icon.
 +    void open();
++    bool isOpening() const { return m_progress < 1; }
 +
 +    int cellCount() const override { return m_items + 1; }
 +    int current() const override { return m_current; }
 +    void setCurrent(int index) override;
 +    void moveCurrent(int columns, int rows) override;
++    // The bounds of the turned item.
 +    ui::RectF cellRect(int index) override;
++    // The middle of its icon, in window coordinates, and the degrees it is
++    // turned, clockwise.
++    ui::PointF iconCentre(int index) const;
++    double tilt(int index) const { return m_rows[size_t(index)].tilt; }
++    double scale() const { return m_scale; }
++    bool isMirrored() const { return m_mirrored; }
++    // What of the window is glass.
++    const ui::Path &glass() const { return m_glass; }
++
++    // Where none of the items is.
++    std::function<void()> onPressedBeside;
++
++    bool acceptsPointer() const override { return true; }
 +
 +protected:
 +    void layout() override;
++    void pointerPress(const ui::PointerEvent &event) override;
++    void pointerMove(const ui::PointerEvent &event) override;
++    void pointerRelease(const ui::PointerEvent &event) override;
++    void hoverChanged() override;
++    void hoverMove(const ui::PointerEvent &event) override;
 +
 +private:
 +    class Cell;
 +
++    // Where an item stands on the arc.
++    struct Row {
++        ui::PointF centre;
++        double tilt = 0;
++    };
++
++    void arrange(double curvature);
++    // As if the item were not turned, from the middle of its icon.
++    ui::PointF alongRow(int index, ui::PointF point) const;
++    // -1 for none.
++    int rowAt(ui::PointF point) const;
++    void setHovered(int row);
 +    void place();
++    void updateGlass();
 +
 +    std::shared_ptr<StackContents> m_contents;
 +    std::vector<Cell *> m_cells;
++    std::vector<Row> m_rows;
 +    int m_items = 0;
 +    int m_current = -1;
 +    // Of the current item, which keeps it when others come or go.
 +    std::string m_currentPath;
-+    // The middle of the first item, in the view.
-+    ui::PointF m_origin;
-+    // How far the last one is off to the side.
-+    double m_bend = 0;
++    int m_hovered = -1;
++    // Holds the pointer.
++    Cell *m_pressed = nullptr;
++    double m_scale = 1;
 +    // The names are on the left, or where there is no room for them on the right.
 +    bool m_mirrored = false;
 +    double m_progress = 1;
 +    std::unique_ptr<ui::Animation> m_animation;
++    ui::Path m_glass;
++    ui::RectF m_glassRect;
 +};
 +
 +} // namespace cutefish::shell
@@ -774,8 +1106,182 @@ index 002bb70..3c670d5 100644
  protected:
      void layout() override;
      void childrenLaidOut() override;
+diff --git a/src/shell/dock/stack_item_icon.cpp b/src/shell/dock/stack_item_icon.cpp
+index 921461a..3d77fd0 100644
+--- a/src/shell/dock/stack_item_icon.cpp
++++ b/src/shell/dock/stack_item_icon.cpp
+@@ -16,6 +16,9 @@ namespace cutefish::shell {
+ 
+ static constexpr ui::Color kBlack {0, 0, 0, 255};
+ static constexpr double kRim = 0.75;
++// Of an icon's square, what the theme's artwork fills: a thumbnail beside it is
++// as large.
++static constexpr double kArtwork = 0.875;
+ 
+ static ui::Path ring(const ui::RectF &rect, double radius, double width)
+ {
+@@ -36,6 +39,25 @@ void paintGlassRim(ui::Painter &painter, const ui::RectF &rect, double radius)
+                      ui::LinearGradient::vertical(rect, light.withAlpha(dark ? 0.5 : 0.9), light.withAlpha(dark ? 0.2 : 0.5)));
+ }
+ 
++// Unpremultiplied 0xAARRGGBB, as Painter::drawImage takes it.
++static ui::Image imageOf(const ui::Bitmap &bitmap)
++{
++    if (bitmap.isNull())
++        return {};
++    ui::Image image(bitmap.width(), bitmap.height());
++    for (int y = 0; y < bitmap.height(); ++y) {
++        for (int x = 0; x < bitmap.width(); ++x) {
++            const uint32_t pixel = bitmap.pixel(x, y);
++            const uint32_t a = pixel >> 24;
++            const auto channel = [a](uint32_t value) {
++                return uint8_t(a ? std::min<uint32_t>(255, ((value & 255) * 255 + a / 2) / a) : 0);
++            };
++            image.setPixel(x, y, {channel(pixel >> 16), channel(pixel >> 8), channel(pixel), uint8_t(a)});
++        }
++    }
++    return image;
++}
++
+ StackItemIcon::StackItemIcon()
+     : m_icon(addChild<FileThemeIcon>())
+ {
+@@ -62,7 +84,7 @@ void StackItemIcon::setIconName(const std::string &name, const std::string &fall
+     m_name = name;
+     m_fallback = fallback;
+     m_thumbnail = {};
+-    m_icon->setVisible(true);
++    m_icon->setVisible(!m_tilt);
+     requestLayout();
+     requestPaint();
+ }
+@@ -74,6 +96,29 @@ void StackItemIcon::setSilhouette(bool silhouette)
+         m_icon->setColor(kBlack);
+ }
+ 
++void StackItemIcon::setTilt(double degrees)
++{
++    m_tilt = degrees;
++    m_icon->setVisible(false);
++    requestPaint();
++}
++
++ui::Bitmap StackItemIcon::dragImage(double scale)
++{
++    const std::optional<double> tilt = m_tilt;
++    if (tilt)
++        m_tilt = 0;
++    ui::Bitmap image = grab(scale);
++    m_tilt = tilt;
++    return image;
++}
++
++ui::RectF StackItemIcon::visualRect() const
++{
++    const double corner = m_tilt ? localRect().width * 0.21 : 0;
++    return localRect().adjusted(-corner, -corner, corner, corner);
++}
++
+ void StackItemIcon::layout()
+ {
+     const int size = int(std::lround(localRect().width));
+@@ -87,9 +132,42 @@ void StackItemIcon::layout()
+ 
+ void StackItemIcon::paint(ui::Painter &painter)
+ {
++    if (m_thumbnail.isNull() && !m_tilt)
++        return;
++    painter.save();
++    if (m_tilt)
++        painter.rotate(*m_tilt, {localRect().width / 2, localRect().height / 2});
+     if (m_thumbnail.isNull())
++        paintThemeIcon(painter);
++    else
++        paintThumbnail(painter);
++    painter.restore();
++}
++
++void StackItemIcon::paintThemeIcon(ui::Painter &painter)
++{
++    const std::string &name = m_icon->iconName();
++    const int size = int(std::lround(localRect().width));
++    if (name.empty() || size <= 0)
++        return;
++    if (!FileThemeIcon::isReady(name, size, painter.scale(), [this, alive = std::weak_ptr<bool>(m_alive)] {
++            if (!alive.expired())
++                requestPaint();
++        }))
+         return;
+-    const ui::RectF slot = localRect();
++    const std::string key = ui::Theme::current().iconTheme + '/' + name + '@' + std::to_string(size) + 'x'
++            + std::to_string(painter.scale());
++    if (key != m_turnedKey) {
++        m_turned = imageOf(ui::themeIconBitmap(name, size, painter.scale()));
++        m_turnedKey = key;
++    }
++    painter.drawImage(m_turned, localRect());
++}
++
++void StackItemIcon::paintThumbnail(ui::Painter &painter)
++{
++    const double inset = m_tilt ? localRect().width * (1 - kArtwork) / 2 : 0;
++    const ui::RectF slot = localRect().adjusted(inset, inset, -inset, -inset);
+     const double scale = std::min(slot.width / m_thumbnail.width(), slot.height / m_thumbnail.height());
+     const double width = m_thumbnail.width() * scale;
+     const double height = m_thumbnail.height() * scale;
+diff --git a/src/shell/dock/stack_item_icon.h b/src/shell/dock/stack_item_icon.h
+index 50a4200..cc2df26 100644
+--- a/src/shell/dock/stack_item_icon.h
++++ b/src/shell/dock/stack_item_icon.h
+@@ -6,11 +6,14 @@
+ #define CUTEFISH_SHELL_DOCK_STACK_ITEM_ICON_H_
+ 
+ #include <memory>
++#include <optional>
+ #include <string>
+ #include <vector>
+ 
+ #include "shell/dock/stack_contents.h"
++#include "ui/bitmap.h"
+ #include "ui/image.h"
++#include "ui/path.h"
+ #include "ui/view.h"
+ 
+ namespace cutefish::ui {
+@@ -33,18 +36,31 @@ public:
+     void setIconName(const std::string &name, const std::string &fallback = {});
+     // All of it in black, to darken another.
+     void setSilhouette(bool silhouette);
++    // Turned clockwise about the middle by the degrees, and drawn smoothly for it.
++    void setTilt(double degrees);
++    // Upright, to be dragged.
++    ui::Bitmap dragImage(double scale);
+     bool hasThumbnail() const { return !m_thumbnail.isNull(); }
+ 
++    ui::RectF visualRect() const override;
++
+ protected:
+     void layout() override;
+     void paint(ui::Painter &painter) override;
+ 
+ private:
++    void paintThumbnail(ui::Painter &painter);
++    void paintThemeIcon(ui::Painter &painter);
++
+     ui::ThemeIcon *m_icon;
+     std::string m_name;
+     std::string m_fallback;
+     ui::Image m_thumbnail;
+     bool m_silhouette = false;
++    std::optional<double> m_tilt;
++    // The theme's icon, for the tilt.
++    ui::Image m_turned;
++    std::string m_turnedKey;
+     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+ };
+ 
 diff --git a/src/shell/dock/stack_popup.cpp b/src/shell/dock/stack_popup.cpp
-index c2f5cdd..0738f78 100644
+index c2f5cdd..3a3033e 100644
 --- a/src/shell/dock/stack_popup.cpp
 +++ b/src/shell/dock/stack_popup.cpp
 @@ -10,6 +10,7 @@
@@ -786,7 +1292,16 @@ index c2f5cdd..0738f78 100644
  #include "shell/dock/stack_grid.h"
  #include "ui/event.h"
  #include "ui/keys.h"
-@@ -29,27 +30,43 @@ static constexpr std::chrono::milliseconds kTypingPause(1000);
+@@ -22,6 +23,8 @@ namespace cutefish::shell {
+ static constexpr double kArrowWidth = 14;
+ static constexpr double kArrowLength = 8;
+ static constexpr double kMargin = 8;
++// More open as a grid by themselves.
++static constexpr int kMostInFan = 10;
+ // A folder read this fast opens at once, without a sign of loading.
+ static constexpr std::chrono::milliseconds kWait(150);
+ static constexpr std::chrono::milliseconds kTypingPause(1000);
+@@ -29,27 +32,37 @@ static constexpr std::chrono::milliseconds kTypingPause(1000);
  class StackPopup::Root final : public ui::View
  {
  public:
@@ -811,12 +1326,6 @@ index c2f5cdd..0738f78 100644
  protected:
 -    void layout() override { m_popup->m_grid->setGeometry(shape.bodyRect()); }
 +    void layout() override { m_view->setGeometry(m_body); }
-+    // Beside the items of a fan.
-+    void pointerPress(const ui::PointerEvent &) override
-+    {
-+        if (m_popup->m_fan)
-+            m_popup->later([popup = m_popup] { popup->close(); });
-+    }
      bool keyPress(const ui::KeyEvent &event) override { return m_popup->keyPress(event); }
  
  private:
@@ -834,7 +1343,7 @@ index c2f5cdd..0738f78 100644
  {
      m_levels.push_back({std::move(contents), {}});
      m_changed = m_levels.back().contents->changed.connect([this] { contentsChanged(); });
-@@ -90,30 +107,68 @@ void StackPopup::show()
+@@ -90,30 +103,67 @@ void StackPopup::show()
      m_wait.stop();
      m_window = ui::Window::createPopup(m_parent, {}, true);
      m_window->onCloseRequested = [this] { later([this] { close(); }); };
@@ -859,9 +1368,9 @@ index c2f5cdd..0738f78 100644
 +    if (m_place.edge != ui::BubbleShape::Edge::Bottom || m_levels.size() > 1
 +        || shown.state() != StackContents::State::Ready)
 +        return false;
-+    const int capacity = StackFan::capacity(m_place.tip.y - m_place.available.y);
++    const int capacity = StackFan::capacity(m_place.tip.y - m_place.available.y - kMargin, StackFan::kSmallest);
 +    return m_viewWanted == DockStack::View::Fan ? capacity > 0
-+            : m_viewWanted == DockStack::View::Automatic && int(shown.items().size()) <= capacity;
++            : m_viewWanted == DockStack::View::Automatic && int(shown.items().size()) <= std::min(capacity, kMostInFan);
  }
  
  void StackPopup::showLevel()
@@ -875,6 +1384,8 @@ index c2f5cdd..0738f78 100644
 +        m_view->onActivated = [this](int index, uint32_t modifiers) {
 +            later([this, index, modifiers] { activate(index, modifiers); });
 +        };
++        if (m_fan)
++            m_fan->onPressedBeside = [this] { later([this] { close(); }); };
 +        m_view->onBack = [this] { later([this] { back(); }); };
 +        auto root = std::make_unique<Root>(this, m_view);
 +        m_root = root.get();
@@ -889,11 +1400,8 @@ index c2f5cdd..0738f78 100644
 +{
 +    const ui::RectF room = m_place.available.adjusted(kMargin, kMargin, -kMargin, -kMargin);
 +    const ui::RectF rect = m_fan ? m_fan->fit(room, m_place.tip) : placeGrid(room);
-+    if (m_fan) {
++    if (m_fan)
 +        m_root->setBody({0, 0, rect.width, rect.height});
-+        m_window->setBackgroundBlur({}, 0);
-+        m_window->setBackgroundBlurShape({});
-+    }
 +    m_window->resize(rect.size());
 +    ui::PopupPlacement placement;
 +    placement.anchorRect = {rect.x, rect.y, 1, 1};
@@ -914,7 +1422,7 @@ index c2f5cdd..0738f78 100644
      const double across = bottom ? m_place.tip.y - room.y
              : m_place.edge == Edge::Left ? room.right() - m_place.tip.x
                                           : m_place.tip.x - room.x;
-@@ -140,20 +195,10 @@ void StackPopup::place()
+@@ -140,20 +190,10 @@ void StackPopup::place()
                    within(m_place.tip.y, shape.height, room.y, room.height)};
          shape.arrowPosition = m_place.tip.y - origin.y;
      }
@@ -937,7 +1445,7 @@ index c2f5cdd..0738f78 100644
  }
  
  void StackPopup::contentsChanged()
-@@ -162,7 +207,11 @@ void StackPopup::contentsChanged()
+@@ -162,7 +202,11 @@ void StackPopup::contentsChanged()
          show();
          return;
      }
@@ -950,7 +1458,7 @@ index c2f5cdd..0738f78 100644
      place();
  }
  
-@@ -185,15 +234,16 @@ void StackPopup::back()
+@@ -185,15 +229,16 @@ void StackPopup::back()
      const std::vector<StackItem> &items = contents().items();
      const auto it = std::find_if(items.begin(), items.end(), [&path](const StackItem &item) { return item.path == path; });
      if (it != items.end())
@@ -970,7 +1478,7 @@ index c2f5cdd..0738f78 100644
          const std::string path = contents().path();
          close();
          if (onOpenInFileManager)
-@@ -202,7 +252,8 @@ void StackPopup::activate(int index, uint32_t modifiers)
+@@ -202,7 +247,8 @@ void StackPopup::activate(int index, uint32_t modifiers)
      }
      const StackItem item = items[size_t(index)];
      const bool shows = modifiers & (ui::SuperModifier | ui::ControlModifier);
@@ -980,7 +1488,7 @@ index c2f5cdd..0738f78 100644
          enter(item);
          return;
      }
-@@ -220,33 +271,33 @@ bool StackPopup::keyPress(const ui::KeyEvent &event)
+@@ -220,33 +266,33 @@ bool StackPopup::keyPress(const ui::KeyEvent &event)
          later([this] { close(); });
          return true;
      case ui::key::Left:
@@ -1021,7 +1529,7 @@ index c2f5cdd..0738f78 100644
          return true;
      }
      if (command || event.text.empty() || uint8_t(event.text.front()) < ' ')
-@@ -263,8 +314,8 @@ void StackPopup::find(const std::string &text)
+@@ -263,8 +309,8 @@ void StackPopup::find(const std::string &text)
      const std::vector<StackItem> &items = contents().items();
      const auto it = std::find_if(items.begin(), items.end(),
                                   [this](const StackItem &item) { return toLower(item.name).starts_with(m_typed); });
@@ -1213,7 +1721,7 @@ index 0000000..deaf780
 +
 +#endif // CUTEFISH_SHELL_DOCK_STACK_VIEW_H_
 diff --git a/tests/shell/shell_components_test.cpp b/tests/shell/shell_components_test.cpp
-index ba20746..0234f1c 100644
+index ba20746..07b1770 100644
 --- a/tests/shell/shell_components_test.cpp
 +++ b/tests/shell/shell_components_test.cpp
 @@ -32,6 +32,7 @@
@@ -1224,7 +1732,23 @@ index ba20746..0234f1c 100644
  #include "shell/dock/stack_grid.h"
  #include "shell/dock/stack_popup.h"
  #include "shell/osd/level_track.h"
-@@ -2134,6 +2135,137 @@ TEST_F(DockStackTest, AMagnifiedDockStaysSoWhileAFolderIsOpen)
+@@ -1927,6 +1928,15 @@ protected:
+                 ->geometry();
+     }
+ 
++    void settleFan(shell::StackFan *fan)
++    {
++        ASSERT_TRUE(test::runUntil([&] {
++            frame();
++            return !fan->isOpening();
++        }));
++        frame();
++    }
++
+     void clickCell(shell::DockWindow *dock, int index)
+     {
+         const base::Rect popup = popupGeometry(dock);
+@@ -2134,6 +2144,267 @@ TEST_F(DockStackTest, AMagnifiedDockStaysSoWhileAFolderIsOpen)
      EXPECT_EQ(1, dock->stackIcon(folder)->magnification());
  }
  
@@ -1235,36 +1759,166 @@ index ba20746..0234f1c 100644
 +    auto *dock = openStacks("name stack fan " + folder);
 +    openGrid(dock);
 +    shell::StackPopup *popup = dock->openStack();
-+    ASSERT_NE(nullptr, popup->fan());
-+    EXPECT_EQ(shell::StackFan::kMostItems + 1, popup->fan()->cellCount());
-+    ASSERT_TRUE(test::runUntil([&] {
-+        frame();
-+        return popup->fan()->children().back()->transform().isIdentity();
-+    }));
++    shell::StackFan *fan = popup->fan();
++    ASSERT_NE(nullptr, fan);
++    // More than fit, so as many as do at the full size, and the last cell.
++    EXPECT_EQ(1, fan->scale());
++    EXPECT_GE(fan->cellCount(), 9);
++    settleFan(fan);
 +    const base::Rect bounds = popupGeometry(dock);
 +    EXPECT_TRUE(shell->workArea(*shell->output({})).contains(bounds));
++    EXPECT_LT(bounds.height(), 960);
 +    const base::PointF centre = centreOf(dock, dock->stackIcon(folder));
 +    EXPECT_LT(bounds.bottom(), centre.y());
-+    // The first is next to the dock, its icon above the folder's; the last leans to the side.
-+    const ui::RectF first = popup->fan()->cellRect(0);
-+    const ui::RectF last = popup->fan()->cellRect(popup->fan()->cellCount() - 1);
-+    EXPECT_GT(first.y, last.y);
-+    EXPECT_NEAR(centre.x(), bounds.x() + first.right() - shell::StackFan::kIconSize / 2, 1);
-+    EXPECT_GT(last.right(), first.right() + 50);
++    // The first is next to the dock, its icon above the folder's; from there they
++    // lean over more and more.
++    EXPECT_NEAR(centre.x(), bounds.x() + fan->iconCentre(0).x, 2);
++    for (int index = 1; index < fan->cellCount(); ++index) {
++        const ui::PointF from = fan->iconCentre(index - 1);
++        const ui::PointF to = fan->iconCentre(index);
++        EXPECT_NEAR(shell::StackFan::kPitch, std::hypot(to.x - from.x, to.y - from.y), 0.1);
++        EXPECT_NEAR(1.22, fan->tilt(index) - fan->tilt(index - 1), 0.05);
++        // Turned as the way from one to the next is.
++        const double way = std::atan2(to.x - from.x, from.y - to.y) * 180 / 3.14159265;
++        EXPECT_NEAR((fan->tilt(index) + fan->tilt(index - 1)) / 2, way, 0.05);
++    }
++    EXPECT_NEAR(1.5, fan->tilt(0), 0.1);
 +
 +    key(KEY_UP);
 +    key(KEY_UP);
-+    EXPECT_EQ(1, popup->fan()->current());
++    EXPECT_EQ(1, fan->current());
 +    key(KEY_DOWN);
-+    EXPECT_EQ(0, popup->fan()->current());
++    EXPECT_EQ(0, fan->current());
 +    key(KEY_ENTER);
 +    EXPECT_EQ(nullptr, dock->openStack());
 +
 +    // Beside its items it closes as anywhere else.
 +    openGrid(dock);
-+    click(clock += 20, bounds.x() + 3, bounds.y() + 3, BTN_LEFT);
++    click(clock += 20, bounds.x() + 3, bounds.y() + bounds.height() - 3, BTN_LEFT);
 +    test::processPendingEvents();
 +    EXPECT_EQ(nullptr, dock->openStack());
++}
++
++TEST_F(DockStackTest, AFanIsHitWhereItsTurnedItemsAre)
++{
++    for (const char *name : {"A document with a rather long name.txt", "E.txt", "F.txt", "G.txt"})
++        directory.write(std::string("Folder/") + name, "x");
++    auto *dock = openStacks("name stack fan " + folder);
++    openGrid(dock);
++    shell::StackFan *fan = dock->openStack()->fan();
++    ASSERT_NE(nullptr, fan);
++    settleFan(fan);
++    const base::Rect bounds = popupGeometry(dock);
++    // Along the item, away from the middle of its icon, and across it.
++    const auto at = [&](int index, double along, double across) {
++        const ui::PointF centre = fan->iconCentre(index);
++        const double angle = fan->tilt(index) * 3.14159265 / 180;
++        return base::PointF(bounds.x() + centre.x + along * std::cos(angle) - across * std::sin(angle),
++                            bounds.y() + centre.y + along * std::sin(angle) + across * std::cos(angle));
++    };
++    const auto glassAt = [&](const base::PointF &point) {
++        return fan->glass().contains({point.x() - bounds.x(), point.y() - bounds.y()});
++    };
++    const int last = fan->cellCount() - 1;
++    ASSERT_GE(last, 7);
++    for (int index = 0; index <= last; ++index) {
++        for (const double along : {0.0, -60.0, -90.0}) {
++            for (const double across : {-24.0, 0.0, 24.0}) {
++                const base::PointF point = at(index, along, across);
++                move(clock += 20, point.x(), point.y());
++                EXPECT_EQ(index, fan->current()) << index << ' ' << along << ' ' << across;
++                // All of the current one is glass.
++                EXPECT_TRUE(glassAt(point)) << index << ' ' << along << ' ' << across;
++            }
++        }
++        // Of the others the name, and of the last one the arrow's disc.
++        move(clock += 20, 300, 300);
++        EXPECT_EQ(-1, fan->current());
++        EXPECT_TRUE(glassAt(at(index, -60, 0)));
++        EXPECT_FALSE(glassAt(at(index, -60, 24)));
++        EXPECT_EQ(index == last, glassAt(at(index, 0, 0)));
++    }
++
++    // Pressed on one and let go on another it is no click, however near.
++    const auto press = [&](const base::PointF &from, const base::PointF &to) {
++        move(clock += 20, from.x(), from.y());
++        input.onPointerButton(::at(clock += 5), BTN_LEFT, true);
++        move(clock += 20, to.x(), to.y());
++        input.onPointerButton(::at(clock += 5), BTN_LEFT, false);
++        test::processPendingEvents();
++    };
++    press(at(2, -60, 29), at(2, -60, 35));
++    ASSERT_NE(nullptr, dock->openStack());
++    press(at(2, -60, 23), at(2, -60, 29));
++    EXPECT_EQ(nullptr, dock->openStack());
++    openGrid(dock);
++    fan = dock->openStack()->fan();
++    settleFan(fan);
++}
++
++TEST_F(DockStackTest, AFanFitsTheRoomThereIs)
++{
++    for (int i = 0; i < 6; ++i)
++        directory.write("Folder/more " + std::to_string(i) + ".txt", "x");
++    auto contents = std::make_shared<shell::StackContents>(folder, shell::StackSort::Name);
++    ASSERT_TRUE(test::runUntil([&] { return contents->state() == shell::StackContents::State::Ready; }));
++    ASSERT_EQ(11u, contents->items().size());
++    shell::StackFan fan;
++    fan.setContents(contents, {});
++    const auto fit = [&](const ui::RectF &room, ui::PointF tip) {
++        const ui::RectF rect = fan.fit(room, tip);
++        EXPECT_GE(rect.x, room.x);
++        EXPECT_GE(rect.y, room.y);
++        EXPECT_LE(rect.right(), room.right());
++        EXPECT_EQ(tip.y, rect.bottom());
++        for (int index = 0; index < fan.cellCount(); ++index) {
++            const ui::RectF cell = fan.cellRect(index);
++            EXPECT_TRUE(cell.x >= 0 && cell.y >= 0 && cell.right() <= rect.width && cell.bottom() <= rect.height)
++                    << index << ' ' << cell.x << ' ' << cell.y << ' ' << cell.right() << ' ' << cell.bottom();
++        }
++        return rect;
++    };
++    fit({8, 8, 1900, 1100}, {1200, 1100});
++    EXPECT_EQ(12, fan.cellCount());
++    EXPECT_EQ(1, fan.scale());
++    EXPECT_FALSE(fan.isMirrored());
++    const double leaning = fan.tilt(11);
++    EXPECT_NEAR(15, leaning, 0.5);
++
++    // All of them, only smaller.
++    fit({8, 8, 1900, 800}, {1200, 800});
++    EXPECT_EQ(12, fan.cellCount());
++    EXPECT_LT(fan.scale(), 1);
++    EXPECT_GE(fan.scale(), shell::StackFan::kSmallest);
++    fit({8, 8, 1900, 500}, {1200, 500});
++    EXPECT_LT(fan.cellCount(), 8);
++    EXPECT_EQ(1, fan.scale());
++
++    // It leans over no further than the screen goes.
++    fit({8, 8, 1900, 1100}, {1840, 1100});
++    EXPECT_GT(fan.tilt(11), 0);
++    EXPECT_LT(fan.tilt(11), leaning / 2);
++    // The names go where there is room, and it leans the other way.
++    fit({8, 8, 1900, 1100}, {150, 1100});
++    EXPECT_TRUE(fan.isMirrored());
++    EXPECT_LT(fan.tilt(11), fan.tilt(0));
++    EXPECT_LT(fan.tilt(0), 0);
++    EXPECT_LT(fan.iconCentre(11).x, fan.iconCentre(0).x);
++}
++
++TEST_F(DockStackTest, WhileItIsOpenTheIconPointsBackAtTheDock)
++{
++    auto *dock = openStacks("name stack fan " + folder);
++    shell::DockIcon *icon = dock->stackIcon(folder);
++    for (const auto view : {shell::DockStack::View::Fan, shell::DockStack::View::Grid}) {
++        dock->dock().stacks().setView(folder, view);
++        EXPECT_FALSE(icon->isOpen());
++        openGrid(dock);
++        EXPECT_TRUE(icon->isOpen());
++        key(KEY_ESC);
++        ASSERT_EQ(nullptr, dock->openStack());
++        EXPECT_FALSE(icon->isOpen());
++    }
 +}
 +
 +TEST_F(DockStackTest, AFanKeepsItsItemWhileOthersComeAndGo)

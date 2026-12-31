@@ -642,10 +642,10 @@ index 2fb7724..a544616 100644
      bool m_jobsKnown = false;
      bool m_reading = false;
 diff --git a/src/pages/printers/printers.cpp b/src/pages/printers/printers.cpp
-index 0b37864..91510d2 100644
+index abafa17..d166809 100644
 --- a/src/pages/printers/printers.cpp
 +++ b/src/pages/printers/printers.cpp
-@@ -114,6 +114,41 @@ std::vector<Scanner> scannersIn(const std::string& output)
+@@ -176,6 +176,41 @@ std::vector<Scanner> scannersIn(const std::string& output)
      return scanners;
  }
  
@@ -687,7 +687,7 @@ index 0b37864..91510d2 100644
  void dropUserDefault(const std::string& file)
  {
      if (file.empty())
-@@ -541,6 +576,75 @@ void Printers::cancelJob(int job, Done done)
+@@ -603,6 +638,75 @@ void Printers::cancelJob(int job, Done done)
      change({call("JobCancelPurge", int32_t(job), false)}, std::move(done), {}, Kind::OfJobs);
  }
  
@@ -962,7 +962,7 @@ index fc7a8f4..ae36220 100644
          if (adding && outcome.changedSome)
              return tr("The printer was added, but it is not set up. Remove it, then try again.");
 diff --git a/tests/logic/printers_test.cpp b/tests/logic/printers_test.cpp
-index c9cd045..fad10f9 100644
+index fdbb6ae..9c9b5c1 100644
 --- a/tests/logic/printers_test.cpp
 +++ b/tests/logic/printers_test.cpp
 @@ -232,6 +232,72 @@ TEST(PrinterReplies, TellStoredMediaFromThePpds)
@@ -1038,7 +1038,7 @@ index c9cd045..fad10f9 100644
  TEST(PrintServer, IsTheOneOfTheHelper)
  {
      const Folder folder;
-@@ -753,6 +819,41 @@ TEST_F(PrintersTest, LooksAfterThePasswordWhichPrintersGetThePaper)
+@@ -790,6 +856,41 @@ TEST_F(PrintersTest, LooksAfterThePasswordWhichPrintersGetThePaper)
      EXPECT_EQ(paperIndex(fake->list().find("free")->paper), 3);
  }
  
@@ -1080,7 +1080,7 @@ index c9cd045..fad10f9 100644
  TEST_F(PrintersTest, TellsWhyNothingChanged)
  {
      fake->edit([](PrinterList& list) { list = listOf({"a"}); });
-@@ -1002,12 +1103,22 @@ TEST_F(RealCups, IsChanged)
+@@ -1039,12 +1140,22 @@ TEST_F(RealCups, IsChanged)
      ASSERT_TRUE(jobs && jobs->size() == 1);
      EXPECT_EQ((*jobs)[0].id, id);
      EXPECT_EQ((*jobs)[0].title, "Brief an Jörg");
@@ -1103,7 +1103,7 @@ index c9cd045..fad10f9 100644
      EXPECT_EQ(outcome([&](auto done) { model->remove("Drucker_B_ro", done); })->problem, Problem::None);
      // CUPS calls it "not found" when there is none.
      EXPECT_TRUE(model->list().available);
-@@ -1146,6 +1257,11 @@ TEST_F(RealCups, LeavesAPrintingPrinterAlone)
+@@ -1183,6 +1294,11 @@ TEST_F(RealCups, LeavesAPrintingPrinterAlone)
      EXPECT_EQ(ended->printing, (Strings{"Busy"}));
      EXPECT_EQ(paperIndex(model->list().find("Free")->paper), other);
      EXPECT_EQ(paperIndex(model->list().find("Busy")->paper), systemPaper());
