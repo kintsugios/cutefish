@@ -1,0 +1,915 @@
+Windows return to a display that is plugged in again
+
+As on macOS: unplugging a display moves its windows to the ones that are left,
+plugging it in again brings them back to their place, in the state they have.
+One the user moved, resized or gave another state meanwhile stays.
+
+By Sayef Ahmed <68280599+Knownassa@users.noreply.github.com>, taken from
+https://github.com/cutefishos/cutefish-compositor/pull/193 (53be682), which
+upstream has not merged. With two commits of ours on top:
+
+- Identical displays without a serial number are known again at another port.
+- What the user did meanwhile is told apart from what was only shown, dialogs go
+  along with their window, windows return after mirroring ends, and a fullscreen
+  window follows its display and not the connector.
+
+Made from the branch feat-return-windows-to-display, unchanged.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1b8e693..dc5dbbf 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -498,6 +498,8 @@ add_library(cutefish-wm STATIC
+     src/wm/toplevel_event_handler.h
+     src/wm/toplevel_drag.cpp
+     src/wm/toplevel_drag.h
++    src/wm/stranded_windows.cpp
++    src/wm/stranded_windows.h
+     src/wm/window_manager.cpp
+     src/wm/window_manager.h
+     src/wm/quit_all.cpp
+diff --git a/src/display/display_identity.cpp b/src/display/display_identity.cpp
+index d9aa00f..4c1d3cd 100644
+--- a/src/display/display_identity.cpp
++++ b/src/display/display_identity.cpp
+@@ -36,6 +36,7 @@ void DisplayIdentity::assign(std::vector<DisplaySnapshot> &displays)
+     for (const auto &display : displays)
+         ++counts[baseKey(display)];
+     std::set<DisplayId> used;
++    // The ports first, so that a moved display never takes the id of one that stayed.
+     for (auto &display : displays) {
+         const std::string base = baseKey(display);
+         bool duplicate = counts[base] > 1 || m_ambiguous.contains(base);
+@@ -45,21 +46,26 @@ void DisplayIdentity::assign(std::vector<DisplaySnapshot> &displays)
+         if (duplicate)
+             m_ambiguous.insert(base);
+         display.persistentKey = duplicate ? base + '@' + display.portKey : base;
+-        const DisplaySnapshot *match = nullptr;
++        display.sessionId = DisplayId();
+         for (const auto &known : m_known) {
+             if (baseKey(known) == base && known.portKey == display.portKey
+                 && !used.contains(known.sessionId)) {
+-                match = &known;
++                display.sessionId = known.sessionId;
++                used.insert(display.sessionId);
+                 break;
+             }
+         }
+-        if (!match && !duplicate) {
+-            for (const auto &known : m_known) {
+-                if (baseKey(known) == base && !used.contains(known.sessionId)) {
+-                    match = &known;
+-                    break;
+-                }
+-            }
++    }
++    // Identical displays that moved together, as on a dock in another port, keep the order of
++    // their ports.
++    for (auto &display : displays) {
++        if (display.sessionId.isValid())
++            continue;
++        const DisplaySnapshot *match = nullptr;
++        for (const auto &known : m_known) {
++            if (baseKey(known) == baseKey(display) && !used.contains(known.sessionId)
++                && (!match || known.portKey < match->portKey))
++                match = &known;
+         }
+         display.sessionId = match ? match->sessionId
+                                   : DisplayId("output-" + base::Uuid::generate().toString());
+diff --git a/src/wm/stranded_windows.cpp b/src/wm/stranded_windows.cpp
+new file mode 100644
+index 0000000..f3d56bb
+--- /dev/null
++++ b/src/wm/stranded_windows.cpp
+@@ -0,0 +1,87 @@
++// Copyright 2026 Sayef Ahmed
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "wm/stranded_windows.h"
++
++#include <utility>
++
++#include "wm/window.h"
++#include "wm/window_state.h"
++
++namespace cutefish::wm {
++
++namespace {
++
++WindowStateType shownState(const Window *window)
++{
++    const WindowState *state = window->state();
++    return state->isMinimized() ? state->restoreStateType() : state->stateType();
++}
++
++} // namespace
++
++StrandedWindows::StrandedWindows(DisplayAt displayAt)
++    : m_displayAt(std::move(displayAt))
++{
++}
++
++StrandedWindows::Relayout::Relayout(StrandedWindows &windows)
++    : m_windows(windows)
++{
++    if (m_windows.m_relayouts++ == 0)
++        m_windows.dropMoved();
++}
++
++StrandedWindows::Relayout::~Relayout()
++{
++    if (--m_windows.m_relayouts == 0)
++        m_windows.settle();
++}
++
++void StrandedWindows::add(Window *window, Place place)
++{
++    m_entries.try_emplace(window, Entry {std::move(place), shownState(window), window->bounds().topLeft(),
++                                         m_displayAt(window->bounds())});
++}
++
++const StrandedWindows::Place *StrandedWindows::placeOf(Window *window) const
++{
++    const auto it = m_entries.find(window);
++    return it == m_entries.end() || isMoved(window, it->second) ? nullptr : &it->second.place;
++}
++
++void StrandedWindows::remove(const Window *window)
++{
++    m_entries.erase(const_cast<Window *>(window));
++}
++
++void StrandedWindows::takeReturning(const std::function<bool(Window *window, const Place &place)> &back)
++{
++    std::erase_if(m_entries, [&back](const auto &entry) { return back(entry.first, entry.second.place); });
++}
++
++void StrandedWindows::dropMoved()
++{
++    std::erase_if(m_entries, [this](const auto &entry) { return isMoved(entry.first, entry.second); });
++}
++
++void StrandedWindows::settle()
++{
++    for (auto &[window, entry] : m_entries) {
++        entry.settled = window->bounds().topLeft();
++        entry.settledDisplay = m_displayAt(window->bounds());
++    }
++}
++
++bool StrandedWindows::isMoved(const Window *window, const Entry &entry) const
++{
++    if (window->isDragged() || shownState(window) != entry.state)
++        return true;
++    if (entry.state != WindowStateType::Normal)
++        return m_displayAt(window->bounds()) != entry.settledDisplay;
++    // Not the size: a client may settle on a smaller one by itself.
++    return window->bounds().topLeft() != entry.settled;
++}
++
++} // namespace cutefish::wm
+diff --git a/src/wm/stranded_windows.h b/src/wm/stranded_windows.h
+new file mode 100644
+index 0000000..102f08a
+--- /dev/null
++++ b/src/wm/stranded_windows.h
+@@ -0,0 +1,84 @@
++// Copyright 2026 Sayef Ahmed
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CUTEFISH_WM_STRANDED_WINDOWS_H_
++#define CUTEFISH_WM_STRANDED_WINDOWS_H_
++
++#include <functional>
++#include <map>
++#include <optional>
++
++#include "base/geometry.h"
++#include "display/display_types.h"
++#include "wm/types.h"
++
++namespace cutefish::wm {
++
++class Window;
++
++// Windows moved off a display that went away, so they can return to it when it
++// comes back. One the user moves or gives another state meanwhile is dropped.
++class StrandedWindows
++{
++public:
++    struct Place {
++        display::LogicalDisplay display;
++        base::Rect bounds;
++        std::optional<base::Rect> restoreBounds;
++        // Its restore bounds are on a display that stayed, as after fullscreen on a chosen one.
++        bool restoresElsewhere = false;
++    };
++
++    // The display a window with these bounds is on.
++    using DisplayAt = std::function<display::DisplayId(const base::Rect &bounds)>;
++
++    explicit StrandedWindows(DisplayAt displayAt);
++
++    // Held while the window manager lays windows out for new displays or work
++    // areas, so those moves are not taken for the user's.
++    class Relayout
++    {
++    public:
++        explicit Relayout(StrandedWindows &windows);
++        ~Relayout();
++
++        Relayout(const Relayout &) = delete;
++        Relayout &operator=(const Relayout &) = delete;
++
++    private:
++        StrandedWindows &m_windows;
++    };
++
++    // The first display a window was stranded from stands.
++    void add(Window *window, Place place);
++    // For a window that opens at a stranded one, such as its dialog, so it goes along. The place
++    // is the parent's; null if the parent has none any more.
++    const Place *placeOf(Window *window) const;
++    void remove(const Window *window);
++    // Removes each window `back` accepts.
++    void takeReturning(const std::function<bool(Window *window, const Place &place)> &back);
++
++private:
++    struct Entry {
++        Place place;
++        // The state a minimized window goes back to counts as its own.
++        WindowStateType state;
++        // Where the layout left it. A normal window is held to the point, any other to the display,
++        // as its state gives it the bounds.
++        base::Point settled;
++        display::DisplayId settledDisplay;
++    };
++
++    void dropMoved();
++    void settle();
++    bool isMoved(const Window *window, const Entry &entry) const;
++
++    DisplayAt m_displayAt;
++    std::map<Window *, Entry> m_entries;
++    int m_relayouts = 0;
++};
++
++} // namespace cutefish::wm
++
++#endif // CUTEFISH_WM_STRANDED_WINDOWS_H_
+diff --git a/src/wm/toplevel_event_handler.cpp b/src/wm/toplevel_event_handler.cpp
+index d68595f..923c93b 100644
+--- a/src/wm/toplevel_event_handler.cpp
++++ b/src/wm/toplevel_event_handler.cpp
+@@ -336,6 +336,8 @@ void ToplevelEventHandler::completeDrag(DragResult result)
+         } else {
+             resizer->completeDrag();
+             settleDrag(resizer.get(), snapped, initialRestoreBounds);
++            if (resizer->hasMovedOrResized())
++                m_manager->keepWindowInPlace(window);
+         }
+         // After the state change, so the window is never drawn tiled at the drag's bounds.
+         window->setRestoringFromDragInternal(false);
+diff --git a/src/wm/window_manager.cpp b/src/wm/window_manager.cpp
+index 49369ed..21a487e 100644
+--- a/src/wm/window_manager.cpp
++++ b/src/wm/window_manager.cpp
+@@ -88,13 +88,19 @@ const display::LogicalDisplay *displayAround(const std::vector<display::LogicalD
+     return selected;
+ }
+ 
++const display::LogicalDisplay *withId(const std::vector<display::LogicalDisplay> &displays,
++                                      const display::DisplayId &id)
++{
++    const auto it = std::find_if(displays.begin(), displays.end(),
++                                 [&](const auto &logical) { return logical.id == id; });
++    return it == displays.end() ? nullptr : &*it;
++}
++
+ const display::LogicalDisplay *successorOf(const std::vector<display::LogicalDisplay> &displays,
+                                            const display::LogicalDisplay &previous)
+ {
+-    for (const auto &logical : displays) {
+-        if (logical.id == previous.id)
+-            return &logical;
+-    }
++    if (const auto *same = withId(displays, previous.id))
++        return same;
+     for (const auto &logical : displays) {
+         for (const auto &destination : previous.destinations) {
+             if (logical.hasDestination(destination))
+@@ -141,6 +147,10 @@ WindowManager::WindowManager(compositor::Compositor *compositor, input::Seat *se
+     , m_transientManager(std::make_unique<TransientManager>())
+     , m_eventHandler(std::make_unique<ToplevelEventHandler>(this))
+     , m_modality(this)
++    , m_strandedWindows([this](const base::Rect &bounds) {
++        const auto *logical = displayAround(m_previousDisplays, bounds);
++        return logical ? logical->id : display::DisplayId();
++    })
+ {
+     m_activation.addObserver(this);
+     m_mruTracker = std::make_unique<MruWindowTracker>(this);
+@@ -168,6 +178,7 @@ void WindowManager::setOutputBounds(const base::Rect &bounds)
+     if (bounds == m_outputBounds)
+         return;
+     m_outputBounds = bounds;
++    const StrandedWindows::Relayout relayout(m_strandedWindows);
+     followDisplays();
+     setWorkArea(zonedWorkArea(m_outputBounds, m_outputBounds, {}, true));
+     // With a display manager, its displaysChanged follows once windows are on the new outputs.
+@@ -192,6 +203,7 @@ void WindowManager::setDisplayManager(display::DisplayManager *manager)
+                 if (!m_displayManager->applied()
+                     || m_displayManager->applied()->logicalDisplays.empty())
+                     return;
++                const StrandedWindows::Relayout relayout(m_strandedWindows);
+                 followDisplays();
+                 const WMEvent event(WMEventType::WorkAreaChanged);
+                 for (Window *window : std::vector<Window *>(m_stackingOrder)) {
+@@ -239,10 +251,15 @@ void WindowManager::followDisplays()
+             std::exchange(m_previousDisplays, displays);
+     if (previous.empty())
+         return;
++    const StrandedWindows::Relayout relayout(m_strandedWindows);
+     const auto primary = std::find_if(displays.begin(), displays.end(),
+                                       [](const auto &logical) { return logical.primary; });
+     const display::LogicalDisplay &fallback =
+             primary != displays.end() ? *primary : displays.front();
++    const auto fit = [&](const base::Rect &rect, const display::LogicalDisplay &to, const Window &window) {
++        const auto area = zonedWorkArea(to.workArea, to.bounds, to.waylandName, to.primary);
++        return fitInside(rect, area, window);
++    };
+     const auto follow = [&](const base::Rect &rect, const Window &window) {
+         const auto *from = displayAround(previous, rect);
+         if (!from || from->bounds.isEmpty())
+@@ -256,17 +273,54 @@ void WindowManager::followDisplays()
+             offset = {int(float(offset.x()) / from->bounds.width() * to->bounds.width()),
+                       int(float(offset.y()) / from->bounds.height() * to->bounds.height())};
+         }
+-        const auto area = zonedWorkArea(to->workArea, to->bounds, to->waylandName, to->primary);
+-        return fitInside(base::Rect(to->bounds.topLeft() + offset, rect.size()), area, window);
++        return fit(base::Rect(to->bounds.topLeft() + offset, rect.size()), *to, window);
+     };
+     for (Window *window : std::vector<Window *>(m_stackingOrder)) {
+         if (!hasWindow(window) || window->isShellWindow() || window->isPopup()
+             || !window->state())
+             continue;
+-        window->setBounds(follow(window->bounds(), *window));
++        const base::Rect bounds = window->bounds();
++        std::optional<base::Rect> restoreBounds;
+         if (window->state()->hasRestoreBounds())
+-            window->state()->setRestoreBounds(follow(window->state()->restoreBounds(), *window));
++            restoreBounds = window->state()->restoreBounds();
++        window->setBounds(follow(bounds, *window));
++        if (restoreBounds)
++            window->state()->setRestoreBounds(follow(*restoreBounds, *window));
++        // The connector names the display it was asked onto, and another monitor may be there next.
++        if (const auto output = m_windowOutputs.find(window); output != m_windowOutputs.end()) {
++            for (const auto &old : previous) {
++                if (old.waylandName != output->second)
++                    continue;
++                const display::LogicalDisplay *to = successorOf(displays, old);
++                output->second = (to ? *to : fallback).waylandName;
++                break;
++            }
++        }
++        // One that joined a mirror is gone too, as it shows another display's windows.
++        const display::LogicalDisplay *from = displayAround(previous, bounds);
++        if (from && !from->bounds.isEmpty() && !withId(displays, from->id)) {
++            const bool elsewhere =
++                    restoreBounds && displayAround(previous, *restoreBounds)->id != from->id;
++            m_strandedWindows.add(window, {*from, bounds, restoreBounds, elsewhere});
++        }
+     }
++    // After every window followed its display: a returning one may move the others.
++    m_strandedWindows.takeReturning([&](Window *window, const StrandedWindows::Place &place) {
++        const display::LogicalDisplay *to = withId(displays, place.display.id);
++        if (!to)
++            return false;
++        const auto back = [&](const base::Rect &rect) {
++            const base::Rect moved = rect.translated(to->bounds.topLeft() - place.display.bounds.topLeft());
++            return to->bounds.size() == place.display.bounds.size() ? moved : fit(moved, *to, *window);
++        };
++        if (const auto output = m_windowOutputs.find(window); output != m_windowOutputs.end())
++            output->second = to->waylandName;
++        // The new work area then lays out a maximized, snapped or fullscreen window there.
++        window->setBounds(back(place.bounds));
++        if (window->state()->hasRestoreBounds() && !place.restoresElsewhere)
++            window->state()->setRestoreBounds(back(place.restoreBounds.value_or(place.bounds)));
++        return true;
++    });
+ }
+ 
+ void WindowManager::notifyOutputsChanged()
+@@ -331,6 +385,13 @@ void WindowManager::clearWindowOutput(Window *window)
+     m_windowOutputs.erase(window);
+ }
+ 
++void WindowManager::keepWindowInPlace(Window *window)
++{
++    m_strandedWindows.remove(window);
++    for (Window *child : window->transientChildren())
++        keepWindowInPlace(child);
++}
++
+ base::Rect WindowManager::workAreaFor(const Window *window) const
+ {
+     return workAreaFor(window, window ? window->bounds() : base::Rect());
+@@ -515,6 +576,7 @@ void WindowManager::updateWorkAreas()
+     if (maximized == m_maximizedOutputs)
+         return;
+     m_maximizedOutputs = std::move(maximized);
++    const StrandedWindows::Relayout relayout(m_strandedWindows);
+     applyExclusiveZones();
+     if (m_displayManager)
+         notifyWorkAreaChanged();
+@@ -533,6 +595,7 @@ void WindowManager::notifyWorkAreaChanged()
+ void WindowManager::setExclusiveZone(const void *token, ScreenEdge edge, int thickness,
+                                      const std::string &outputName, bool yieldsToMaximized)
+ {
++    const StrandedWindows::Relayout relayout(m_strandedWindows);
+     if (m_exclusiveZones.set(token, edge, thickness, outputName, yieldsToMaximized)) {
+         applyExclusiveZones();
+         if (!outputName.empty()) {
+@@ -548,6 +611,7 @@ void WindowManager::setExclusiveZone(const void *token, ScreenEdge edge, int thi
+ 
+ void WindowManager::clearExclusiveZone(const void *token)
+ {
++    const StrandedWindows::Relayout relayout(m_strandedWindows);
+     if (m_exclusiveZones.clear(token)) {
+         applyExclusiveZones();
+         if (m_displayManager) {
+@@ -659,6 +723,13 @@ Window *WindowManager::createWindow(compositor::Surface *rootSurface, const Wind
+                                                        workAreaFor(parent));
+         requestedPlacement(window, &bounds);
+         window->setBounds(bounds);
++        if (const StrandedWindows::Place *place = m_strandedWindows.placeOf(parent)) {
++            const base::Rect beside =
++                    bounds.translated(place->bounds.topLeft() - parent->bounds().topLeft());
++            m_strandedWindows.add(window, {place->display,
++                                           fitInside(beside, place->display.workArea, *window),
++                                           std::nullopt, false});
++        }
+     } else {
+         base::Rect workArea = placementWorkAreaForOutput(init.output);
+         if (workArea.isEmpty())
+@@ -775,6 +846,7 @@ void WindowManager::destroyWindow(Window *window)
+     rememberPlacement(window);
+     m_windows.erase(it);
+     m_windowOutputs.erase(window);
++    m_strandedWindows.remove(window);
+     m_stackingOrder.erase(std::remove(m_stackingOrder.begin(), m_stackingOrder.end(), window),
+                           m_stackingOrder.end());
+ 
+diff --git a/src/wm/window_manager.h b/src/wm/window_manager.h
+index eb1ef9c..89893d5 100644
+--- a/src/wm/window_manager.h
++++ b/src/wm/window_manager.h
+@@ -27,6 +27,7 @@
+ #include "wm/activation.h"
+ #include "wm/placement.h"
+ #include "wm/stacking.h"
++#include "wm/stranded_windows.h"
+ #include "wm/types.h"
+ #include "wm/window_frame.h"
+ #include "wm/window_modality_controller.h"
+@@ -300,6 +301,8 @@ public:
+     base::Rect outputBoundsFor(const Window *window) const;
+     void setWindowOutput(Window *window, const std::string &waylandName);
+     void clearWindowOutput(Window *window);
++    // The user put the window where it is, so it and its dialogs stay when a display comes back.
++    void keepWindowInPlace(Window *window);
+     void setOutputBounds(const base::Rect &bounds);
+     void setDisplayManager(display::DisplayManager *manager);
+ 
+@@ -439,6 +442,7 @@ private:
+     std::set<const Window *> m_hiddenDocks;
+     std::map<compositor::Surface *, ShellWindowMetadata> m_shellMetadata;
+     std::map<const Window *, std::string> m_windowOutputs;
++    StrandedWindows m_strandedWindows;
+     struct RememberedPlacement {
+         base::Rect bounds;
+         base::Rect output;
+diff --git a/tests/display_runtime_test.cpp b/tests/display_runtime_test.cpp
+index 0671d83..1e26c89 100644
+--- a/tests/display_runtime_test.cpp
++++ b/tests/display_runtime_test.cpp
+@@ -1335,6 +1335,35 @@ TEST(DisplayIdentity, ReorderPortMigrationDuplicatesMissingEdidAndVirtualModes)
+     EXPECT_EQ(pair.front().sessionId, virtualId);
+ }
+ 
++TEST(DisplayIdentity, IdenticalDisplaysAreKnownAgainAtOtherPorts)
++{
++    const auto monitor = [](const char *port) {
++        display::DisplaySnapshot result;
++        result.portKey = port;
++        result.edidKey = "vendor-product-without-serial";
++        result.connectionType = display::DisplayConnectionType::External;
++        return result;
++    };
++    display::DisplayIdentity identity;
++    std::vector<display::DisplaySnapshot> docked {monitor("card/DP-1-1"), monitor("card/DP-1-2")};
++    identity.assign(docked);
++    const auto left = docked[0].sessionId;
++    const auto right = docked[1].sessionId;
++
++    std::vector<display::DisplaySnapshot> none;
++    identity.assign(none);
++    std::vector<display::DisplaySnapshot> otherPort {monitor("card/DP-2-1"), monitor("card/DP-2-2")};
++    identity.assign(otherPort);
++    EXPECT_EQ(left, otherPort[0].sessionId);
++    EXPECT_EQ(right, otherPort[1].sessionId);
++
++    // One moves to a port that sorts first; the other stays and keeps its id.
++    std::vector<display::DisplaySnapshot> moved {monitor("card/DP-1"), monitor("card/DP-2-1")};
++    identity.assign(moved);
++    EXPECT_EQ(right, moved[0].sessionId);
++    EXPECT_EQ(left, moved[1].sessionId);
++}
++
+ } // namespace
+ 
+ TEST_F(DisplayRuntimeTest, SecureBarrierUsesPhysicalDisplayIdsForLockAndUnlock)
+diff --git a/tests/shell_surface_multi_display_test.cpp b/tests/shell_surface_multi_display_test.cpp
+index ff0ac0b..26c476a 100644
+--- a/tests/shell_surface_multi_display_test.cpp
++++ b/tests/shell_surface_multi_display_test.cpp
+@@ -8,6 +8,9 @@
+ 
+ #include "shell_surface_test_fixture.h"
+ 
++#include "wm/desks/desk.h"
++#include "wm/desks/desks_controller.h"
++
+ namespace {
+ 
+ display::DisplayId displayId(const char *value)
+@@ -77,6 +80,26 @@ protected:
+         manager.setDisplayManager(nullptr);
+     }
+ 
++    void apply(std::vector<display::LogicalDisplay> logical)
++    {
++        std::vector<display::DisplayPlacement> placements;
++        if (logical.size() > 1) {
++            const bool left = logical[1].bounds.x() < logical[0].bounds.x();
++            placements.push_back({logical[1].id, logical[0].id,
++                                  left ? display::LayoutEdge::Left : display::LayoutEdge::Right, 0});
++        }
++        ASSERT_TRUE(displays.installApplied({"instance", generation, ++revision, {}, std::move(logical), placements}));
++    }
++
++    void unplugSecondary() { apply({logicalDisplay("a", kPrimary, true)}); }
++    void replugSecondary()
++    {
++        apply({logicalDisplay("a", kPrimary, true), logicalDisplay("b", kSecondary, false)});
++    }
++
++    uint64_t revision = 1;
++    uint64_t generation = 1;
++
+     void pointerAt(const base::PointF &location) { seat.onPointerMotion(input::Timestamp(), location); }
+ 
+     ShellSurface *mapApp(const std::string &applicationId, const base::Size &size,
+@@ -244,6 +267,340 @@ TEST_F(MultiDisplayShellSurfaceTest, ARemovedDisplaysWindowsMoveToThePrimaryInPr
+     EXPECT_EQ(base::Rect(600, 200, 400, 300), maximized->window()->bounds());
+ }
+ 
++TEST_F(MultiDisplayShellSurfaceTest, AWindowReturnsWhenItsRemovedDisplayComesBack)
++{
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *onSecondary = mapApp("files", base::Size(400, 300));
++    onSecondary->window()->setBounds(base::Rect(1400, 300, 400, 300));
++    ShellSurface *onPrimary = mapApp("terminal", base::Size(200, 100));
++    onPrimary->window()->setBounds(base::Rect(100, 100, 200, 100));
++
++    ASSERT_TRUE(displays.installApplied(
++            {"instance", 1, 2, {}, {logicalDisplay("a", kPrimary, true)}, {}}));
++    EXPECT_EQ(base::Rect(500, 400, 400, 300), onSecondary->window()->bounds());
++
++    ASSERT_TRUE(displays.installApplied(
++            {"instance",
++             1,
++             3,
++             {},
++             {logicalDisplay("a", kPrimary, true), logicalDisplay("b", kSecondary, false)},
++             {{displayId("b"), displayId("a"), display::LayoutEdge::Right, 0}}}));
++    EXPECT_EQ(base::Rect(1400, 300, 400, 300), onSecondary->window()->bounds());
++    EXPECT_EQ(base::Rect(100, 100, 200, 100), onPrimary->window()->bounds());
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, AWindowTheUserMovedStaysPutWhenTheDisplayComesBack)
++{
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *window = mapApp("files", base::Size(400, 300));
++    window->window()->setBounds(base::Rect(1400, 300, 400, 300));
++
++    ASSERT_TRUE(displays.installApplied(
++            {"instance", 1, 2, {}, {logicalDisplay("a", kPrimary, true)}, {}}));
++    window->window()->setBounds(base::Rect(50, 60, 400, 300));
++
++    ASSERT_TRUE(displays.installApplied(
++            {"instance",
++             1,
++             3,
++             {},
++             {logicalDisplay("a", kPrimary, true), logicalDisplay("b", kSecondary, false)},
++             {{displayId("b"), displayId("a"), display::LayoutEdge::Right, 0}}}));
++    EXPECT_EQ(base::Rect(50, 60, 400, 300), window->window()->bounds());
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, AWindowReturnsToAPrimaryDisplayThatComesBack)
++{
++    // The primary is always at the origin, so the laptop's display moves with each change.
++    const base::Rect external(0, 0, 800, 600);
++    const base::Rect laptopBeside(800, 0, 1000, 800);
++    apply({logicalDisplay("b", external, true), logicalDisplay("a", laptopBeside, false)});
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *onExternal = mapApp("files", base::Size(400, 300));
++    onExternal->window()->setBounds(base::Rect(300, 200, 400, 300));
++    ShellSurface *onLaptop = mapApp("terminal", base::Size(200, 100));
++    onLaptop->window()->setBounds(base::Rect(900, 100, 200, 100));
++
++    unplugSecondary();
++    EXPECT_TRUE(kPrimary.contains(onExternal->window()->bounds()));
++    EXPECT_EQ(base::Rect(100, 100, 200, 100), onLaptop->window()->bounds());
++
++    apply({logicalDisplay("b", external, true), logicalDisplay("a", laptopBeside, false)});
++    EXPECT_EQ(base::Rect(300, 200, 400, 300), onExternal->window()->bounds());
++    EXPECT_EQ(base::Rect(900, 100, 200, 100), onLaptop->window()->bounds());
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, AWindowReturnsToADisplayThatComesBackElsewhere)
++{
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *shell = mapApp("files", base::Size(400, 300));
++    shell->window()->setBounds(base::Rect(1300, 200, 400, 300));
++
++    unplugSecondary();
++    apply({logicalDisplay("a", kPrimary, true), logicalDisplay("b", base::Rect(-800, 0, 800, 600), false)});
++    EXPECT_EQ(base::Rect(-500, 200, 400, 300), shell->window()->bounds());
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, AWindowFitsADisplayThatComesBackSmaller)
++{
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *shell = mapApp("files", base::Size(400, 300));
++    shell->window()->setBounds(base::Rect(1390, 290, 400, 300));
++
++    unplugSecondary();
++    const base::Rect smaller(1000, 0, 640, 480);
++    apply({logicalDisplay("a", kPrimary, true), logicalDisplay("b", smaller, false)});
++    EXPECT_EQ(base::Rect(1240, 180, 400, 300), shell->window()->bounds());
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, MaximizedSnappedAndFullscreenWindowsReturnInTheirState)
++{
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *maximized = mapApp("files", base::Size(400, 300));
++    maximized->window()->setBounds(base::Rect(1300, 200, 400, 300));
++    maximized->window()->maximize();
++    ShellSurface *snapped = mapApp("terminal", base::Size(200, 100));
++    snapped->window()->setBounds(base::Rect(1100, 100, 200, 100));
++    snapped->window()->snapSecondary();
++    const base::Rect snappedBounds = snapped->window()->bounds();
++    ASSERT_TRUE(kSecondary.contains(snappedBounds));
++    ShellSurface *fullscreen = mapApp("video", base::Size(200, 100));
++    fullscreen->window()->setBounds(base::Rect(1200, 100, 200, 100));
++    fullscreen->setFullscreen(true);
++    ASSERT_EQ(kSecondary, fullscreen->window()->bounds());
++
++    unplugSecondary();
++    EXPECT_EQ(kPrimaryWorkArea, maximized->window()->bounds());
++    EXPECT_EQ(kPrimary, fullscreen->window()->bounds());
++
++    replugSecondary();
++    EXPECT_EQ(WindowStateType::Maximized, maximized->window()->stateType());
++    EXPECT_EQ(kSecondaryWorkArea, maximized->window()->bounds());
++    EXPECT_EQ(WindowStateType::SecondarySnapped, snapped->window()->stateType());
++    EXPECT_EQ(snappedBounds, snapped->window()->bounds());
++    EXPECT_EQ(WindowStateType::Fullscreen, fullscreen->window()->stateType());
++    EXPECT_EQ(kSecondary, fullscreen->window()->bounds());
++
++    maximized->window()->restore();
++    EXPECT_EQ(base::Rect(1300, 200, 400, 300), maximized->window()->bounds());
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, AWindowMinimizedMeanwhileReturnsToItsDisplay)
++{
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *shell = mapApp("files", base::Size(400, 300));
++    shell->window()->setBounds(base::Rect(1300, 200, 400, 300));
++
++    unplugSecondary();
++    shell->window()->minimize();
++    replugSecondary();
++    EXPECT_TRUE(shell->window()->state()->isMinimized());
++    shell->window()->restore();
++    EXPECT_EQ(base::Rect(1300, 200, 400, 300), shell->window()->bounds());
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, AWindowTheUserMaximizedMeanwhileStaysPut)
++{
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *shell = mapApp("files", base::Size(400, 300));
++    shell->window()->setBounds(base::Rect(1300, 200, 400, 300));
++
++    unplugSecondary();
++    shell->window()->maximize();
++    replugSecondary();
++    EXPECT_EQ(kPrimaryWorkArea, shell->window()->bounds());
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, AWorkAreaChangeMeanwhileDoesNotKeepAWindowFromReturning)
++{
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *maximized = mapApp("files", base::Size(400, 300));
++    maximized->window()->setBounds(base::Rect(1300, 200, 400, 300));
++    maximized->window()->maximize();
++
++    unplugSecondary();
++    // As a dock on the left does when it follows the primary display.
++    int dock = 0;
++    manager.setExclusiveZone(&dock, ScreenEdge::Left, 60, "Cutefish-a");
++    ASSERT_EQ(60, maximized->window()->bounds().x());
++
++    replugSecondary();
++    EXPECT_EQ(kSecondaryWorkArea, maximized->window()->bounds());
++    manager.clearExclusiveZone(&dock);
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, AWindowClosedMeanwhileIsForgotten)
++{
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *closed = mapApp("files", base::Size(400, 300));
++    closed->window()->setBounds(base::Rect(1300, 200, 400, 300));
++    ShellSurface *kept = mapApp("terminal", base::Size(200, 100));
++    kept->window()->setBounds(base::Rect(1100, 100, 200, 100));
++
++    unplugSecondary();
++    manager.destroyWindow(closed->window());
++    replugSecondary();
++    EXPECT_EQ(base::Rect(1100, 100, 200, 100), kept->window()->bounds());
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, AWindowReturnsEachTimeItsDisplayComesBack)
++{
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *shell = mapApp("files", base::Size(400, 300));
++    shell->window()->setBounds(base::Rect(1300, 200, 400, 300));
++    for (int i = 0; i < 2; ++i) {
++        unplugSecondary();
++        EXPECT_TRUE(kPrimary.contains(shell->window()->bounds()));
++        replugSecondary();
++        EXPECT_EQ(base::Rect(1300, 200, 400, 300), shell->window()->bounds());
++    }
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, AWindowTheUserResizedMeanwhileStaysPut)
++{
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *shell = mapApp("files", base::Size(400, 300));
++    shell->window()->setBounds(base::Rect(1300, 200, 400, 300));
++
++    unplugSecondary();
++    const base::Rect moved = shell->window()->bounds();
++    const base::PointF corner(moved.right() - 1, moved.bottom() - 1);
++    ASSERT_TRUE(manager.eventHandler()->beginResize(shell->window(), ResizeEdge::BottomRight, corner));
++    manager.eventHandler()->onPointerMotion(corner - base::PointF(60, 40));
++    manager.eventHandler()->completeDrag(ToplevelEventHandler::DragResult::Success);
++    const base::Rect resized = shell->window()->bounds();
++    ASSERT_EQ(moved.topLeft(), resized.topLeft());
++    ASSERT_NE(moved.size(), resized.size());
++
++    replugSecondary();
++    EXPECT_EQ(resized, shell->window()->bounds());
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, AMaximizedWindowThatWasMinimizedReturnsAfterItWasShownMeanwhile)
++{
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *shell = mapApp("files", base::Size(400, 300));
++    shell->window()->setBounds(base::Rect(1300, 200, 400, 300));
++    shell->window()->maximize();
++    shell->window()->minimize();
++
++    unplugSecondary();
++    shell->window()->restore();
++    ASSERT_EQ(kPrimaryWorkArea, shell->window()->bounds());
++    replugSecondary();
++    EXPECT_EQ(WindowStateType::Maximized, shell->window()->stateType());
++    EXPECT_EQ(kSecondaryWorkArea, shell->window()->bounds());
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, ADialogStaysWithAWindowTheUserMovedMeanwhile)
++{
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *parent = mapApp("files", base::Size(400, 300));
++    parent->window()->setBounds(base::Rect(1300, 200, 400, 300));
++    Recorder *recorder = nullptr;
++    ShellSurface *dialog = makeShell(&recorder);
++    dialog->setToplevel();
++    ASSERT_TRUE(dialog->setTransientParent(parent));
++    dialog->rootSurface()->commit();
++    ASSERT_TRUE(dialog->acknowledgeConfigure(recorder->serials.back()));
++    attach(dialog->rootSurface(), base::Size(100, 80));
++    dialog->rootSurface()->commit();
++    ASSERT_TRUE(kSecondary.contains(dialog->window()->bounds()));
++
++    unplugSecondary();
++    const base::PointF grab(parent->window()->bounds().x() + 10, parent->window()->bounds().y() + 10);
++    ASSERT_TRUE(manager.eventHandler()->beginMove(parent->window(), grab));
++    manager.eventHandler()->onPointerMotion(grab + base::PointF(-60, 40));
++    manager.eventHandler()->completeDrag(ToplevelEventHandler::DragResult::Success);
++
++    replugSecondary();
++    EXPECT_TRUE(kPrimary.contains(parent->window()->bounds()));
++    EXPECT_TRUE(kPrimary.contains(dialog->window()->bounds()));
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, ADialogOpenedMeanwhileGoesAlongWithItsWindow)
++{
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *parent = mapApp("files", base::Size(400, 300));
++    parent->window()->setBounds(base::Rect(1300, 200, 400, 300));
++
++    unplugSecondary();
++    Recorder *recorder = nullptr;
++    ShellSurface *dialog = makeShell(&recorder);
++    dialog->setToplevel();
++    ASSERT_TRUE(dialog->setTransientParent(parent));
++    dialog->rootSurface()->commit();
++    ASSERT_TRUE(dialog->acknowledgeConfigure(recorder->serials.back()));
++    attach(dialog->rootSurface(), base::Size(100, 80));
++    dialog->rootSurface()->commit();
++    ASSERT_TRUE(kPrimary.contains(dialog->window()->bounds()));
++    const auto offset = dialog->window()->bounds().topLeft() - parent->window()->bounds().topLeft();
++
++    replugSecondary();
++    EXPECT_EQ(base::Rect(1300, 200, 400, 300), parent->window()->bounds());
++    EXPECT_EQ(offset, dialog->window()->bounds().topLeft() - parent->window()->bounds().topLeft());
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, AWindowReturnsWhenAMirroredDisplayIsItsOwnAgain)
++{
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *shell = mapApp("files", base::Size(400, 300));
++    shell->window()->setBounds(base::Rect(1300, 200, 400, 300));
++
++    display::LogicalDisplay mirrored = logicalDisplay("a", kPrimary, true);
++    mirrored.destinations.push_back(displayId("b"));
++    apply({mirrored});
++    EXPECT_TRUE(kPrimary.contains(shell->window()->bounds()));
++    replugSecondary();
++    EXPECT_EQ(base::Rect(1300, 200, 400, 300), shell->window()->bounds());
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, AWindowOnAHiddenDeskReturnsToItsDisplay)
++{
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *shell = mapApp("files", base::Size(400, 300));
++    shell->window()->setBounds(base::Rect(1300, 200, 400, 300));
++    Desk *second = manager.desks()->newDesk(DesksCreationRemovalSource::Button);
++    ASSERT_TRUE(manager.desks()->moveWindowFromActiveDeskTo(shell->window(), second));
++
++    unplugSecondary();
++    EXPECT_TRUE(kPrimary.contains(shell->window()->bounds()));
++    replugSecondary();
++    EXPECT_EQ(base::Rect(1300, 200, 400, 300), shell->window()->bounds());
++    EXPECT_EQ(second, manager.desks()->deskOf(shell->window()));
++}
++
++TEST_F(MultiDisplayShellSurfaceTest, AFullscreenWindowFindsItsDisplayAtAnotherConnector)
++{
++    ASSERT_TRUE(displays.installHardware({"instance",
++                                          "seat0",
++                                          ++generation,
++                                          {physicalDisplay("a", {1000, 800}),
++                                           physicalDisplay("b", {800, 600}),
++                                           physicalDisplay("c", {640, 480})}}));
++    replugSecondary();
++    pointerAt(base::PointF(100, 100));
++    ShellSurface *shell = mapApp("video", base::Size(400, 300));
++    const base::Rect normal = shell->window()->bounds();
++    shell->setFullscreenOutput("Cutefish-b");
++    shell->setFullscreen(true);
++    ASSERT_EQ(kSecondary, shell->window()->bounds());
++
++    // Another monitor takes its connector meanwhile.
++    display::LogicalDisplay other = logicalDisplay("c", base::Rect(1000, 0, 640, 480), false);
++    other.waylandName = "Cutefish-b";
++    apply({logicalDisplay("a", kPrimary, true), other});
++    EXPECT_EQ(kPrimary, shell->window()->bounds());
++
++    display::LogicalDisplay back = logicalDisplay("b", base::Rect(-800, 0, 800, 600), false);
++    back.waylandName = "Cutefish-d";
++    apply({logicalDisplay("a", kPrimary, true), back});
++    EXPECT_EQ(back.bounds, shell->window()->bounds());
++    shell->setFullscreen(false);
++    EXPECT_EQ(normal, shell->window()->bounds());
++}
++
+ TEST_F(MultiDisplayShellSurfaceTest, WindowsStayOnTheirDisplayWhenThePrimaryChanges)
+ {
+     pointerAt(base::PointF(100, 100));

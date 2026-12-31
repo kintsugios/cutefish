@@ -68,10 +68,21 @@ Our patches to the compositor make it behave like macOS with more than one scree
 - The dock comes to the screen where the pointer keeps pushing against the bottom
   edge. Launchpad opens on the screen with the pointer.
 
+- Windows of a display that is unplugged go to the others and return when it comes back
+  (`0115`), to their place and as they are: maximised, in full screen or minimised, on
+  whatever desk. One that was moved, resized or given another state meanwhile stays. A
+  dialog opened meanwhile goes along with its window.
+- A display is known by what it says of itself, at any port. Two identical ones without a
+  serial number are told apart by their ports; if both move, as on a dock, they
+  keep the order of the ports. Swapping their cables swaps them.
+- Places are kept until the next login. Ending mirroring counts as a display coming back.
+  Closing the lid with another display connected only makes the built-in one dark. It stays
+  part of the layout, so its windows stay on it, where macOS moves them.
+
 The package build doesn't run the compositor's unit tests. By hand, with the built
 toolkit and framework installed: `cmake -B build -DBUILD_TESTING=ON`, then
-`menubar_view_test`, `app_menus_test`, `wallpaper_test`, `shell_components_test`
-and `launchpad_window_test`.
+`menubar_view_test`, `app_menus_test`, `wallpaper_test`, `shell_components_test`,
+`launchpad_window_test`, `shell_surface_multi_display_test` and `display_runtime_test`.
 
 ## Search
 
