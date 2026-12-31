@@ -2622,7 +2622,7 @@ index 28fc459..9800a81 100644
 -                                                                     : bar->controlIcon());
 +                                                                     : bar->searchIcon());
      EXPECT_NEAR(next.x, rightSlot.x + rightSlot.width, 1);
-     EXPECT_EQ(base::Rect(int(leftSlot.x) + 3, 0, 52, 32), second->screenRect());
+     EXPECT_EQ(base::Rect(int(leftSlot.x) + 3, 0, 52, kBar), second->screenRect());
      EXPECT_DOUBLE_EQ(std::round(rightSlot.x + 3), rightSlot.x + 3);
 diff --git a/tests/shell/search_test.cpp b/tests/shell/search_test.cpp
 new file mode 100644

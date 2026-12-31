@@ -274,6 +274,265 @@ index 527afdd..e9da3ae 100644
      static constexpr int kGradientHeight = kBarHeight * 3;
  
      struct Sample {
+diff --git a/tests/shell/controlcenter_test.cpp b/tests/shell/controlcenter_test.cpp
+index 116bbac..f0a4a17 100644
+--- a/tests/shell/controlcenter_test.cpp
++++ b/tests/shell/controlcenter_test.cpp
+@@ -64,7 +64,7 @@ input::Timestamp at(int ms)
+ }
+ 
+ const base::Rect kOutput(0, 0, 1440, 960);
+-constexpr int kMenuBar = 32;
++constexpr int kMenuBar = shell::MenuBarWindow::kHeight;
+ constexpr int kDock = 92;
+ 
+ using FakeServices = test::FakeServices;
+@@ -266,7 +266,7 @@ TEST_F(ControlCenterTest, TheControlCentreHangsBelowTheBarWithThePanelGlass)
+     EXPECT_TRUE(window->wmWindow()->isPopup());
+     // 6 from the edge, 6 below the bar.
+     const base::Rect bounds = window->drawnBounds();
+-    EXPECT_EQ(base::Rect(1440 - 330 - 6, 38, 330, bounds.height()), bounds);
++    EXPECT_EQ(base::Rect(1440 - 330 - 6, kMenuBar + 6, 330, bounds.height()), bounds);
+     EXPECT_GT(bounds.height(), 400);
+     EXPECT_TRUE(window->surface()->glass().enabled);
+     EXPECT_EQ(base::Rect(0, 0, 330, bounds.height()), window->surface()->backgroundBlurRect());
+@@ -369,7 +369,7 @@ TEST_F(ControlCenterTest, TheWifiBluetoothAndSoundTilesOpenTheirPanelsAsDetailPa
+     EXPECT_TRUE(panel->transform().isIdentity());
+     const int detailHeight = int(std::lround(panel->shownBottom()));
+     EXPECT_NE(mainHeight, detailHeight);
+-    EXPECT_EQ(base::Rect(1440 - 330 - 6, 38, 330, detailHeight), window->drawnBounds());
++    EXPECT_EQ(base::Rect(1440 - 330 - 6, kMenuBar + 6, 330, detailHeight), window->drawnBounds());
+     EXPECT_EQ(base::Rect(0, 0, 330, detailHeight), window->surface()->backgroundBlurRect());
+     ASSERT_EQ(2u, panel->rows().size());
+     EXPECT_EQ(330 - 2 * 6, panel->rows()[0]->geometry().width);
+@@ -383,7 +383,7 @@ TEST_F(ControlCenterTest, TheWifiBluetoothAndSoundTilesOpenTheirPanelsAsDetailPa
+     EXPECT_EQ(nullptr, pager->detailPage());
+     EXPECT_TRUE(view->isVisible());
+     EXPECT_EQ(1, view->opacity());
+-    EXPECT_EQ(base::Rect(1440 - 330 - 6, 38, 330, mainHeight), window->drawnBounds());
++    EXPECT_EQ(base::Rect(1440 - 330 - 6, kMenuBar + 6, 330, mainHeight), window->drawnBounds());
+ 
+     shell::TileSlider *sound = view->soundSlider();
+     EXPECT_TRUE(sound->hasDetail());
+@@ -486,8 +486,8 @@ TEST_F(ControlCenterTest, TheWifiPanelListsNetworksAndJoinsThem)
+     auto *panel = static_cast<shell::NetworkPanel *>(center->statusPanel(Panel::Network));
+     const int shown = int(std::lround(panel->shownBottom()));
+     EXPECT_EQ(int(panel->contentHeight()), shown);
+-    EXPECT_EQ(base::Rect(1440 - 320 - 6, 38, 320, shown), bounds);
+-    EXPECT_EQ(base::Rect(1440 - 320 - 6, 38, 320, 960 - kMenuBar - kDock - 12),
++    EXPECT_EQ(base::Rect(1440 - 320 - 6, kMenuBar + 6, 320, shown), bounds);
++    EXPECT_EQ(base::Rect(1440 - 320 - 6, kMenuBar + 6, 320, 960 - kMenuBar - kDock - 12),
+               center->panelGeometry(Panel::Network, bar.get(), item(293)));
+     EXPECT_EQ(base::Rect(0, 0, 320, shown), window->surface()->backgroundBlurRect());
+     EXPECT_FALSE(window->surface()->inputRegion());
+@@ -1072,7 +1072,7 @@ TEST_F(ControlCenterTest, SeparateModulesAreEachTheirOwnGlassOnAGrid)
+     // Four cells wide, 16 from the edge and 16 below the bar, with no room
+     // around the modules: no frost was asked for.
+     const base::Rect bounds = window->drawnBounds();
+-    EXPECT_EQ(base::Rect(1440 - 292 - 16, 48, 292, bounds.height()), bounds);
++    EXPECT_EQ(base::Rect(1440 - 292 - 16, kMenuBar + 16, 292, bounds.height()), bounds);
+     const render::GlassParams glass = window->surface()->glass();
+     EXPECT_TRUE(glass.enabled);
+     EXPECT_EQ(0, glass.auraSpread);
+@@ -1361,7 +1361,7 @@ TEST_F(ControlCenterTest, GroupedModulesDrawNoGlassOfTheirOwn)
+     frame();
+     shell::ShellWindow *window = center->popupWindow(Panel::ControlCenter);
+     const base::Rect bounds = window->drawnBounds();
+-    EXPECT_EQ(base::Rect(1440 - 330 - 6, 38, 330, bounds.height()), bounds);
++    EXPECT_EQ(base::Rect(1440 - 330 - 6, kMenuBar + 6, 330, bounds.height()), bounds);
+     EXPECT_TRUE(window->surface()->backgroundBlurItems().empty());
+     EXPECT_EQ(base::Rect(0, 0, 330, bounds.height()), window->surface()->backgroundBlurRect());
+     EXPECT_EQ(shell::panel::panelGlass(), window->surface()->glass());
+@@ -1563,12 +1563,12 @@ TEST_F(ControlCenterTest, AFrostGivesSeparateModulesRoomToFadeOutIn)
+     // spread to the left and below, up to the screen's top, behind the bar,
+     // and up to the screen's edge.
+     const base::Rect bounds = window->drawnBounds();
+-    const int modules = bounds.height() - 48 - 100;
++    const int modules = bounds.height() - (kMenuBar + 16) - 100;
+     EXPECT_EQ(base::Rect(1440 - 16 - 292 - 100, 0, 100 + 292 + 16, bounds.height()), bounds);
+-    EXPECT_EQ(ui::RectF(100, 48, 292, modules), center->controlCenterPager()->geometry());
++    EXPECT_EQ(ui::RectF(100, kMenuBar + 16, 292, modules), center->controlCenterPager()->geometry());
+     const std::vector<render::BackdropItem> &items = window->surface()->backgroundBlurItems();
+     ASSERT_EQ(9u, items.size());
+-    EXPECT_EQ(base::RectF(100, 48, 140, 64), items[0].rect);
++    EXPECT_EQ(base::RectF(100, kMenuBar + 16, 140, 64), items[0].rect);
+     // The bar draws over the frost, and both over the windows.
+     EXPECT_EQ(wm::StackingLayer::UnderPanel, wm::layerFor(window->wmWindow()));
+     const std::vector<wm::Window *> &order = manager.windows();
+@@ -1591,7 +1591,7 @@ TEST_F(ControlCenterTest, AFrostGivesSeparateModulesRoomToFadeOutIn)
+     style.controlCenter.frost.blur.reset();
+     restyle(style);
+     ASSERT_TRUE(center->isOpen(Panel::ControlCenter));
+-    EXPECT_EQ(base::Rect(1440 - 16 - 292 - 40, 8, 40 + 292 + 16, 40 + modules + 40), window->drawnBounds());
++    EXPECT_EQ(base::Rect(1440 - 16 - 292 - 40, kMenuBar + 16 - 40, 40 + 292 + 16, 40 + modules + 40), window->drawnBounds());
+     EXPECT_EQ(base::RectF(40, 40, 140, 64), window->surface()->backgroundBlurItems()[0].rect);
+     EXPECT_EQ(40, window->surface()->glass().auraSpread);
+     EXPECT_EQ(0, window->surface()->glass().auraSigma);
+@@ -1604,7 +1604,7 @@ TEST_F(ControlCenterTest, AFrostGivesSeparateModulesRoomToFadeOutIn)
+     // Near the left edge the margin stops at the screen's edge.
+     center->openPanel(Panel::ControlCenter, bar.get(), base::Rect(0, 0, 40, kMenuBar));
+     frame();
+-    EXPECT_EQ(base::Rect(0, 8, 16 + 292 + 40, 40 + modules + 40),
++    EXPECT_EQ(base::Rect(0, kMenuBar + 16 - 40, 16 + 292 + 40, 40 + modules + 40),
+               center->popupWindow(Panel::ControlCenter)->drawnBounds());
+     EXPECT_EQ(16, center->controlCenterPager()->geometry().x);
+ 
+@@ -1676,7 +1676,7 @@ TEST_F(ControlCenterTest, WithAPresenceEachSeparateModulesGlassComesAndGoes)
+     EXPECT_LT(pill.glass->displacement, wholeItems[0].glass->displacement);
+     EXPECT_EQ(whole.blurSigma, pill.glass->blurSigma);
+     EXPECT_GT(pill.rect.width(), 140);
+-    EXPECT_LT(pill.rect.y(), 48);
++    EXPECT_LT(pill.rect.y(), kMenuBar + 16);
+     EXPECT_GT(content->opacity(), 0);
+     EXPECT_LT(content->opacity(), 1);
+     frames(std::chrono::milliseconds(320));
+diff --git a/tests/shell/menubar_view_test.cpp b/tests/shell/menubar_view_test.cpp
+index 28fc459..5a74eaa 100644
+--- a/tests/shell/menubar_view_test.cpp
++++ b/tests/shell/menubar_view_test.cpp
+@@ -59,6 +59,8 @@ using Panel = shell::MenuBarPanels::Panel;
+ 
+ namespace {
+ 
++constexpr int kBar = shell::MenuBarWindow::kHeight;
++
+ input::Timestamp at(int ms)
+ {
+     return input::Timestamp(std::chrono::milliseconds(ms));
+@@ -199,20 +201,20 @@ TEST_F(MenuBarViewTest, TheBarIsAPanelAlongThePrimaryOutputsTop)
+     ASSERT_NE(nullptr, window);
+     EXPECT_EQ(wm::WindowRole::Panel, window->role());
+     EXPECT_EQ(wm::FocusPolicy::NoFocus, window->focusPolicy());
+-    EXPECT_EQ(base::Rect(0, 0, 1440, 32), window->bounds());
+-    EXPECT_EQ(base::Rect(0, 32, 1440, 928), shell->workArea(*shell->output({})));
++    EXPECT_EQ(base::Rect(0, 0, 1440, kBar), window->bounds());
++    EXPECT_EQ(base::Rect(0, kBar, 1440, 960 - kBar), shell->workArea(*shell->output({})));
+ 
+     manager.setOutputBounds({0, 0, 1280, 800});
+     test::runFor(std::chrono::milliseconds(20));
+     frame();
+-    EXPECT_EQ(base::Rect(0, 0, 1280, 32), bar->window()->wmWindow()->bounds());
++    EXPECT_EQ(base::Rect(0, 0, 1280, kBar), bar->window()->wmWindow()->bounds());
+ }
+ 
+ TEST_F(MenuBarViewTest, ItemsAbutTheEdgeAndEachOther)
+ {
+     const ui::RectF clock = onScreen(bar->clock());
+     EXPECT_NEAR(1440, clock.x + clock.width, 1);
+-    EXPECT_DOUBLE_EQ(32, clock.height);
++    EXPECT_DOUBLE_EQ(kBar, clock.height);
+     // 6 + text + 12 + 12.
+     EXPECT_GT(clock.width, 30);
+ 
+@@ -230,7 +232,7 @@ TEST_F(MenuBarViewTest, ItemsAbutTheEdgeAndEachOther)
+     EXPECT_DOUBLE_EQ(3, plate.x);
+     EXPECT_DOUBLE_EQ(34, plate.width);
+     EXPECT_DOUBLE_EQ(4, plate.y);
+-    EXPECT_DOUBLE_EQ(24, plate.height);
++    EXPECT_DOUBLE_EQ(kBar - 8, plate.height);
+     EXPECT_FALSE(bar->lightContents());
+     EXPECT_EQ(26, bar->controlIcon()->plateColor().a);
+     EXPECT_EQ(0, bar->controlIcon()->plateColor().r);
+@@ -406,7 +408,7 @@ TEST_F(MenuBarViewTest, AnIconTogglesItsPanelUnderItsPlate)
+     EXPECT_EQ(Panel::ControlCenter, panels.opened.front());
+     EXPECT_EQ(bar->window(), panels.lastBar);
+     EXPECT_EQ(int(control.x), panels.lastAnchor.x());
+-    EXPECT_EQ(32, panels.lastAnchor.height());
++    EXPECT_EQ(kBar, panels.lastAnchor.height());
+     EXPECT_TRUE(bar->controlIcon()->isChecked());
+     EXPECT_TRUE(bar->panelOpen());
+ 
+@@ -415,7 +417,7 @@ TEST_F(MenuBarViewTest, AnIconTogglesItsPanelUnderItsPlate)
+         const ui::RectF plate = item->plateRect();
+         const ui::PointF origin = item->mapToWindow({plate.x, plate.y});
+         const int left = int(std::floor(origin.x));
+-        return base::Rect(left, 4, int(std::ceil(origin.x + plate.width)) - left, 24);
++        return base::Rect(left, 4, int(std::ceil(origin.x + plate.width)) - left, kBar - 8);
+     };
+     EXPECT_EQ(blurBehind(bar->controlIcon()), surface->backgroundBlurRect());
+     EXPECT_EQ(8, surface->backgroundBlurRadius());
+@@ -692,8 +694,8 @@ TEST_F(MenuBarViewTest, ApplicationItemsSitBeforeTheTrayOnWholePixels)
+         return client;
+     };
+     const auto draw = [&](compositor::Surface *surface, int width) {
+-        surface->attach(pool->createBuffer({width, 32}, 0, width * 4, render::PixelFormat::Bgra8888, nullptr), {});
+-        surface->damage(base::Rect(0, 0, width, 32));
++        surface->attach(pool->createBuffer({width, kBar}, 0, width * 4, render::PixelFormat::Bgra8888, nullptr), {});
++        surface->damage(base::Rect(0, 0, width, kBar));
+         surface->commit();
+     };
+ 
+@@ -704,7 +706,7 @@ TEST_F(MenuBarViewTest, ApplicationItemsSitBeforeTheTrayOnWholePixels)
+     auto first = std::make_unique<wm::StatusItem>(manager.statusItems(), firstSurface.get(), "app", client(&firstHeard));
+     auto second = std::make_unique<wm::StatusItem>(manager.statusItems(), secondSurface.get(), "app",
+                                                    client(&secondHeard));
+-    EXPECT_EQ(32, firstHeard.height);
++    EXPECT_EQ(kBar, firstHeard.height);
+     EXPECT_EQ(480, firstHeard.maxWidth);
+     EXPECT_EQ(bar->lightContents(), firstHeard.dark);
+     EXPECT_EQ(bar->textColor().argb(), firstHeard.foreground);
+@@ -730,9 +732,9 @@ TEST_F(MenuBarViewTest, ApplicationItemsSitBeforeTheTrayOnWholePixels)
+     const ui::RectF next = onScreen(bar->batteryIcon()->isVisible() ? static_cast<ui::View *>(bar->batteryIcon())
+                                                                      : bar->controlIcon());
+     EXPECT_NEAR(next.x, rightSlot.x + rightSlot.width, 1);
+-    EXPECT_EQ(base::Rect(int(leftSlot.x) + 3, 0, 52, 32), second->screenRect());
++    EXPECT_EQ(base::Rect(int(leftSlot.x) + 3, 0, 52, kBar), second->screenRect());
+     EXPECT_DOUBLE_EQ(std::round(rightSlot.x + 3), rightSlot.x + 3);
+-    EXPECT_EQ(base::Rect(int(rightSlot.x) + 3, 0, 37, 32), first->screenRect());
++    EXPECT_EQ(base::Rect(int(rightSlot.x) + 3, 0, 37, kBar), first->screenRect());
+     EXPECT_EQ(first->screenRect(), firstHeard.place);
+     EXPECT_EQ(bar->window()->surface(), firstSurface->parentSurface());
+ 
+@@ -743,7 +745,7 @@ TEST_F(MenuBarViewTest, ApplicationItemsSitBeforeTheTrayOnWholePixels)
+     frame();
+     EXPECT_EQ(60, firstSurface->contentSize().width());
+     EXPECT_EQ(rightEdge, first->screenRect().right());
+-    EXPECT_EQ(base::Rect(rightEdge - 60, 0, 60, 32), first->screenRect());
++    EXPECT_EQ(base::Rect(rightEdge - 60, 0, 60, kBar), first->screenRect());
+     EXPECT_EQ(first->screenRect().x() - 6 - 52, second->screenRect().x());
+     draw(firstSurface.get(), 37);
+     frame();
+@@ -898,14 +900,14 @@ TEST_F(MenuBarOutputsTest, EveryOutputHasAWholeBarAndReservesItsStrip)
+     shell::MenuBarWindow *right = bar->barOn("R");
+     ASSERT_NE(nullptr, middle);
+     ASSERT_NE(nullptr, right);
+-    EXPECT_EQ(base::Rect(0, 0, 1440, 32), bar->window()->wmWindow()->bounds());
+-    EXPECT_EQ(base::Rect(1440, 0, 1280, 32), middle->window()->wmWindow()->bounds());
+-    EXPECT_EQ(base::Rect(2720, 0, 1000, 32), right->window()->wmWindow()->bounds());
++    EXPECT_EQ(base::Rect(0, 0, 1440, kBar), bar->window()->wmWindow()->bounds());
++    EXPECT_EQ(base::Rect(1440, 0, 1280, kBar), middle->window()->wmWindow()->bounds());
++    EXPECT_EQ(base::Rect(2720, 0, 1000, kBar), right->window()->wmWindow()->bounds());
+     EXPECT_EQ(1, middle->window()->scale());
+     EXPECT_EQ(2, right->window()->scale());
+     for (const char *name : {"L", "M", "R"}) {
+         const shell::Shell::Output *output = shell->output(name);
+-        EXPECT_EQ(output->bounds.adjusted(0, 32, 0, 0), shell->workArea(*output)) << name;
++        EXPECT_EQ(output->bounds.adjusted(0, kBar, 0, 0), shell->workArea(*output)) << name;
+     }
+ 
+     const ui::RectF clock = onScreen(right->clock());
+@@ -1034,7 +1036,7 @@ TEST_F(MenuBarOutputsTest, OutputsComeAndGoAndThePrimaryOneChanges)
+     // Put away, not gone: the next output gets the same one.
+     showAll();
+     EXPECT_EQ(right, bar->barOn("R"));
+-    EXPECT_EQ(kRight.adjusted(0, 32, 0, 0), shell->workArea(*shell->output("R")));
++    EXPECT_EQ(kRight.adjusted(0, kBar, 0, 0), shell->workArea(*shell->output("R")));
+ 
+     // The primary output's follows it, and its old output gets another.
+     ASSERT_TRUE(displays->apply({{"M", kMiddle}, {"L", kLeft}, {"R", kRight, 240}}));
+@@ -1043,10 +1045,10 @@ TEST_F(MenuBarOutputsTest, OutputsComeAndGoAndThePrimaryOneChanges)
+     EXPECT_EQ(middle, bar->barOn("L"));
+     EXPECT_EQ(right, bar->barOn("R"));
+     EXPECT_EQ(kMiddle.topLeft(), bar->window()->wmWindow()->bounds().topLeft());
+-    EXPECT_EQ(base::Rect(0, 0, 1440, 32), middle->window()->wmWindow()->bounds());
++    EXPECT_EQ(base::Rect(0, 0, 1440, kBar), middle->window()->wmWindow()->bounds());
+     for (const char *name : {"L", "M", "R"}) {
+         const shell::Shell::Output *output = shell->output(name);
+-        EXPECT_EQ(output->bounds.adjusted(0, 32, 0, 0), shell->workArea(*output)) << name;
++        EXPECT_EQ(output->bounds.adjusted(0, kBar, 0, 0), shell->workArea(*output)) << name;
+     }
+     bar->removePanels(&panels);
+ }
 diff --git a/tests/shell/shell_components_test.cpp b/tests/shell/shell_components_test.cpp
 index a8672b7..c179878 100644
 --- a/tests/shell/shell_components_test.cpp
