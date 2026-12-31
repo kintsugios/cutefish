@@ -143,6 +143,10 @@ magnifying glass in the menu bar, on the screen with the pointer.
 
 Its test is `search_test`.
 
+`0118-output-for-custom-shortcuts.patch` prepares a search outside the compositor: the
+command of a custom shortcut gets the name of the screen with the pointer in
+`CUTEFISH_OUTPUT`. Nothing uses it yet. It is for Cutefish too and has nothing of ours.
+
 ## Quick Look
 
 The space bar preview of the file manager also shows PDFs, video and sound

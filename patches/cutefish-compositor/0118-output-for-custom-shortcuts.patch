@@ -1,0 +1,98 @@
+Custom shortcuts tell their command the output the pointer is on, in
+CUTEFISH_OUTPUT. The search of KintsugiOS, a program of its own, opens on
+that screen: a client cannot ask the compositor where the pointer is.
+Made from the branch feat-shortcut-output, nothing in it is only for us.
+
+diff --git a/src/accelerators/accelerator_delegate.cpp b/src/accelerators/accelerator_delegate.cpp
+index e23b75b..b817be3 100644
+--- a/src/accelerators/accelerator_delegate.cpp
++++ b/src/accelerators/accelerator_delegate.cpp
+@@ -131,8 +131,12 @@ void DBusAcceleratorDelegate::keyboardBrightnessUp()
+ 
+ void DBusAcceleratorDelegate::runCommand(const std::string &command)
+ {
+-    if (launchCommand)
+-        launchCommand({"/bin/sh", "-c", command});
++    if (!launchCommand)
++        return;
++    std::vector<std::string> arguments {"/bin/sh", "-c", command};
++    if (const std::string output = pointerOutput ? pointerOutput() : std::string(); !output.empty())
++        arguments.insert(arguments.begin(), {"/usr/bin/env", "CUTEFISH_OUTPUT=" + output});
++    launchCommand(arguments);
+ }
+ 
+ } // namespace cutefish::accelerators
+diff --git a/src/accelerators/accelerator_delegate.h b/src/accelerators/accelerator_delegate.h
+index e2239dc..d80c3d3 100644
+--- a/src/accelerators/accelerator_delegate.h
++++ b/src/accelerators/accelerator_delegate.h
+@@ -45,7 +45,9 @@ public:
+     virtual void keyboardBrightnessDown() = 0;
+     virtual void keyboardBrightnessUp() = 0;
+ 
+-    // Runs a custom shortcut's command with /bin/sh -c.
++    // Runs a custom shortcut's command with /bin/sh -c. CUTEFISH_OUTPUT names
++    // the output the pointer is on, so a launcher can open there: a client
++    // cannot tell before one of its windows is under the pointer.
+     virtual void runCommand(const std::string &command) = 0;
+ };
+ 
+@@ -57,6 +59,9 @@ public:
+     // Starts a command the way the shell starts applications; unset, custom
+     // shortcuts run nothing.
+     std::function<void(const std::vector<std::string> &command)> launchCommand;
++    // The wl_output name of the output the pointer is on; unset or empty,
++    // custom shortcuts do not tell their commands.
++    std::function<std::string()> pointerOutput;
+ 
+     void toggleAppList() override;
+     void takeScreenshot(bool toClipboard) override;
+diff --git a/src/core/compositor_shell.cpp b/src/core/compositor_shell.cpp
+index 1d1ed00..d6fb840 100644
+--- a/src/core/compositor_shell.cpp
++++ b/src/core/compositor_shell.cpp
+@@ -823,6 +823,10 @@ void CompositorShell::initShell()
+                                                        const std::vector<std::string> &command) {
+             launcher->launchCommand(command, {}, {});
+         };
++        m_acceleratorDelegate->pointerOutput = [this] {
++            const auto *display = m_displayManager.displayAt(m_seat.pointerLocation());
++            return display ? display->waylandName : m_outputModel.name;
++        };
+     }
+     auto menuBar = std::make_unique<shell::MenuBar>(
+             environment.bus, environment.bus ? base::dbus::Connection::system(mainLoop()) : nullptr,
+diff --git a/tests/accelerator_dispatch_test.cpp b/tests/accelerator_dispatch_test.cpp
+index 7b7fdc2..50c7ded 100644
+--- a/tests/accelerator_dispatch_test.cpp
++++ b/tests/accelerator_dispatch_test.cpp
+@@ -58,6 +58,29 @@ TEST_F(AcceleratorTest, CustomShortcutRunsItsCommandUntilRemoved)
+                 != keyboardDelegate->keys.end());
+ }
+ 
++TEST(AcceleratorDelegateTest, TellsACustomCommandTheOutputWithThePointer)
++{
++    DBusAcceleratorDelegate delegate;
++    // Nothing to start it with.
++    delegate.runCommand("launcher --toggle");
++
++    std::vector<std::string> started;
++    delegate.launchCommand = [&](const std::vector<std::string> &command) { started = command; };
++    delegate.runCommand("launcher --toggle");
++    EXPECT_EQ((std::vector<std::string> {"/bin/sh", "-c", "launcher --toggle"}), started);
++
++    std::string output = "DP-1";
++    delegate.pointerOutput = [&] { return output; };
++    delegate.runCommand("launcher --toggle");
++    EXPECT_EQ((std::vector<std::string> {"/usr/bin/env", "CUTEFISH_OUTPUT=DP-1", "/bin/sh", "-c", "launcher --toggle"}),
++              started);
++
++    // Asked for each start; no output, as while none is connected.
++    output.clear();
++    delegate.runCommand("launcher --toggle");
++    EXPECT_EQ((std::vector<std::string> {"/bin/sh", "-c", "launcher --toggle"}), started);
++}
++
+ TEST_F(AcceleratorTest, WindowActionsApplyToTheActiveWindow)
+ {
+     wm::Window *window = makeWindow(base::Rect(100, 100, 300, 200));
