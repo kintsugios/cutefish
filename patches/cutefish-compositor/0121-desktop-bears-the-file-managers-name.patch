@@ -1,0 +1,82 @@
+Menu bar: the desktop bears the name of the file manager
+
+With the desktop in front the menu bar said "Desktop". On a Mac it says "Finder"
+there as in a window of it. The name comes from the desktop entry of the file
+manager; without one it is still "Desktop".
+
+diff --git a/src/shell/menubar/application_menu.cpp b/src/shell/menubar/application_menu.cpp
+index f1d2c30..6e82d6d 100644
+--- a/src/shell/menubar/application_menu.cpp
++++ b/src/shell/menubar/application_menu.cpp
+@@ -9,6 +9,7 @@
+ 
+ #include "base/i18n.h"
+ #include "compositor/menu_model.h"
++#include "shell/common/applications.h"
+ #include "shell/common/task_manager.h"
+ #include "shell/common/task_windows.h"
+ #include "shell/menubar/app_menu_registrar.h"
+@@ -19,6 +20,13 @@ using cutefish::i18n::tr;
+ 
+ namespace cutefish::shell {
+ 
++namespace {
++
++// Whose the desktop is, by its desktop entry.
++constexpr char kFileManager[] = "cutefish-filemanager";
++
++} // namespace
++
+ ApplicationMenu::ApplicationMenu(base::dbus::Connection *bus, TaskWindows &windows, TaskManager &tasks,
+                                  AppMenuRegistrar *registrar)
+     : m_bus(bus)
+@@ -52,6 +60,11 @@ ApplicationMenu::ApplicationMenu(base::dbus::Connection *bus, TaskWindows &windo
+         if (id == m_windows.activeWindow())
+             scheduleUpdate();
+     }));
++    // The desktop's title comes from there; at the start they may not be read yet.
++    m_subscriptions.push_back(m_tasks.applicationSource().changed.connect([this] {
++        if (m_desktop)
++            scheduleUpdate();
++    }));
+     if (m_registrar) {
+         m_subscriptions.push_back(m_registrar->windowRegistered.connect(
+                 [this](uint32_t, const std::string &service, const std::string &path) {
+@@ -305,8 +318,11 @@ void ApplicationMenu::commit(const std::string &title, compositor::MenuModel *me
+ 
+ std::string ApplicationMenu::applicationTitle() const
+ {
+-    if (m_desktop)
+-        return tr("Desktop");
++    if (m_desktop) {
++        // As on a Mac, where the Finder's name is there with the desktop in front.
++        const DesktopEntryPtr fileManager = m_tasks.applicationSource().byId(kFileManager);
++        return fileManager ? fileManager->name : tr("Desktop");
++    }
+     const uint64_t window = m_windows.activeWindow();
+     const TaskWindow *client = m_windows.window(window);
+     if (!client || !client->isTaskListWindow())
+diff --git a/tests/shell/app_menus_test.cpp b/tests/shell/app_menus_test.cpp
+index 32adf9f..68da00d 100644
+--- a/tests/shell/app_menus_test.cpp
++++ b/tests/shell/app_menus_test.cpp
+@@ -745,6 +745,19 @@ TEST_F(AppMenusTest, AShortcutInADeepSubmenuLightsItsTitleBeforeAnythingOpens)
+     EXPECT_FALSE(view->entry(2)->isChecked());
+ }
+ 
++TEST_F(AppMenusTest, TheDesktopBearsTheNameOfTheFileManager)
++{
++    const auto desktop = showDesktop(desktopMenus());
++    ASSERT_EQ(titles(), (std::vector<std::string> {"", "Desktop", "File", "Edit"}));
++
++    // The applications are read later than the bar is there.
++    applications->addSimple("cutefish-filemanager", "Files");
++    applications->scan();
++    ASSERT_TRUE(test::runUntil([&] { return titles()[1] == "Files"; }));
++    EXPECT_EQ(titles(), (std::vector<std::string> {"", "Files", "File", "Edit"}));
++    EXPECT_TRUE(view->model().isDesktop());
++}
++
+ TEST_F(AppMenusTest, TheDesktopsProcessOtherWindowsDoNotShowItsMenus)
+ {
+     const auto desktop = showDesktop(desktopMenus());

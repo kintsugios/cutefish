@@ -1,0 +1,154 @@
+Main menu: a choice may bring windows to the front
+
+Choosing an entry in the menu bar gives the application a serial, which it cites
+to activate a window. The compositor noted that serial only for the clipboard, so
+the activation was refused and an entry like Bring All to Front did nothing, even
+right after a click into the window: the new serial had taken the place of the
+click's.
+
+The serial now counts as input for activating windows too, for the usual five
+seconds and only for the application the menu belongs to. It is good for more than
+one window, as one entry may concern all of them. Every other serial stays good for
+one.
+
+diff --git a/src/wayland/protocols/main_menu.cpp b/src/wayland/protocols/main_menu.cpp
+index d982344..a614f30 100644
+--- a/src/wayland/protocols/main_menu.cpp
++++ b/src/wayland/protocols/main_menu.cpp
+@@ -62,8 +62,9 @@ WaylandSeat *&menuSeat()
+     return seat;
+ }
+ 
+-// A serial for the choice, which the client may spend on the selection as
+-// on a key press; the menu took the focus, so its older serials are gone.
++// A serial for the choice, which the client may spend on the selection and on
++// activating windows as on a key press; the menu took the focus, so its older
++// serials are gone. One choice may concern every window, as Bring All to Front.
+ uint32_t choiceSerial(wl_client *client)
+ {
+     WaylandSeat *seat = menuSeat();
+@@ -72,6 +73,9 @@ uint32_t choiceSerial(wl_client *client)
+     const uint32_t serial = seat->serialTracker->nextSerial(SerialTracker::OTHER_EVENT);
+     seat->seat->selection()->recordSerial(client, serial);
+     seat->seat->primarySelection()->recordSerial(client, serial);
++    // For the display, which stays as long as the client: the item may go with
++    // the choice.
++    seat->serialTracker->recordActivationSerial(serial, wl_client_get_object(client, 1), true);
+     return serial;
+ }
+ 
+diff --git a/src/wayland/serial_tracker.cpp b/src/wayland/serial_tracker.cpp
+index 1b35db3..7f59045 100644
+--- a/src/wayland/serial_tracker.cpp
++++ b/src/wayland/serial_tracker.cpp
+@@ -119,11 +119,12 @@ void SerialTracker::resetKeySerial()
+     m_keySerial = std::nullopt;
+ }
+ 
+-void SerialTracker::recordActivationSerial(uint32_t serial, wl_resource *recipient)
++void SerialTracker::recordActivationSerial(uint32_t serial, wl_resource *recipient, bool reusable)
+ {
+     auto &entry = m_activationSerials[serial % m_activationSerials.size()];
+     entry.recipient.reset(recipient);
+     entry.serial = serial;
++    entry.reusable = reusable;
+     entry.time = std::chrono::steady_clock::now();
+ }
+ 
+@@ -134,7 +135,8 @@ bool SerialTracker::consumeActivationSerial(uint32_t serial, wl_client *client)
+         || wl_resource_get_client(entry.recipient.get()) != client
+         || std::chrono::steady_clock::now() - entry.time > std::chrono::seconds(5))
+         return false;
+-    entry.recipient.reset(nullptr);
++    if (!entry.reusable)
++        entry.recipient.reset(nullptr);
+     return true;
+ }
+ 
+diff --git a/src/wayland/serial_tracker.h b/src/wayland/serial_tracker.h
+index 29c967d..9aa6594 100644
+--- a/src/wayland/serial_tracker.h
++++ b/src/wayland/serial_tracker.h
+@@ -63,13 +63,16 @@ public:
+ 
+     std::string toString() const;
+ 
+-    void recordActivationSerial(uint32_t serial, wl_resource *recipient);
++    // Good for one activation, a reusable serial for any number of them until
++    // it expires.
++    void recordActivationSerial(uint32_t serial, wl_resource *recipient, bool reusable = false);
+     bool consumeActivationSerial(uint32_t serial, wl_client *client);
+ 
+ private:
+     struct ActivationSerial {
+         ResourceReference recipient;
+         uint32_t serial = 0;
++        bool reusable = false;
+         std::chrono::steady_clock::time_point time;
+     };
+ 
+diff --git a/tests/main_menu_protocol_test.cpp b/tests/main_menu_protocol_test.cpp
+index 7f02a15..1837504 100644
+--- a/tests/main_menu_protocol_test.cpp
++++ b/tests/main_menu_protocol_test.cpp
+@@ -31,7 +31,9 @@
+ #include "wayland/protocols/wl_compositor.h"
+ #include "wayland/protocols/wl_seat.h"
+ #include "wayland/protocols/xdg_shell.h"
++#include "wayland/serial_tracker.h"
+ #include "wayland/server.h"
++#include "wayland/server_util.h"
+ #include "wm/window_manager.h"
+ 
+ using namespace cutefish;
+@@ -343,6 +345,50 @@ TEST_F(MainMenuProtocolTest, AWindowsMainMenuIsItsSurfacesModel)
+     });
+ }
+ 
++TEST_F(MainMenuProtocolTest, AChoiceMayActivateWindows)
++{
++    run([&](Client &c) {
++        Menu *main = c.makeMenu();
++        Item *window = c.append(main, "Window");
++        Menu *windowMenu = c.makeMenu();
++        Item *front = c.append(windowMenu, "Bring All to Front");
++        cutefish_menu_item_v1_set_submenu(window->item, windowMenu->menu);
++        cutefish_main_menu_manager_v1_set_main_menu(c.menus, c.surface, main->menu);
++        c.sync();
++        check([&] {
++            const std::shared_ptr<compositor::MenuModel> model = mainMenu();
++            ASSERT_TRUE(model);
++            model->activate(model->item(model->root().children[0])->children[0]);
++        });
++        c.sync();
++        ASSERT_EQ(1, front->activated);
++        ASSERT_NE(0u, front->serial);
++        // The menu is made anew before the windows come.
++        cutefish_menu_item_v1_destroy(front->item);
++        front->item = nullptr;
++        c.sync();
++        check([&] {
++            wl_client *client = nullptr;
++            for (compositor::Surface *surface : compositor.surfaces()) {
++                if (surface->mainMenu())
++                    client = wl_resource_get_client(wayland::getSurfaceResource(surface));
++            }
++            ASSERT_TRUE(client);
++            wayland::SerialTracker *tracker = server.serialTracker();
++            EXPECT_FALSE(tracker->consumeActivationSerial(front->serial, nullptr));
++            EXPECT_FALSE(tracker->consumeActivationSerial(front->serial + 1, client));
++            // One for each window.
++            EXPECT_TRUE(tracker->consumeActivationSerial(front->serial, client));
++            EXPECT_TRUE(tracker->consumeActivationSerial(front->serial, client));
++            // Any other input is good for one.
++            const uint32_t press = tracker->nextSerial(wayland::SerialTracker::OTHER_EVENT);
++            tracker->recordActivationSerial(press, wl_client_get_object(client, 1));
++            EXPECT_TRUE(tracker->consumeActivationSerial(press, client));
++            EXPECT_FALSE(tracker->consumeActivationSerial(press, client));
++        });
++    });
++}
++
+ TEST_F(MainMenuProtocolTest, AWindowsDockMenuIsItsOwnModel)
+ {
+     run([&](Client &c) {

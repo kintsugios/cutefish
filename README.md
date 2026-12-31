@@ -177,7 +177,15 @@ The new keys work only with the Command shortcuts. A copy is called "name (1)", 
 pasting, not "name copy" as in the Finder. What Cutefish has a request for is left
 out: a new folder with the selection (#81) and links on the desktop (#76).
 
-Its test is `MainMenuTest` in `filemanager-tests`.
+Two patches of the compositor belong to it:
+
+- `0120`: an entry of the menu bar may bring windows of its application to the front.
+  Without it the window list and Bring All to Front do nothing.
+- `0121`: with the desktop in front the menu bar shows the name of the file manager,
+  as a Mac shows "Finder", not "Desktop".
+
+The tests are `MainMenuTest` in `filemanager-tests`, and `main_menu_protocol_test` and
+`app_menus_test` of the compositor.
 
 ## Windows of an application, Force Quit
 
