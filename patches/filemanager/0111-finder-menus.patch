@@ -15,7 +15,7 @@ sidebars of open windows follow each other's favourites, which also ends
 that a window overwrote what another one had added.
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 2c29956..ef3ffa0 100644
+index 2c29956..36e55ff 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -139,6 +139,7 @@ add_library(fm-ui STATIC
@@ -26,6 +26,14 @@ index 2c29956..ef3ffa0 100644
      src/views/folderpage.cpp
      src/views/folderview.cpp
      src/views/folderwindow.cpp
+@@ -157,6 +158,7 @@ add_library(fm-ui STATIC
+     src/dialogs/framelessdialog.cpp
+     src/dialogs/iotaskdialog.cpp
+     src/dialogs/openwithdialog.cpp
++    src/dialogs/placesdialogs.cpp
+     src/dialogs/progressrow.cpp
+     src/dialogs/propertiesdialog.cpp
+     src/dialogs/serverdialogs.cpp
 diff --git a/daemon/daemontask.cpp b/daemon/daemontask.cpp
 index cb21497..19526c3 100644
 --- a/daemon/daemontask.cpp
@@ -121,10 +129,16 @@ index ec89742..f532daa 100644
      // The paths and URLs of a command line or a D-Bus call as URLs: ~ and relative paths resolved.
      static std::vector<std::string> toUrls(const std::vector<std::string>& inputs);
 diff --git a/src/desktop/desktopwindow.cpp b/src/desktop/desktopwindow.cpp
-index d2286c2..4050aff 100644
+index d2286c2..26a3e3c 100644
 --- a/src/desktop/desktopwindow.cpp
 +++ b/src/desktop/desktopwindow.cpp
-@@ -9,6 +9,7 @@
+@@ -5,10 +5,13 @@
+ #include "core/config.h"
+ #include "core/standardfolders.h"
+ #include "dialogs/archivepasswordprompt.h"
++#include "dialogs/placesdialogs.h"
+ #include "desktop/desktopview.h"
++#include "model/places.h"
  #include "ops/operations.h"
  #include "views/foldermenu.h"
  #include "views/folderwindow.h"
@@ -132,7 +146,7 @@ index d2286c2..4050aff 100644
  #include "views/previewclient.h"
  #include "views/style.h"
  
-@@ -131,41 +132,19 @@ DesktopWindow::DesktopWindow(ui::TrustedConnection* connection, FileManagerHost&
+@@ -131,41 +134,19 @@ DesktopWindow::DesktopWindow(ui::TrustedConnection* connection, FileManagerHost&
              m_view->contentView()->setFocus();
          if (m_window->isActive())
              m_preview->activate();
@@ -180,7 +194,7 @@ index d2286c2..4050aff 100644
      const auto update = [this] { m_menuUpdate.start(); };
      m_subscriptions.push_back(m_model->selectionChanged.connect(update));
      m_subscriptions.push_back(m_model->statusChanged.connect(update));
-@@ -329,35 +308,166 @@ void DesktopWindow::retranslate()
+@@ -329,35 +310,177 @@ void DesktopWindow::retranslate()
      m_model->retranslate();
      m_view->retranslate();
      m_archivePassword->retranslate();
@@ -189,6 +203,10 @@ index d2286c2..4050aff 100644
 -    m_mainMenu->submenu(0)->setItemText(0, tr("New Window"));
 -    m_mainMenu->submenu(1)->setItemText(6, tr("Select All"));
 -    updateMainMenu();
++    if (m_placesDialogs) {
++        m_places->retranslate();
++        m_placesDialogs->retranslate();
++    }
 +    buildMainMenu();
  }
  
@@ -207,6 +225,19 @@ index d2286c2..4050aff 100644
 +    FolderPage::Start start;
 +    start.url = base::url::fromLocalFile(homePath());
 +    return m_host.openFolderWindow(start, nullptr);
++}
++
++// The dialog alone: a window opens on the server once it is connected.
++void DesktopWindow::connectToServer()
++{
++    if (!m_places) {
++        // Its disks are of no use here.
++        m_places = std::make_unique<PlacesModel>(false);
++        m_placesDialogs = std::make_unique<PlacesDialogs>(*m_places, [] { return nullptr; });
++        m_subscriptions.push_back(m_places->deviceSetupDone.connect(
++                [this](const std::string& path) { m_host.openFolders({path}); }));
++    }
++    m_placesDialogs->connectToServer();
 +}
 +
 +// The browser window's menus, as far as they make sense without a window.
@@ -280,10 +311,7 @@ index d2286c2..4050aff 100644
 +            window->openLocationEditor();
 +    });
 +    go->setItemKeyEquivalent(location, "l", control);
-+    const size_t server = go->addItem(tr("Connect to Server…"), [this] {
-+        if (FolderWindow* window = openHome())
-+            window->openConnectToServer();
-+    });
++    const size_t server = go->addItem(tr("Connect to Server…"), [this] { connectToServer(); });
 +    go->setItemKeyEquivalent(server, "k", control);
 +
 +    ui::Menu* windows = m_mainMenu->addSubmenu(tr("Window"));
@@ -294,17 +322,7 @@ index d2286c2..4050aff 100644
 +        windows->setItemEnabled(windows->addItem(tr("Minimize"), {}), false);
 +        windows->setItemEnabled(windows->addItem(tr("Zoom"), {}), false);
 +        addWindowRows(*windows, m_host, nullptr);
-     };
--    ui::Menu& file = *m_mainMenu->submenu(0);
--    apply(file, 1, "newFolder");
--    apply(file, 3, "properties");
--    ui::Menu& edit = *m_mainMenu->submenu(1);
--    apply(edit, 0, "undo");
--    apply(edit, 1, "redo");
--    apply(edit, 3, "cut");
--    apply(edit, 4, "copy");
--    apply(edit, 5, "paste");
--    apply(*m_mainMenu->submenu(2), 0, "showHidden");
++    };
 +
 +    const auto update = [target, rows, file, view, go, properties, quickLook, trash, hidden, back, forward, enclosing,
 +                         places] {
@@ -328,7 +346,17 @@ index d2286c2..4050aff 100644
 +    m_updateMenus = [update, fillWindows] {
 +        update();
 +        fillWindows();
-+    };
+     };
+-    ui::Menu& file = *m_mainMenu->submenu(0);
+-    apply(file, 1, "newFolder");
+-    apply(file, 3, "properties");
+-    ui::Menu& edit = *m_mainMenu->submenu(1);
+-    apply(edit, 0, "undo");
+-    apply(edit, 1, "redo");
+-    apply(edit, 3, "cut");
+-    apply(edit, 4, "copy");
+-    apply(edit, 5, "paste");
+-    apply(*m_mainMenu->submenu(2), 0, "showHidden");
 +    m_updateMenus();
 +    m_window->setMainMenu(m_mainMenu.get());
 +}
@@ -350,10 +378,7 @@ index d2286c2..4050aff 100644
 +        if (FolderWindow* home = openHome())
 +            home->openLocationEditor();
 +    });
-+    window.addShortcut(ui::ControlModifier, 'k', [this] {
-+        if (FolderWindow* home = openHome())
-+            home->openConnectToServer();
-+    });
++    window.addShortcut(ui::ControlModifier, 'k', [this] { connectToServer(); });
 +    addActionShortcuts(
 +            window, [this] { return m_view->isRenaming() ? nullptr : m_model.get(); }, [this] { m_preview->toggle(); });
 +    const auto openPlace = [this](const std::string& path) { m_host.openFolders({path}); };
@@ -367,7 +392,7 @@ index d2286c2..4050aff 100644
      m_menu->popup(m_window.get(), position);
  }
  
-@@ -366,6 +476,8 @@ bool DesktopWindow::handleKey(const ui::KeyEvent& event)
+@@ -366,6 +489,8 @@ bool DesktopWindow::handleKey(const ui::KeyEvent& event)
  {
      if (m_preview->filterKey(event))
          return true;
@@ -376,7 +401,7 @@ index d2286c2..4050aff 100644
  
      FolderModel& model = *m_model;
      const uint32_t modifiers = event.modifiers;
-@@ -388,6 +500,12 @@ bool DesktopWindow::handleKey(const ui::KeyEvent& event)
+@@ -388,6 +513,12 @@ bool DesktopWindow::handleKey(const ui::KeyEvent& event)
              case ui::key::Down:
                  model.openSelected();
                  return true;
@@ -389,7 +414,7 @@ index d2286c2..4050aff 100644
              default:
                  break;
              }
-@@ -441,6 +559,11 @@ void DesktopWindow::openDiskImageWindow(const std::string& path)
+@@ -441,6 +572,11 @@ void DesktopWindow::openDiskImageWindow(const std::string& path)
      m_host.openDiskImageWindow(path);
  }
  
@@ -402,7 +427,7 @@ index d2286c2..4050aff 100644
  {
      m_host.showProperties(items, nullptr);
 diff --git a/src/desktop/desktopwindow.h b/src/desktop/desktopwindow.h
-index 4069dd5..9857c29 100644
+index 4069dd5..7fb3082 100644
 --- a/src/desktop/desktopwindow.h
 +++ b/src/desktop/desktopwindow.h
 @@ -10,6 +10,7 @@
@@ -413,7 +438,16 @@ index 4069dd5..9857c29 100644
  #include <memory>
  #include <string>
  #include <vector>
-@@ -52,6 +53,7 @@ public:
+@@ -26,6 +27,8 @@ namespace fm {
+ class DesktopGridView;
+ class DesktopRoot;
+ class FileManagerHost;
++class PlacesDialogs;
++class PlacesModel;
+ class PreviewClient;
+ 
+ // The desktop: the icons of ~/Desktop in a transparent window with the
+@@ -52,6 +55,7 @@ public:
      void confirmLaunch(const std::string& path) override;
      void notify(const std::string& message) override;
      void openDiskImageWindow(const std::string& path) override;
@@ -421,7 +455,7 @@ index 4069dd5..9857c29 100644
  
  private:
      friend class DesktopRoot;
-@@ -60,7 +62,12 @@ private:
+@@ -60,7 +64,13 @@ private:
      void placeOn(const std::string& outputName);
      void retranslate();
      void showContextMenu(ui::PointF position);
@@ -431,10 +465,11 @@ index 4069dd5..9857c29 100644
 +    void addShortcuts();
 +    // A new window at home; null when the host opens none.
 +    class FolderWindow* openHome();
++    void connectToServer();
      bool handleKey(const ui::KeyEvent& event);
      void loadLayout();
      void saveLayout();
-@@ -69,8 +76,9 @@ private:
+@@ -69,14 +79,18 @@ private:
      ui::TrustedConnection* m_connection;
      FileManagerHost& m_host;
      std::unique_ptr<FolderModel> m_model;
@@ -445,6 +480,290 @@ index 4069dd5..9857c29 100644
      std::unique_ptr<ui::Window> m_window;
      DesktopRoot* m_root = nullptr;
      DesktopGridView* m_view = nullptr;
+     std::unique_ptr<PreviewClient> m_preview;
+     std::unique_ptr<ui::Menu> m_menu;
+     std::unique_ptr<class ArchivePasswordPrompt> m_archivePassword;
++    // For servers, once one is asked for.
++    std::unique_ptr<PlacesModel> m_places;
++    std::unique_ptr<PlacesDialogs> m_placesDialogs;
+     std::string m_output;
+     bool m_layoutLoaded = false;
+     bool m_restoring = false;
+diff --git a/src/dialogs/placesdialogs.cpp b/src/dialogs/placesdialogs.cpp
+new file mode 100644
+index 0000000..79c2317
+--- /dev/null
++++ b/src/dialogs/placesdialogs.cpp
+@@ -0,0 +1,172 @@
++// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "dialogs/placesdialogs.h"
++#include "dialogs/serverdialogs.h"
++#include "dialogs/unlockdialog.h"
++#include "model/places.h"
++
++#include "base/event_loop.h"
++#include "base/i18n.h"
++#include "ui/dialog_window.h"
++
++#include <algorithm>
++
++using cutefish::i18n::format;
++using cutefish::i18n::tr;
++
++namespace fm {
++
++PlacesDialogs::PlacesDialogs(PlacesModel& places, std::function<ui::Window*()> parent)
++    : m_places(places)
++    , m_parent(std::move(parent))
++{
++    m_subscriptions.push_back(m_places.passwordRequested.connect(
++            [this](std::string address, std::string user, std::string domain, bool needsDomain,
++                   bool anonymousAllowed, bool retry) {
++                askPassword(std::move(address), std::move(user), std::move(domain), needsDomain,
++                            anonymousAllowed, retry);
++            }));
++    m_subscriptions.push_back(m_places.hostKeyRequested.connect(
++            [this](const std::string& address, const std::string& fingerprint, bool changed) {
++                askHostKey(address, fingerprint, changed);
++            }));
++    m_subscriptions.push_back(m_places.passphraseRequested.connect(
++            [this](std::string udi, std::string name) { askPassphrase(std::move(udi), std::move(name)); }));
++    m_subscriptions.push_back(m_places.deviceOperationFailed.connect(
++            [this](const std::string& message) { showDeviceError(message); }));
++}
++
++PlacesDialogs::~PlacesDialogs() = default;
++
++void PlacesDialogs::connectToServer()
++{
++    // Pressed again, it comes back from behind other windows.
++    if (m_connectDialog) {
++        m_connectDialog->raise();
++        return;
++    }
++    m_connectDialog = std::make_unique<ConnectServerDialog>(m_parent(), m_places);
++    m_connectDialog->onDone = [this] {
++        // Made anew each time: a closed dialog window is gone.
++        std::shared_ptr<ConnectServerDialog> gone(std::move(m_connectDialog));
++        base::EventLoop::current()->post([gone] {});
++    };
++    m_connectDialog->show();
++}
++
++void PlacesDialogs::askPassword(std::string address, std::string user, std::string domain, bool needsDomain,
++                                bool anonymousAllowed, bool retry)
++{
++    ServerPasswordDialog::Request request;
++    request.address = std::move(address);
++    request.user = std::move(user);
++    request.domain = std::move(domain);
++    request.needsDomain = needsDomain;
++    request.anonymousAllowed = anonymousAllowed;
++    request.retry = retry;
++    auto dialog = std::make_unique<ServerPasswordDialog>(m_parent(), m_places, std::move(request));
++    ServerPasswordDialog* raw = dialog.get();
++    raw->onDone = [this, raw] {
++        auto it = std::find_if(m_passwordDialogs.begin(), m_passwordDialogs.end(),
++                               [raw](const auto& dialog) { return dialog.get() == raw; });
++        if (it == m_passwordDialogs.end())
++            return;
++        std::shared_ptr<ServerPasswordDialog> gone(std::move(*it));
++        m_passwordDialogs.erase(it);
++        base::EventLoop::current()->post([gone] {});
++    };
++    m_passwordDialogs.push_back(std::move(dialog));
++    raw->show();
++}
++
++void PlacesDialogs::askPassphrase(std::string udi, std::string name)
++{
++    auto dialog = std::make_unique<UnlockVolumeDialog>(m_parent(), m_places, std::move(udi), std::move(name));
++    UnlockVolumeDialog* raw = dialog.get();
++    raw->onDone = [this, raw] {
++        auto it = std::find_if(m_unlockDialogs.begin(), m_unlockDialogs.end(),
++                               [raw](const auto& dialog) { return dialog.get() == raw; });
++        if (it == m_unlockDialogs.end())
++            return;
++        std::shared_ptr<UnlockVolumeDialog> gone(std::move(*it));
++        m_unlockDialogs.erase(it);
++        base::EventLoop::current()->post([gone] {});
++    };
++    m_unlockDialogs.push_back(std::move(dialog));
++    raw->show();
++}
++
++void PlacesDialogs::askHostKey(const std::string& address, const std::string& fingerprint, bool changed)
++{
++    auto dialog = std::make_unique<ui::ConfirmDialog>(m_parent(), std::string());
++    ui::ConfirmDialog* raw = dialog.get();
++    const auto texts = [raw, address, fingerprint, changed] {
++        raw->setTitle(changed ? tr("Server Identity Changed") : tr("Unknown Server"));
++        raw->setText(format(changed ? tr("The identity of “{address}” is not the one it had before. Someone "
++                                         "may be impersonating it. Connect only if its administrator changed "
++                                         "its key.")
++                                    : tr("The identity of “{address}” cannot be verified. Check that its key "
++                                         "fingerprint is the one you expect before you connect."),
++                            {{"address", address}})
++                     + "\n\n" + fingerprint);
++        raw->setConfirmText(changed ? tr("Connect Anyway") : tr("Connect"));
++    };
++    texts();
++    raw->setDestructive(changed);
++    raw->onAccepted = [this, raw, address, fingerprint] {
++        m_places.acceptHostKey(address, fingerprint);
++        removeConfirm(raw);
++    };
++    raw->onRejected = [this, raw, address] {
++        m_places.cancelConnection(address);
++        removeConfirm(raw);
++    };
++    m_confirmTexts[raw] = texts;
++    m_confirmDialogs.push_back(std::move(dialog));
++    raw->show();
++}
++
++void PlacesDialogs::showDeviceError(const std::string& message)
++{
++    auto dialog = std::make_unique<ui::ConfirmDialog>(m_parent(), std::string(), message);
++    ui::ConfirmDialog* raw = dialog.get();
++    const auto texts = [raw] {
++        raw->setTitle(tr("Device operation failed"));
++        raw->setConfirmText(tr("Close"));
++    };
++    texts();
++    raw->setCancelVisible(false);
++    raw->onAccepted = [this, raw] { removeConfirm(raw); };
++    raw->onRejected = [this, raw] { removeConfirm(raw); };
++    m_confirmTexts[raw] = texts;
++    m_confirmDialogs.push_back(std::move(dialog));
++    raw->show();
++}
++
++void PlacesDialogs::removeConfirm(ui::ConfirmDialog* dialog)
++{
++    m_confirmTexts.erase(dialog);
++    auto it = std::find_if(m_confirmDialogs.begin(), m_confirmDialogs.end(),
++                           [dialog](const auto& entry) { return entry.get() == dialog; });
++    if (it == m_confirmDialogs.end())
++        return;
++    std::shared_ptr<ui::ConfirmDialog> gone(std::move(*it));
++    m_confirmDialogs.erase(it);
++    base::EventLoop::current()->post([gone] {});
++}
++
++void PlacesDialogs::retranslate()
++{
++    if (m_connectDialog)
++        m_connectDialog->retranslate();
++    for (const auto& dialog : m_passwordDialogs)
++        dialog->retranslate();
++    for (const auto& dialog : m_unlockDialogs)
++        dialog->retranslate();
++    // A question about a server's key keeps its connection waiting for the answer.
++    for (const auto& [dialog, texts] : m_confirmTexts)
++        texts();
++}
++
++} // namespace fm
+diff --git a/src/dialogs/placesdialogs.h b/src/dialogs/placesdialogs.h
+new file mode 100644
+index 0000000..8755464
+--- /dev/null
++++ b/src/dialogs/placesdialogs.h
+@@ -0,0 +1,61 @@
++// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "core/common.h"
++
++#include "base/signal.h"
++
++#include <functional>
++#include <map>
++#include <memory>
++#include <string>
++#include <vector>
++
++namespace cutefish::ui {
++class ConfirmDialog;
++class Window;
++}
++
++namespace fm {
++
++class ConnectServerDialog;
++class PlacesModel;
++class ServerPasswordDialog;
++class UnlockVolumeDialog;
++
++// What the places ask: a server's address, passwords, whether a server's key
++// is known, and what went wrong. Over the window given, or on their own
++// without one, as from the desktop.
++class PlacesDialogs
++{
++public:
++    // The places must outlive it.
++    PlacesDialogs(PlacesModel& places, std::function<ui::Window*()> parent);
++    ~PlacesDialogs();
++
++    void connectToServer();
++    // The open dialogs in the language of now; what they were given stays.
++    void retranslate();
++
++private:
++    void askPassword(std::string address, std::string user, std::string domain, bool needsDomain,
++                     bool anonymousAllowed, bool retry);
++    void askHostKey(const std::string& address, const std::string& fingerprint, bool changed);
++    void askPassphrase(std::string udi, std::string name);
++    void showDeviceError(const std::string& message);
++    void removeConfirm(ui::ConfirmDialog* dialog);
++
++    PlacesModel& m_places;
++    std::function<ui::Window*()> m_parent;
++    std::unique_ptr<ConnectServerDialog> m_connectDialog;
++    std::vector<std::unique_ptr<ServerPasswordDialog>> m_passwordDialogs;
++    std::vector<std::unique_ptr<UnlockVolumeDialog>> m_unlockDialogs;
++    std::vector<std::unique_ptr<ui::ConfirmDialog>> m_confirmDialogs;
++    // Each open question's title, text and button, set again as the language changes.
++    std::map<ui::ConfirmDialog*, std::function<void()>> m_confirmTexts;
++    std::vector<base::Subscription> m_subscriptions;
++};
++
++} // namespace fm
+diff --git a/src/dialogs/serverdialogs.cpp b/src/dialogs/serverdialogs.cpp
+index d7e1135..8cfa603 100644
+--- a/src/dialogs/serverdialogs.cpp
++++ b/src/dialogs/serverdialogs.cpp
+@@ -235,6 +235,12 @@ void ConnectServerDialog::show()
+     m_field->selectAll();
+ }
+ 
++void ConnectServerDialog::raise()
++{
++    if (m_dialog->window())
++        m_dialog->window()->activate();
++}
++
+ void ConnectServerDialog::retranslate()
+ {
+     // Closed: it goes once the event is over.
+diff --git a/src/dialogs/serverdialogs.h b/src/dialogs/serverdialogs.h
+index 5ea3ca9..42bd256 100644
+--- a/src/dialogs/serverdialogs.h
++++ b/src/dialogs/serverdialogs.h
+@@ -28,6 +28,8 @@ public:
+     ~ConnectServerDialog();
+ 
+     void show();
++    // To the front, with the address typed.
++    void raise();
+     // The address typed stays.
+     void retranslate();
+     std::function<void()> onDone;
 diff --git a/src/model/foldermodel.cpp b/src/model/foldermodel.cpp
 index 081fa6d..69bc7f3 100644
 --- a/src/model/foldermodel.cpp
@@ -1461,6 +1780,236 @@ index 0000000..f34886f
 +void addWindowRows(cutefish::ui::Menu& menu, FileManagerHost& host, const FolderWindow* current);
 +
 +} // namespace fm
+diff --git a/src/views/sidebar.cpp b/src/views/sidebar.cpp
+index c5da3b9..ee981ee 100644
+--- a/src/views/sidebar.cpp
++++ b/src/views/sidebar.cpp
+@@ -3,8 +3,7 @@
+ 
+ #include "views/sidebar.h"
+ #include "core/drop.h"
+-#include "dialogs/serverdialogs.h"
+-#include "dialogs/unlockdialog.h"
++#include "dialogs/placesdialogs.h"
+ #include "model/places.h"
+ #include "views/style.h"
+ 
+@@ -544,6 +543,7 @@ private:
+ 
+ SideBar::SideBar(double headerHeight)
+     : m_places(std::make_unique<PlacesModel>())
++    , m_dialogs(std::make_unique<PlacesDialogs>(*m_places, [this] { return window(); }))
+     , m_headerHeight(headerHeight)
+ {
+     setName("sideBar");
+@@ -566,20 +566,6 @@ SideBar::SideBar(double headerHeight)
+         if (onClicked)
+             onClicked(path);
+     }));
+-    m_subscriptions.push_back(m_places->passwordRequested.connect(
+-            [this](std::string address, std::string user, std::string domain, bool needsDomain,
+-                   bool anonymousAllowed, bool retry) {
+-                askPassword(std::move(address), std::move(user), std::move(domain), needsDomain,
+-                            anonymousAllowed, retry);
+-            }));
+-    m_subscriptions.push_back(m_places->hostKeyRequested.connect(
+-            [this](const std::string& address, const std::string& fingerprint, bool changed) {
+-                askHostKey(address, fingerprint, changed);
+-            }));
+-    m_subscriptions.push_back(m_places->passphraseRequested.connect(
+-            [this](std::string udi, std::string name) { askPassphrase(std::move(udi), std::move(name)); }));
+-    m_subscriptions.push_back(m_places->deviceOperationFailed.connect(
+-            [this](const std::string& message) { showDeviceError(message); }));
+     m_list->rebuild();
+ }
+ 
+@@ -587,131 +573,14 @@ SideBar::~SideBar() = default;
+ 
+ void SideBar::connectToServer()
+ {
+-    if (!m_connectDialog) {
+-        m_connectDialog = std::make_unique<ConnectServerDialog>(window(), *m_places);
+-        m_connectDialog->onDone = [this] {
+-            // Made anew each time: a closed dialog window is gone.
+-            std::shared_ptr<ConnectServerDialog> gone(std::move(m_connectDialog));
+-            base::EventLoop::current()->post([gone] {});
+-        };
+-    }
+-    m_connectDialog->show();
+-}
+-
+-void SideBar::askPassword(std::string address, std::string user, std::string domain, bool needsDomain,
+-                          bool anonymousAllowed, bool retry)
+-{
+-    ServerPasswordDialog::Request request;
+-    request.address = std::move(address);
+-    request.user = std::move(user);
+-    request.domain = std::move(domain);
+-    request.needsDomain = needsDomain;
+-    request.anonymousAllowed = anonymousAllowed;
+-    request.retry = retry;
+-    auto dialog = std::make_unique<ServerPasswordDialog>(window(), *m_places, std::move(request));
+-    ServerPasswordDialog* raw = dialog.get();
+-    raw->onDone = [this, raw] {
+-        auto it = std::find_if(m_passwordDialogs.begin(), m_passwordDialogs.end(),
+-                               [raw](const auto& dialog) { return dialog.get() == raw; });
+-        if (it == m_passwordDialogs.end())
+-            return;
+-        std::shared_ptr<ServerPasswordDialog> gone(std::move(*it));
+-        m_passwordDialogs.erase(it);
+-        base::EventLoop::current()->post([gone] {});
+-    };
+-    m_passwordDialogs.push_back(std::move(dialog));
+-    raw->show();
+-}
+-
+-void SideBar::askPassphrase(std::string udi, std::string name)
+-{
+-    auto dialog = std::make_unique<UnlockVolumeDialog>(window(), *m_places, std::move(udi), std::move(name));
+-    UnlockVolumeDialog* raw = dialog.get();
+-    raw->onDone = [this, raw] {
+-        auto it = std::find_if(m_unlockDialogs.begin(), m_unlockDialogs.end(),
+-                               [raw](const auto& dialog) { return dialog.get() == raw; });
+-        if (it == m_unlockDialogs.end())
+-            return;
+-        std::shared_ptr<UnlockVolumeDialog> gone(std::move(*it));
+-        m_unlockDialogs.erase(it);
+-        base::EventLoop::current()->post([gone] {});
+-    };
+-    m_unlockDialogs.push_back(std::move(dialog));
+-    raw->show();
+-}
+-
+-void SideBar::askHostKey(const std::string& address, const std::string& fingerprint, bool changed)
+-{
+-    auto dialog = std::make_unique<ui::ConfirmDialog>(window(), std::string());
+-    ui::ConfirmDialog* raw = dialog.get();
+-    const auto texts = [raw, address, fingerprint, changed] {
+-        raw->setTitle(changed ? tr("Server Identity Changed") : tr("Unknown Server"));
+-        raw->setText(format(changed ? tr("The identity of “{address}” is not the one it had before. Someone "
+-                                         "may be impersonating it. Connect only if its administrator changed "
+-                                         "its key.")
+-                                    : tr("The identity of “{address}” cannot be verified. Check that its key "
+-                                         "fingerprint is the one you expect before you connect."),
+-                            {{"address", address}})
+-                     + "\n\n" + fingerprint);
+-        raw->setConfirmText(changed ? tr("Connect Anyway") : tr("Connect"));
+-    };
+-    texts();
+-    raw->setDestructive(changed);
+-    raw->onAccepted = [this, raw, address, fingerprint] {
+-        m_places->acceptHostKey(address, fingerprint);
+-        removeConfirm(raw);
+-    };
+-    raw->onRejected = [this, raw, address] {
+-        m_places->cancelConnection(address);
+-        removeConfirm(raw);
+-    };
+-    m_confirmTexts[raw] = texts;
+-    m_confirmDialogs.push_back(std::move(dialog));
+-    raw->show();
+-}
+-
+-void SideBar::showDeviceError(const std::string& message)
+-{
+-    auto dialog = std::make_unique<ui::ConfirmDialog>(window(), std::string(), message);
+-    ui::ConfirmDialog* raw = dialog.get();
+-    const auto texts = [raw] {
+-        raw->setTitle(tr("Device operation failed"));
+-        raw->setConfirmText(tr("Close"));
+-    };
+-    texts();
+-    raw->setCancelVisible(false);
+-    raw->onAccepted = [this, raw] { removeConfirm(raw); };
+-    raw->onRejected = [this, raw] { removeConfirm(raw); };
+-    m_confirmTexts[raw] = texts;
+-    m_confirmDialogs.push_back(std::move(dialog));
+-    raw->show();
+-}
+-
+-void SideBar::removeConfirm(ui::ConfirmDialog* dialog)
+-{
+-    m_confirmTexts.erase(dialog);
+-    auto it = std::find_if(m_confirmDialogs.begin(), m_confirmDialogs.end(),
+-                           [dialog](const auto& entry) { return entry.get() == dialog; });
+-    if (it == m_confirmDialogs.end())
+-        return;
+-    std::shared_ptr<ui::ConfirmDialog> gone(std::move(*it));
+-    m_confirmDialogs.erase(it);
+-    base::EventLoop::current()->post([gone] {});
++    m_dialogs->connectToServer();
+ }
+ 
+ void SideBar::retranslate()
+ {
+     m_list->retranslate();
+     m_places->retranslate();
+-    if (m_connectDialog)
+-        m_connectDialog->retranslate();
+-    for (const auto& dialog : m_passwordDialogs)
+-        dialog->retranslate();
+-    for (const auto& dialog : m_unlockDialogs)
+-        dialog->retranslate();
+-    // A question about a server's key keeps its connection waiting for the answer.
+-    for (const auto& [dialog, texts] : m_confirmTexts)
+-        texts();
++    m_dialogs->retranslate();
+ }
+ 
+ void SideBar::setTitle(std::string title)
+diff --git a/src/views/sidebar.h b/src/views/sidebar.h
+index 56b0648..07b6f6c 100644
+--- a/src/views/sidebar.h
++++ b/src/views/sidebar.h
+@@ -9,13 +9,11 @@
+ #include "ui/view.h"
+ 
+ #include <functional>
+-#include <map>
+ #include <memory>
+ #include <string>
+ #include <vector>
+ 
+ namespace cutefish::ui {
+-class ConfirmDialog;
+ class Label;
+ class Menu;
+ class ScrollView;
+@@ -23,11 +21,9 @@ class ScrollView;
+ 
+ namespace fm {
+ 
+-class ConnectServerDialog;
++class PlacesDialogs;
+ class PlacesModel;
+-class ServerPasswordDialog;
+ class SidebarList;
+-class UnlockVolumeDialog;
+ 
+ // The window's title over the places, favourites first, which
+ // take drops and reorder by dragging.
+@@ -66,20 +62,8 @@ protected:
+ private:
+     friend class SidebarList;
+ 
+-    void askPassword(std::string address, std::string user, std::string domain, bool needsDomain,
+-                     bool anonymousAllowed, bool retry);
+-    void askHostKey(const std::string& address, const std::string& fingerprint, bool changed);
+-    void askPassphrase(std::string udi, std::string name);
+-    void showDeviceError(const std::string& message);
+-    void removeConfirm(ui::ConfirmDialog* dialog);
+-
+     std::unique_ptr<PlacesModel> m_places;
+-    std::unique_ptr<ConnectServerDialog> m_connectDialog;
+-    std::vector<std::unique_ptr<ServerPasswordDialog>> m_passwordDialogs;
+-    std::vector<std::unique_ptr<UnlockVolumeDialog>> m_unlockDialogs;
+-    std::vector<std::unique_ptr<ui::ConfirmDialog>> m_confirmDialogs;
+-    // Each open question's title, text and button, set again as the language changes.
+-    std::map<ui::ConfirmDialog*, std::function<void()>> m_confirmTexts;
++    std::unique_ptr<PlacesDialogs> m_dialogs;
+     double m_headerHeight;
+     ui::Label* m_title;
+     ui::ScrollView* m_scroll;
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
 index 07bcf7d..e0b0251 100644
 --- a/tests/CMakeLists.txt
@@ -1506,10 +2055,10 @@ index 6d4aae5..af535a1 100644
      file::TemporaryDirectory directory(paths::runtimeDirectory(), "conflict");
 diff --git a/tests/mainmenu_test.cpp b/tests/mainmenu_test.cpp
 new file mode 100644
-index 0000000..dc468a3
+index 0000000..133814b
 --- /dev/null
 +++ b/tests/mainmenu_test.cpp
-@@ -0,0 +1,509 @@
+@@ -0,0 +1,548 @@
 +// SPDX-FileCopyrightText: 2026 KintsugiOS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -1918,6 +2467,45 @@ index 0000000..dc468a3
 +    ui::Application::instance()->languageChanged.emit();
 +    fmtest::runFor(s_app->loop(), 50);
 +    open();
++}
++
++TEST(MainMenuTest, TheDesktopConnectsToAServerWithoutAWindow)
++{
++    OwningHost host;
++    fm::DesktopWindow desktop(nullptr, host);
++    const std::vector<ui::Window*> before = s_app->windows();
++    const auto dialogs = [&] {
++        std::vector<ui::Window*> added;
++        for (ui::Window* window : s_app->windows()) {
++            if (std::find(before.begin(), before.end(), window) == before.end())
++                added.push_back(window);
++        }
++        return added;
++    };
++
++    ui::TestInput::typeKey(*desktop.window(), 'k', ui::ControlModifier);
++    ASSERT_EQ(dialogs().size(), 1u);
++    EXPECT_FALSE(dialogs().front()->transientParent());
++    EXPECT_TRUE(host.folderWindows().empty());
++    // There is one, also when asked for again.
++    ui::TestInput::typeKey(*desktop.window(), 'k', ui::ControlModifier);
++    ASSERT_EQ(dialogs().size(), 1u);
++    ui::Application::instance()->languageChanged.emit();
++    fmtest::runFor(s_app->loop(), 50);
++    ASSERT_EQ(dialogs().size(), 1u);
++
++    ui::TestInput::typeKey(*dialogs().front(), ui::key::Escape);
++    ASSERT_TRUE(runUntil(s_app->loop(), [&] { return dialogs().empty(); }));
++
++    // What is no address is said in a dialog of its own, without a window too.
++    ui::TestInput::typeKey(*desktop.window(), 'k', ui::ControlModifier);
++    ASSERT_EQ(dialogs().size(), 1u);
++    ui::Window* asking = dialogs().front();
++    ui::TestInput::typeText(*asking, "://");
++    ui::TestInput::typeKey(*asking, ui::key::Return);
++    ASSERT_TRUE(runUntil(s_app->loop(), [&] { return dialogs().size() == 1 && dialogs().front() != asking; }));
++    EXPECT_TRUE(host.folderWindows().empty());
++    EXPECT_TRUE(host.opened.empty());
 +}
 +
 +TEST(MainMenuTest, TabMovesToAWindowOfItsOwn)

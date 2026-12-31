@@ -170,6 +170,8 @@ request or pull request for any of it, so it is only used in KintsugiOS for now.
   (Command+R), Quick Look (Command+Y), Add to Sidebar, Eject (Command+E) and Copy as
   Pathname (Option+Command+C).
 - Go: Documents, Desktop, Downloads, Home, Computer, with the Finder's keys.
+- Connect to Server from the desktop shows only its dialog; a window opens once the server
+  is connected.
 - Window: every window by its name, Bring All to Front, Move Tab to New Window, Merge
   All Windows.
 
