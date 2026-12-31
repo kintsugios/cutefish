@@ -7,10 +7,10 @@ Made from the branch feat-highlight-display of our fork; nothing of it is only
 for KintsugiOS.
 
 diff --git a/src/core/compositor_shell.cpp b/src/core/compositor_shell.cpp
-index e89b461..4375282 100644
+index 60b8fed..1f91481 100644
 --- a/src/core/compositor_shell.cpp
 +++ b/src/core/compositor_shell.cpp
-@@ -70,6 +70,7 @@
+@@ -72,6 +72,7 @@
  #include "shell/launchpad/launchpad.h"
  #include "shell/launchpad/launchpad_window.h"
  #include "shell/menubar/app_menus_view.h"
@@ -18,15 +18,15 @@ index e89b461..4375282 100644
  #include "shell/osd/osd.h"
  #include "shell/screenshot/screen_capture.h"
  #include "shell/search/search_panel.h"
-@@ -811,6 +812,7 @@ void CompositorShell::initShell()
-     });
+@@ -842,6 +843,7 @@ void CompositorShell::initShell()
      auto *osd = m_shell->addComponent(std::make_unique<shell::Osd>(
              m_shell.get(), shell::createSessionOsdLevels(environment.bus)));
+     m_shell->addComponent(std::make_unique<shell::InputSourceIndicator>(m_shell.get()));
 +    m_displayHighlight = m_shell->addComponent(std::make_unique<shell::DisplayHighlight>(m_shell.get()));
      auto dock = std::make_unique<shell::Dock>(environment.bus, m_shell->tasks(), m_shell->launcher(),
                                                preferencesFile("shell"));
      shell::Dock *dockService = dock.get();
-@@ -1429,6 +1431,10 @@ bool CompositorShell::initDisplay()
+@@ -1460,6 +1462,10 @@ bool CompositorShell::initDisplay()
              [this](double strength, std::chrono::milliseconds duration) {
                  m_nightLight->animateTo(strength, duration);
              });
@@ -37,7 +37,7 @@ index e89b461..4375282 100644
      if (!m_displayService->registerService(m_options.displayConfigService))
          CF_WARNING(cfWayland) << "Native display configuration D-Bus service is unavailable";
      return true;
-@@ -1489,6 +1495,7 @@ CompositorShell::~CompositorShell()
+@@ -1520,6 +1526,7 @@ CompositorShell::~CompositorShell()
      // textures before the renderer.
      m_secureScene.setPictureLoader({});
      m_wallpaper = nullptr;
@@ -46,10 +46,10 @@ index e89b461..4375282 100644
      m_windowCycle.reset();
      m_inputManager.setGestureFilter(nullptr);
 diff --git a/src/core/compositor_shell.h b/src/core/compositor_shell.h
-index 4950da7..cd98a4f 100644
+index 1f87e16..c46a8f3 100644
 --- a/src/core/compositor_shell.h
 +++ b/src/core/compositor_shell.h
-@@ -95,6 +95,7 @@ class HotCornerSettings;
+@@ -99,6 +99,7 @@ class HotCornerSettings;
  } // namespace accelerators
  
  namespace shell {
@@ -57,7 +57,7 @@ index 4950da7..cd98a4f 100644
  class DockWindow;
  class Wallpaper;
  class Shell;
-@@ -283,6 +284,7 @@ private:
+@@ -288,6 +289,7 @@ private:
      // None in the greeter.
      std::unique_ptr<shell::Shell> m_shell;
      shell::Wallpaper *m_wallpaper = nullptr;
@@ -138,7 +138,7 @@ index 7a3f53c..d50ce02 100644
      std::unique_ptr<base::dbus::Object> m_object;
      base::dbus::Match m_ownerChanges;
 diff --git a/src/shell/components.cmake b/src/shell/components.cmake
-index 5f4561e..27cdb29 100644
+index 9017291..08de9eb 100644
 --- a/src/shell/components.cmake
 +++ b/src/shell/components.cmake
 @@ -11,6 +11,8 @@ target_link_libraries(cutefish-shell-wallpaper PUBLIC cutefish-shell Cutefish::A
@@ -393,13 +393,13 @@ index a023e66..e5f96f7 100644
          EXPECT_NE(xml.find(argument), std::string::npos) << argument;
  }
 diff --git a/tests/shell/CMakeLists.txt b/tests/shell/CMakeLists.txt
-index 020c780..0b34bb7 100644
+index 16531e5..32ffd15 100644
 --- a/tests/shell/CMakeLists.txt
 +++ b/tests/shell/CMakeLists.txt
-@@ -17,6 +17,7 @@ cutefish_add_shell_test(clipboard_history_test cutefish-shell-clipboard)
- cutefish_add_shell_test(wm_task_windows_test cutefish-shell-common)
+@@ -18,6 +18,7 @@ cutefish_add_shell_test(wm_task_windows_test cutefish-shell-common)
  cutefish_add_shell_test(shell_components_test cutefish-shell-osd cutefish-shell-dock-view)
  target_compile_definitions(shell_components_test PRIVATE CUTEFISH_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+ cutefish_add_shell_test(input_source_indicator_test cutefish-shell-input-source)
 +cutefish_add_shell_test(display_highlight_test cutefish-shell-osd)
  cutefish_add_shell_test(shell_style_test cutefish-shell)
  cutefish_add_shell_test(glass_presence_test cutefish-shell)
