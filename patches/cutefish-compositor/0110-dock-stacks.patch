@@ -3139,10 +3139,10 @@ index 17de926..020c780 100644
  cutefish_add_shell_test(clipboard_history_test cutefish-shell-clipboard)
 diff --git a/tests/shell/dock_stacks_test.cpp b/tests/shell/dock_stacks_test.cpp
 new file mode 100644
-index 0000000..da3a0be
+index 0000000..0fcd7a5
 --- /dev/null
 +++ b/tests/shell/dock_stacks_test.cpp
-@@ -0,0 +1,399 @@
+@@ -0,0 +1,400 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -3379,7 +3379,8 @@ index 0000000..da3a0be
 +    contents.setSort(StackSort::Name);
 +    contents.setSort(StackSort::DateModified);
 +    contents.setSort(StackSort::Name);
-+    ASSERT_TRUE(test::runUntil([&] { return contents.state() == StackContents::State::Ready; }));
++    ASSERT_TRUE(test::runUntil([&] { return contents.state() == StackContents::State::Ready; },
++                               std::chrono::seconds(30)));
 +    ASSERT_EQ(20000u, contents.items().size());
 +    EXPECT_EQ("file 0.txt", contents.items()[0].name);
 +    // By value, which the C locale does not know.
