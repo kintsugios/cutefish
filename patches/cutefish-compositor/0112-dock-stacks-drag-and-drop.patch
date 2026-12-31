@@ -1030,10 +1030,10 @@ index deaf780..5045c88 100644
  
  } // namespace cutefish::shell
 diff --git a/tests/shell/dock_stacks_test.cpp b/tests/shell/dock_stacks_test.cpp
-index e301824..80e788f 100644
+index 5d57f38..b6ffd82 100644
 --- a/tests/shell/dock_stacks_test.cpp
 +++ b/tests/shell/dock_stacks_test.cpp
-@@ -573,3 +573,130 @@ TEST_F(DockStacksTest, AnItemOpensAsInTheFileManager)
+@@ -588,3 +588,130 @@ TEST_F(DockStacksTest, AnItemOpensAsInTheFileManager)
      test::processPendingEvents();
      EXPECT_TRUE(services.calls.empty());
  }

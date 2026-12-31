@@ -270,9 +270,11 @@ stays away.
   dragging. Files dropped on one go into the folder, items can be dragged out.
 - **What is new, and a closer look** (`0113`): the icon of "Downloads" bounces when a
   download is complete. A file held over a folder for a moment opens it in the file
-  manager. The space bar shows the current item in Quick Look.
+  manager. The space bar shows the current item in Quick Look; a click into that
+  window leaves the stack open.
 - Folders are read on threads of their volume, so a dead network mount holds up nothing
-  but its own stack. A link to a network volume shows without being followed.
+  but its own stack. A link to a folder on a network volume shows as a folder if the
+  volume tells so within 300 ms, else as a file, which still opens.
 - The compositor decodes no file, only what is in the thumbnail cache. What is missing
   there it asks the file manager for (`filemanager/0110-thumbnails-for-the-dock.patch`),
   but not for files on a server. Images and fonts of more than 64 MB or 100 megapixels

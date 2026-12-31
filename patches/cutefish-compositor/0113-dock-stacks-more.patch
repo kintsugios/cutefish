@@ -134,7 +134,7 @@ index 6af3f17..590e113 100644
          for (const auto &[id, icon] : m_applicationIcons)
              icon->setCount(m_shell->badges().count(id));
 diff --git a/src/shell/dock/dock_window.h b/src/shell/dock/dock_window.h
-index 6dd53dd..62e9ebe 100644
+index 6dd53dd..e24fa7b 100644
 --- a/src/shell/dock/dock_window.h
 +++ b/src/shell/dock/dock_window.h
 @@ -223,6 +223,8 @@ private:
@@ -155,11 +155,12 @@ index 6dd53dd..62e9ebe 100644
      // Off screen while one of its items is dragged; it goes when the drag ends.
      void concealDraggedStack();
      // As a menu, with a submenu for each folder.
-@@ -314,10 +318,13 @@ private:
+@@ -314,10 +318,14 @@ private:
      bool m_menuOpen = false;
      std::unique_ptr<StackPopup> m_stackPopup;
      std::string m_openStack;
 +    base::Subscription m_keyboardReturn;
++    base::Subscription m_previewActivated;
      // While the folder for a list is read.
      std::string m_listPath;
      base::Subscription m_listRead;
@@ -190,7 +191,7 @@ index 01c7e89..e8fd0f4 100644
      uint32_t action = ui::NoAction;
      if (m_drop.inArea && m_drop.entered) {
 diff --git a/src/shell/dock/dock_window_stacks.cpp b/src/shell/dock/dock_window_stacks.cpp
-index 96ef0c1..b2aab72 100644
+index 96ef0c1..f02db60 100644
 --- a/src/shell/dock/dock_window_stacks.cpp
 +++ b/src/shell/dock/dock_window_stacks.cpp
 @@ -30,6 +30,7 @@
@@ -210,7 +211,7 @@ index 96ef0c1..b2aab72 100644
  
  void DockWindow::rebuildStacks()
  {
-@@ -125,11 +128,14 @@ void DockWindow::openStack(DockIcon *icon)
+@@ -125,11 +128,22 @@ void DockWindow::openStack(DockIcon *icon)
          place.available = {double(area.x()), double(area.y()), double(area.width()), double(area.height())};
      }
      m_openStack = icon->key();
@@ -221,18 +222,27 @@ index 96ef0c1..b2aab72 100644
      m_stackPopup->onShowInFileManager = [&stacks](const std::string &path) { stacks.showInFileManager(path); };
      m_stackPopup->onOpenInFileManager = [&stacks](const std::string &path) { stacks.openInFileManager(path); };
 +    m_stackPopup->onKeyboardReturned = [this] { returnKeyboardToStack(); };
++    // Quick Look's window is the one activated once it was asked for.
++    m_previewActivated = m_shell->windowManager()->activeWindowChanged.connect([this](wm::Window *window) {
++        wm::WindowManager *manager = m_shell->windowManager();
++        if (window && m_stackPopup && m_stackPopup->isPreviewShown() && !manager->popupGrabPartner())
++            manager->setPopupGrabPartner(window);
++    });
      m_stackPopup->onClosed = [this] {
 +        m_keyboardReturn.reset();
++        m_previewActivated.reset();
++        m_shell->windowManager()->setPopupGrabPartner(nullptr);
          const std::shared_ptr<StackPopup> closed(std::move(m_stackPopup));
          core::mainLoop()->post([closed] {});
          m_magnifier.setHeld(false);
-@@ -243,6 +249,24 @@ void DockWindow::closeStack()
+@@ -243,6 +257,26 @@ void DockWindow::closeStack()
          m_stackPopup->close();
  }
  
 +void DockWindow::returnKeyboardToStack()
 +{
 +    wm::WindowManager *manager = m_shell->windowManager();
++    manager->setPopupGrabPartner(nullptr);
 +    manager->returnPopupKeyboard();
 +    // The preview's window may go only now, and what is active next would take
 +    // the keyboard.
@@ -242,7 +252,8 @@ index 96ef0c1..b2aab72 100644
 +                    if (!*alive)
 +                        return;
 +                    m_keyboardReturn.reset();
-+                    if (m_stackPopup && std::chrono::steady_clock::now() < until)
++                    // Unless it was the preview, opened anew.
++                    if (m_stackPopup && !m_stackPopup->isPreviewShown() && std::chrono::steady_clock::now() < until)
 +                        m_shell->windowManager()->returnPopupKeyboard();
 +                });
 +            });
@@ -251,7 +262,7 @@ index 96ef0c1..b2aab72 100644
  void DockWindow::concealDraggedStack()
  {
      if (!m_stackPopup || !m_stackPopup->window())
-@@ -301,6 +325,7 @@ void DockWindow::updateStackDrop()
+@@ -301,6 +335,7 @@ void DockWindow::updateStackDrop()
          setDropHovered(into);
      if (into)
          into->setDropHover(true);
@@ -259,7 +270,7 @@ index 96ef0c1..b2aab72 100644
      if (slot == m_drop.stackSlot)
          return;
      m_drop.stackSlot = slot;
-@@ -308,6 +333,20 @@ void DockWindow::updateStackDrop()
+@@ -308,6 +343,20 @@ void DockWindow::updateStackDrop()
      updateDropGap();
  }
  
@@ -281,22 +292,18 @@ index 96ef0c1..b2aab72 100644
  {
      if (m_drop.stackSlot >= 0) {
 diff --git a/src/shell/dock/stack_contents.cpp b/src/shell/dock/stack_contents.cpp
-index 1b8c876..1669554 100644
+index 2b478c5..91a2426 100644
 --- a/src/shell/dock/stack_contents.cpp
 +++ b/src/shell/dock/stack_contents.cpp
-@@ -5,9 +5,11 @@
+@@ -5,6 +5,7 @@
  #include "shell/dock/stack_contents.h"
  
  #include <algorithm>
 +#include <array>
+ #include <condition_variable>
  #include <exception>
  #include <filesystem>
- #include <optional>
-+#include <set>
- 
- #include <dirent.h>
- #include <errno.h>
-@@ -31,6 +33,7 @@ static constexpr std::chrono::milliseconds kSettle(100);
+@@ -35,6 +36,7 @@ static constexpr std::chrono::milliseconds kSettle(100);
  static constexpr std::chrono::milliseconds kRetry(2000);
  static constexpr size_t kThumbnailBatch = 8;
  static constexpr size_t kMostThumbnailRequests = 200;
@@ -304,15 +311,15 @@ index 1b8c876..1669554 100644
  static constexpr off_t kLargestLauncher = 256 * 1024;
  static constexpr uint32_t kWatched = IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_CLOSE_WRITE | IN_ATTRIB
          | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR;
-@@ -38,6 +41,7 @@ static constexpr uint32_t kWatched = IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_
- static constexpr uint32_t kParentWatched = IN_CREATE | IN_MOVED_TO | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF
+@@ -43,6 +45,7 @@ static constexpr uint32_t kParentWatched = IN_CREATE | IN_MOVED_TO | IN_ATTRIB |
          | IN_ONLYDIR;
  static constexpr size_t kLongestName = 255;
+ static constexpr std::chrono::milliseconds kAwayWait(300);
 +static constexpr std::chrono::seconds kNew(60);
  
  struct StackContents::Watch {
      int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-@@ -88,6 +92,36 @@ static void readLauncher(StackItem &item)
+@@ -93,6 +96,36 @@ static void readLauncher(StackItem &item)
          item.iconName = entry->icon;
  }
  
@@ -349,7 +356,7 @@ index 1b8c876..1669554 100644
  static int64_t nanoseconds(const statx_timestamp &time)
  {
      return int64_t(time.tv_sec) * 1000000000 + time.tv_nsec;
-@@ -139,9 +173,11 @@ StackContents::Listing StackContents::list(const std::string &path, StackSort so
+@@ -181,9 +214,11 @@ StackContents::Listing StackContents::list(const std::string &path, StackSort so
          struct statx info;
          if (!(row.item.away && entry->d_type == DT_DIR)
              && statx(dirfd(directory), entry->d_name, AT_NO_AUTOMOUNT | (row.item.away ? AT_SYMLINK_NOFOLLOW : 0),
@@ -362,7 +369,7 @@ index 1b8c876..1669554 100644
              row.item.modified = nanoseconds(info.stx_mtime);
              // Linux keeps no date added. A file moved or renamed into place
              // changes its inode then, which comes closest.
-@@ -182,17 +218,24 @@ StackContents::Listing StackContents::list(const std::string &path, StackSort so
+@@ -236,17 +271,24 @@ StackContents::Listing StackContents::list(const std::string &path, StackSort so
      return listing;
  }
  
@@ -388,7 +395,7 @@ index 1b8c876..1669554 100644
      if (m_watch->fd >= 0)
          m_watchId = base::EventLoop::current()->watch(m_watch->fd, EPOLLIN, [this](uint32_t) { folderTouched(); });
      if (m_mountsFd >= 0)
-@@ -317,18 +360,21 @@ void StackContents::take(Listing listing, std::chrono::nanoseconds duration)
+@@ -371,18 +413,21 @@ void StackContents::take(Listing listing, std::chrono::nanoseconds duration)
          return;
      }
      const bool different = listing.state != m_state || listing.items != m_items;
@@ -412,7 +419,7 @@ index 1b8c876..1669554 100644
      if (m_thumbnails.size() > kMostThumbnailRequests)
          m_thumbnails.pop_front();
      loadThumbnails();
-@@ -345,14 +391,19 @@ void StackContents::loadThumbnails()
+@@ -399,14 +444,19 @@ void StackContents::loadThumbnails()
      }
      std::vector<std::string> paths;
      for (const ThumbnailRequest &request : *batch)
@@ -434,7 +441,7 @@ index 1b8c876..1669554 100644
      };
      m_loadingThumbnails = runOnFolderThread(
              m_path,
-@@ -367,4 +418,42 @@ void StackContents::loadThumbnails()
+@@ -421,4 +471,42 @@ void StackContents::loadThumbnails()
              });
  }
  
@@ -730,7 +737,7 @@ index 1909205..b1af19f 100644
      const bool command = event.modifiers & (ui::SuperModifier | ui::ControlModifier);
      switch (event.key) {
 diff --git a/src/shell/dock/stack_popup.h b/src/shell/dock/stack_popup.h
-index 646c893..f5daaff 100644
+index 646c893..27d2e9d 100644
 --- a/src/shell/dock/stack_popup.h
 +++ b/src/shell/dock/stack_popup.h
 @@ -13,6 +13,7 @@
@@ -754,7 +761,14 @@ index 646c893..f5daaff 100644
      ~StackPopup();
  
      StackPopup(const StackPopup &) = delete;
-@@ -63,6 +65,8 @@ public:
+@@ -57,12 +59,15 @@ public:
+     // One of them, once the window is there.
+     StackGrid *grid() const { return m_grid; }
+     StackFan *fan() const { return m_fan; }
++    bool isPreviewShown() const { return m_preview.isShown(); }
+     // The folder shown, which may be one in the stack's.
+     const StackContents &contents() const { return *m_levels.back().contents; }
+ 
      std::function<void(const std::string &path)> onOpen;
      std::function<void(const std::string &path)> onShowInFileManager;
      std::function<void(const std::string &path)> onOpenInFileManager;
@@ -763,7 +777,7 @@ index 646c893..f5daaff 100644
      // Last of all: it may destroy the popup on the next loop turn.
      std::function<void()> onClosed;
  
-@@ -88,6 +92,9 @@ private:
+@@ -88,6 +93,9 @@ private:
      void later(std::function<void()> work);
      void activate(int index, uint32_t modifiers);
      bool keyPress(const ui::KeyEvent &event);
@@ -773,7 +787,7 @@ index 646c893..f5daaff 100644
      void find(const std::string &text);
      void drag(StackCell &cell, ui::PointF point);
  
-@@ -105,6 +112,7 @@ private:
+@@ -105,6 +113,7 @@ private:
      base::Timer m_wait;
      std::string m_typed;
      base::Timer m_typing;
@@ -783,10 +797,10 @@ index 646c893..f5daaff 100644
  
 diff --git a/src/shell/dock/stack_preview.cpp b/src/shell/dock/stack_preview.cpp
 new file mode 100644
-index 0000000..d570703
+index 0000000..46e16d5
 --- /dev/null
 +++ b/src/shell/dock/stack_preview.cpp
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,115 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -849,6 +863,15 @@ index 0000000..d570703
 +        if (message.argument<std::string>() == kSource && onKeyboardReturned)
 +            onKeyboardReturned();
 +    });
++    // One that ends tells nothing more.
++    m_watch = bus->watchName(kService, [this](const std::string &owner) {
++        const bool ran = std::exchange(m_running, !owner.empty());
++        if (!ran || m_running)
++            return;
++        const bool shown = std::exchange(m_shown, false);
++        if ((std::exchange(m_closing, false) || shown) && onKeyboardReturned)
++            onKeyboardReturned();
++    });
 +}
 +
 +StackPreview::~StackPreview()
@@ -895,10 +918,10 @@ index 0000000..d570703
 +} // namespace cutefish::shell
 diff --git a/src/shell/dock/stack_preview.h b/src/shell/dock/stack_preview.h
 new file mode 100644
-index 0000000..e9c58d3
+index 0000000..4544014
 --- /dev/null
 +++ b/src/shell/dock/stack_preview.h
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,58 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -947,6 +970,8 @@ index 0000000..e9c58d3
 +    base::dbus::Match m_visibility;
 +    base::dbus::Match m_keys;
 +    base::dbus::Match m_focus;
++    base::dbus::NameWatch m_watch;
++    bool m_running = false;
 +    bool m_shown = false;
 +    // The service has yet to tell of the last close().
 +    bool m_closing = false;
@@ -957,10 +982,10 @@ index 0000000..e9c58d3
 +#endif // CUTEFISH_SHELL_DOCK_STACK_PREVIEW_H_
 diff --git a/src/shell/dock/thumbnail_maker.cpp b/src/shell/dock/thumbnail_maker.cpp
 new file mode 100644
-index 0000000..693ae76
+index 0000000..ca486ce
 --- /dev/null
 +++ b/src/shell/dock/thumbnail_maker.cpp
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,62 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -983,7 +1008,8 @@ index 0000000..693ae76
 +    if (!bus)
 +        return;
 +    m_watch = bus->watchName(kFileManager, [this](const std::string &owner) {
-+        if (std::exchange(m_running, !owner.empty()) != m_running && m_running)
++        const bool ran = std::exchange(m_running, !owner.empty());
++        if (m_running && !ran)
 +            available();
 +    });
 +}
@@ -1080,10 +1106,34 @@ index 0000000..1c9085b
 +
 +#endif // CUTEFISH_SHELL_DOCK_THUMBNAIL_MAKER_H_
 diff --git a/src/wm/window_manager.cpp b/src/wm/window_manager.cpp
-index 54aceb9..7877ee1 100644
+index 54aceb9..49369ed 100644
 --- a/src/wm/window_manager.cpp
 +++ b/src/wm/window_manager.cpp
-@@ -1429,6 +1429,15 @@ void WindowManager::updatePopupKeyboard()
+@@ -784,6 +784,8 @@ void WindowManager::destroyWindow(Window *window)
+ 
+     if (m_frameHover == window)
+         m_frameHover = nullptr;
++    if (m_popupGrabPartner == window)
++        m_popupGrabPartner = nullptr;
+     std::erase_if(m_frameTouches, [window](const auto &entry) {
+         return entry.second == window;
+     });
+@@ -1396,6 +1398,14 @@ bool WindowManager::isPopupGrabAnchor(compositor::Surface *surface) const
+     return false;
+ }
+ 
++bool WindowManager::isPopupGrabPartnerAt(const base::PointF &location, bool touch) const
++{
++    ResizeEdge edge = ResizeEdge::None;
++    return m_popupGrabPartner
++            && (windowAt(location) == m_popupGrabPartner || frameAt(location) == m_popupGrabPartner
++                || resizeHandleAt(location, touch, &edge) == m_popupGrabPartner);
++}
++
+ bool WindowManager::pressReachesPopupGrabRoot(const Window *target) const
+ {
+     return target && target->role() == WindowRole::Panel && !m_popupGrabs.empty()
+@@ -1429,6 +1439,15 @@ void WindowManager::updatePopupKeyboard()
      }
  }
  
@@ -1099,8 +1149,26 @@ index 54aceb9..7877ee1 100644
  bool WindowManager::isCaptureWindow(const Window *window) const
  {
      return window && layerFor(window) == StackingLayer::Capture;
+@@ -1726,7 +1745,7 @@ bool WindowManager::handlePointerButton(input::Timestamp timestamp, const base::
+         compositor::Surface *hit = nullptr;
+         Window *target = windowAt(location, &hit, nullptr);
+         if (!isInsidePopupGrabChain(hit) && !isCaptureWindow(target) && !isPopupGrabAnchor(hit)
+-            && !isPopupGrabMenuBar(target)) {
++            && !isPopupGrabMenuBar(target) && !isPopupGrabPartnerAt(location, false)) {
+             const bool reachesBar = pressReachesPopupGrabRoot(target);
+             dismissPopupGrabs();
+             if (!reachesBar)
+@@ -1790,7 +1809,7 @@ bool WindowManager::onTouchDown(input::Timestamp timestamp, int32_t id, const ba
+         compositor::Surface *hit = nullptr;
+         Window *target = windowAt(location, &hit, nullptr);
+         if (!isInsidePopupGrabChain(hit) && !isCaptureWindow(target) && !isPopupGrabAnchor(hit)
+-            && !isPopupGrabMenuBar(target)) {
++            && !isPopupGrabMenuBar(target) && !isPopupGrabPartnerAt(location, true)) {
+             const bool reachesBar = pressReachesPopupGrabRoot(target);
+             dismissPopupGrabs();
+             if (!reachesBar)
 diff --git a/src/wm/window_manager.h b/src/wm/window_manager.h
-index b9fed23..a680654 100644
+index b9fed23..eb1ef9c 100644
 --- a/src/wm/window_manager.h
 +++ b/src/wm/window_manager.h
 @@ -136,6 +136,9 @@ public:
@@ -1113,8 +1181,36 @@ index b9fed23..a680654 100644
  
      // Ctrl+Shift+V to a terminal, Ctrl+V elsewhere, after held keys are released.
      void sendPaste();
+@@ -273,6 +276,11 @@ public:
+ 
+     void dismissPopupGrabs();
+ 
++    // A window that belongs to the open popups: a press on it reaches it and
++    // leaves them open. Null clears it.
++    void setPopupGrabPartner(Window *window) { m_popupGrabPartner = window; }
++    Window *popupGrabPartner() const { return m_popupGrabPartner; }
++
+     void cancelInteractions();
+ 
+     // `location` is in output coordinates.
+@@ -369,6 +377,7 @@ private:
+     Window *popupGrabRoot() const;
+     bool isPopupGrabMenuBar(const Window *window) const;
+     bool isPopupGrabAnchor(compositor::Surface *surface) const;
++    bool isPopupGrabPartnerAt(const base::PointF &location, bool touch) const;
+     bool pressReachesPopupGrabRoot(const Window *target) const;
+     void updatePopupKeyboard();
+     bool isCaptureWindow(const Window *window) const;
+@@ -442,6 +451,7 @@ private:
+     std::vector<compositor::Surface *> m_auxiliarySurfaces;
+     // Outermost first.
+     std::vector<ShellSurface *> m_popupGrabs;
++    Window *m_popupGrabPartner = nullptr;
+     // Their releases are consumed too, or a client would see a release without a press.
+     std::set<uint32_t> m_consumedButtons;
+     std::map<int32_t, Window *> m_frameTouches;
 diff --git a/tests/shell/dock_stacks_test.cpp b/tests/shell/dock_stacks_test.cpp
-index 80e788f..2c00941 100644
+index b6ffd82..17304ce 100644
 --- a/tests/shell/dock_stacks_test.cpp
 +++ b/tests/shell/dock_stacks_test.cpp
 @@ -2,6 +2,7 @@
@@ -1182,7 +1278,7 @@ index 80e788f..2c00941 100644
  } // namespace
  
  TEST_F(DockStacksTest, ListsAFolderInTheOrderAskedFor)
-@@ -401,33 +424,134 @@ TEST_F(DockStacksTest, OnlyAThumbnailOfTheFileAsItIsCounts)
+@@ -416,33 +439,134 @@ TEST_F(DockStacksTest, OnlyAThumbnailOfTheFileAsItIsCounts)
      std::filesystem::create_directories(cache);
      EXPECT_TRUE(shell::cachedThumbnail(path).isNull());
  
@@ -1333,7 +1429,7 @@ index 80e788f..2c00941 100644
  TEST_F(DockStacksTest, DownloadsIsThereOnceByDefault)
  {
      const std::string downloads = base::paths::userDirectory(base::paths::UserDirectory::Downloads);
-@@ -446,6 +570,12 @@ TEST_F(DockStacksTest, DownloadsIsThereOnceByDefault)
+@@ -461,6 +585,12 @@ TEST_F(DockStacksTest, DownloadsIsThereOnceByDefault)
      EXPECT_EQ(DockStack::View::Fan, stacks->at(0).view);
      EXPECT_EQ("Downloads", stacks->name(0));
      EXPECT_EQ("folder-download", stacks->iconName(0));
@@ -1347,7 +1443,7 @@ index 80e788f..2c00941 100644
      EXPECT_EQ("files", base::Settings(directory.filePath("shell.conf")).stringListValue("Dock/Pinned").front());
  
 diff --git a/tests/shell/shell_components_test.cpp b/tests/shell/shell_components_test.cpp
-index 8b1c8be..19ce5ea 100644
+index 8b1c8be..80620dd 100644
 --- a/tests/shell/shell_components_test.cpp
 +++ b/tests/shell/shell_components_test.cpp
 @@ -12,6 +12,7 @@
@@ -1358,7 +1454,31 @@ index 8b1c8be..19ce5ea 100644
  #include "base/settings.h"
  #include "compositor/compositor.h"
  #include "compositor/output_scale.h"
-@@ -152,7 +153,13 @@ protected:
+@@ -96,6 +97,23 @@ public:
+ 
+ constexpr uint32_t kIconColor = 0xff3366cc;
+ 
++class PressView final : public ui::View
++{
++public:
++    explicit PressView(int &presses)
++        : m_presses(presses)
++    {
++    }
++
++    bool acceptsPointer() const override { return true; }
++
++protected:
++    void pointerPress(const ui::PointerEvent &) override { ++m_presses; }
++
++private:
++    int &m_presses;
++};
++
+ class DragSourceView final : public ui::View
+ {
+ public:
+@@ -152,7 +170,13 @@ protected:
          manager.setExclusiveZone(&menuBar, wm::ScreenEdge::Top, kMenuBar);
          input.setBounds(kOutput.size());
          input.setEventSink(&manager);
@@ -1373,7 +1493,7 @@ index 8b1c8be..19ce5ea 100644
          environment.servicesSettings = directory.filePath("services.conf");
          shell = std::make_unique<shell::Shell>(environment);
          auto apps = std::make_unique<test::FakeApplications>();
-@@ -2151,7 +2158,10 @@ TEST_F(DockStackTest, AFanRisesFromTheIconWithTheFirstItems)
+@@ -2151,7 +2175,10 @@ TEST_F(DockStackTest, AFanRisesFromTheIconWithTheFirstItems)
      openGrid(dock);
      shell::StackPopup *popup = dock->openStack();
      ASSERT_NE(nullptr, popup->fan());
@@ -1385,7 +1505,7 @@ index 8b1c8be..19ce5ea 100644
      ASSERT_TRUE(test::runUntil([&] {
          frame();
          return popup->fan()->children().back()->transform().isIdentity();
-@@ -2461,6 +2471,184 @@ TEST_F(DockStackTest, ADragFromADeadVolumeKeepsNothingElseWaiting)
+@@ -2461,6 +2488,226 @@ TEST_F(DockStackTest, ADragFromADeadVolumeKeepsNothingElseWaiting)
      *dead = false;
  }
  
@@ -1487,7 +1607,9 @@ index 8b1c8be..19ce5ea 100644
 +    dbus::Connection *bus = dbus::Connection::session(core::mainLoop());
 +    createShell(bus);
 +    shell::ShellWindow application(shell.get(), wm::WindowRole::Normal);
-+    application.setContentView(std::make_unique<ui::View>());
++    int pressed = 0;
++    int applicationPressed = 0;
++    application.setContentView(std::make_unique<PressView>(applicationPressed));
 +    application.setGeometry(base::Rect(100, 100, 300, 200));
 +    application.show();
 +    frame();
@@ -1501,7 +1623,7 @@ index 8b1c8be..19ce5ea 100644
 +    service.addMethod("Toggle", [&](const std::string &, const std::string &) {
 +        ++toggles;
 +        preview = std::make_unique<shell::ShellWindow>(shell.get(), wm::WindowRole::Normal);
-+        preview->setContentView(std::make_unique<ui::View>());
++        preview->setContentView(std::make_unique<PressView>(pressed));
 +        preview->setGeometry(base::Rect(500, 100, 300, 200));
 +        preview->show();
 +        service.emitSignal("VisibilityChanged", true);
@@ -1560,6 +1682,46 @@ index 8b1c8be..19ce5ea 100644
 +    }
 +    EXPECT_EQ(2, toggles);
 +
++    // It ends without a word.
++    const int before = current();
++    const auto open = [&] {
++        key(KEY_SPACE);
++        return test::runUntil([&] {
++            frame();
++            return preview && focused(*preview);
++        });
++    };
++    ASSERT_TRUE(open());
++    preview.reset();
++    bus->releaseName("org.cutefish.FilePreview");
++    test::runFor(std::chrono::milliseconds(50));
++    frame();
++    EXPECT_FALSE(focused(application));
++    key(KEY_RIGHT);
++    EXPECT_EQ(before + 1, current());
++    ASSERT_TRUE(bus->requestName("org.cutefish.FilePreview"));
++    ASSERT_TRUE(open());
++    EXPECT_EQ(4, toggles);
++
++    // A click is for it, and the stack still follows.
++    click(clock += 20, 510, 110, BTN_LEFT);
++    test::processPendingEvents();
++    EXPECT_EQ(1, pressed);
++    ASSERT_NE(nullptr, dock->openStack());
++    EXPECT_TRUE(focused(*preview));
++    service.emitSignal("Navigate", source, int32_t(0x01000012), int32_t(0));
++    EXPECT_TRUE(test::runUntil([&] { return current() == before; }));
++    // One beside it only closes the stack.
++    click(clock += 20, 110, 110, BTN_LEFT);
++    test::processPendingEvents();
++    EXPECT_EQ(nullptr, dock->openStack());
++    EXPECT_EQ(0, applicationPressed);
++    EXPECT_NE(nullptr, preview);
++    preview.reset();
++    frame();
++    EXPECT_TRUE(focused(application));
++
++    openGrid(dock);
 +    // With the stack closed the application has it again.
 +    key(KEY_ESC);
 +    EXPECT_EQ(nullptr, dock->openStack());

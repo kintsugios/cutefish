@@ -26,7 +26,7 @@ index a3f0210..d1c7878 100644
  
      m_freedesktop = std::make_unique<base::dbus::Object>(m_bus, "/org/freedesktop/FileManager1",
 diff --git a/src/core/thumbnails.cpp b/src/core/thumbnails.cpp
-index e17a089..a64d16f 100644
+index e17a089..1f1b2f3 100644
 --- a/src/core/thumbnails.cpp
 +++ b/src/core/thumbnails.cpp
 @@ -4,15 +4,20 @@
@@ -62,7 +62,7 @@ index e17a089..a64d16f 100644
  
  static Cache& cache()
  {
-@@ -162,4 +172,68 @@ base::Subscription load(const std::string& path, int64_t modified, int width, in
+@@ -162,4 +172,70 @@ base::Subscription load(const std::string& path, int64_t modified, int width, in
      return request->second.connect(std::move(done));
  }
  
@@ -95,10 +95,12 @@ index e17a089..a64d16f 100644
 +    if (!canThumbnail(type))
 +        return false;
 +    if (type.starts_with("image/") || type.starts_with("font/")) {
++        // First, as some are read whole for their size in pixels.
++        if (file.st_size > kLargestFile)
++            return false;
 +        const ui::ImageInfo info = ui::readImageInfo(path, type);
-+        if (file.st_size > kLargestFile
-+            || (info.readable && !info.vector
-+                && (info.width <= 0 || int64_t(info.width) * info.height > kMostPixels)))
++        if (info.readable && !info.vector
++            && (info.width <= 0 || int64_t(info.width) * info.height > kMostPixels))
 +            return false;
 +    }
 +    const base::Size size(kServedSize, kServedSize);

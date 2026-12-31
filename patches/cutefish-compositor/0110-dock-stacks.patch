@@ -271,10 +271,10 @@ index 0000000..f649806
 +#endif // CUTEFISH_SHELL_COMMON_CACHED_THUMBNAIL_H_
 diff --git a/src/shell/common/folder_threads.cpp b/src/shell/common/folder_threads.cpp
 new file mode 100644
-index 0000000..6e6b7e3
+index 0000000..098b897
 --- /dev/null
 +++ b/src/shell/common/folder_threads.cpp
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,228 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -382,7 +382,8 @@ index 0000000..6e6b7e3
 +    const std::string &type = mount.type;
 +    static constexpr std::array<std::string_view, 12> types {"autofs", "nfs",  "nfs4", "cifs", "smb3",  "smbfs",
 +                                                             "9p",     "ceph", "afs",  "ncpfs", "coda", "glusterfs"};
-+    return type.starts_with("fuse") || std::find(types.begin(), types.end(), type) != types.end();
++    // A local disk, as with NTFS, is a fuseblk.
++    return (type.starts_with("fuse") && type != "fuseblk") || std::find(types.begin(), types.end(), type) != types.end();
 +}
 +
 +Mount mountOf(const std::string &path)
@@ -1997,10 +1998,10 @@ index 0000000..fd16ebb
 +} // namespace cutefish::shell
 diff --git a/src/shell/dock/stack_contents.cpp b/src/shell/dock/stack_contents.cpp
 new file mode 100644
-index 0000000..1b8c876
+index 0000000..2b478c5
 --- /dev/null
 +++ b/src/shell/dock/stack_contents.cpp
-@@ -0,0 +1,370 @@
+@@ -0,0 +1,424 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2008,9 +2009,13 @@ index 0000000..1b8c876
 +#include "shell/dock/stack_contents.h"
 +
 +#include <algorithm>
++#include <condition_variable>
 +#include <exception>
 +#include <filesystem>
++#include <map>
++#include <mutex>
 +#include <optional>
++#include <set>
 +
 +#include <dirent.h>
 +#include <errno.h>
@@ -2041,6 +2046,7 @@ index 0000000..1b8c876
 +static constexpr uint32_t kParentWatched = IN_CREATE | IN_MOVED_TO | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF
 +        | IN_ONLYDIR;
 +static constexpr size_t kLongestName = 255;
++static constexpr std::chrono::milliseconds kAwayWait(300);
 +
 +struct StackContents::Watch {
 +    int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
@@ -2096,6 +2102,36 @@ index 0000000..1b8c876
 +    return int64_t(time.tv_sec) * 1000000000 + time.tv_nsec;
 +}
 +
++// Which of them lead to a folder, as far as their volumes tell at once. A dead
++// one keeps only its own threads.
++static std::set<std::string> foldersAway(const std::map<std::string, std::pair<Mount, std::vector<std::string>>> &links)
++{
++    struct Answers {
++        std::mutex mutex;
++        std::condition_variable changed;
++        size_t missing = 0;
++        std::set<std::string> folders;
++    };
++    const auto answers = std::make_shared<Answers>();
++    std::unique_lock lock(answers->mutex);
++    for (const auto &[point, volume] : links) {
++        answers->missing += runOnThreadOf(volume.first, [answers, paths = volume.second] {
++            std::set<std::string> folders;
++            for (const std::string &path : paths) {
++                std::error_code error;
++                if (std::filesystem::is_directory(path, error))
++                    folders.insert(path);
++            }
++            const std::lock_guard lock(answers->mutex);
++            answers->folders.merge(folders);
++            --answers->missing;
++            answers->changed.notify_one();
++        });
++    }
++    answers->changed.wait_for(lock, kAwayWait, [&answers] { return answers->missing == 0; });
++    return answers->folders;
++}
++
 +StackContents::Listing StackContents::list(const std::string &path, StackSort sort, const std::atomic<bool> &cancelled)
 +{
 +    Listing listing;
@@ -2121,6 +2157,7 @@ index 0000000..1b8c876
 +    collator.setCaseSensitive(false);
 +    const bool dated = sort != StackSort::Name && sort != StackSort::Kind;
 +    std::vector<Row> rows;
++    std::map<std::string, std::pair<Mount, std::vector<std::string>>> linksAway;
 +    const MountTable mounts;
 +    const Mount own = mounts.mountOf(path);
 +    while (const dirent *entry = readdir(directory)) {
@@ -2138,6 +2175,12 @@ index 0000000..1b8c876
 +        if (entry->d_type == DT_LNK || entry->d_type == DT_DIR || entry->d_type == DT_UNKNOWN) {
 +            const Mount mount = mounts.mountOf(row.item.path);
 +            row.item.away = mount.point != own.point && mayHang(mount);
++            // Asking an autofs would mount it.
++            if (row.item.away && entry->d_type == DT_LNK && mount.type != "autofs") {
++                auto &links = linksAway[mount.point];
++                links.first = mount;
++                links.second.push_back(row.item.path);
++            }
 +        }
 +        struct statx info;
 +        if (!(row.item.away && entry->d_type == DT_DIR)
@@ -2166,6 +2209,18 @@ index 0000000..1b8c876
 +        }
 +        row.nameKey = collator.sortKey(row.item.name);
 +        rows.push_back(std::move(row));
++    }
++
++    if (!linksAway.empty() && !cancelled) {
++        const std::set<std::string> folders = foldersAway(linksAway);
++        for (Row &row : rows) {
++            if (!folders.contains(row.item.path))
++                continue;
++            row.item.folder = true;
++            row.kind = "inode/directory";
++            row.item.iconName = "folder";
++            row.item.genericIconName.clear();
++        }
 +    }
 +
 +    std::sort(rows.begin(), rows.end(), [sort](const Row &a, const Row &b) {
@@ -3533,10 +3588,10 @@ index 17de926..020c780 100644
  cutefish_add_shell_test(clipboard_history_test cutefish-shell-clipboard)
 diff --git a/tests/shell/dock_stacks_test.cpp b/tests/shell/dock_stacks_test.cpp
 new file mode 100644
-index 0000000..e301824
+index 0000000..5d57f38
 --- /dev/null
 +++ b/tests/shell/dock_stacks_test.cpp
-@@ -0,0 +1,575 @@
+@@ -0,0 +1,590 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -3825,6 +3880,8 @@ index 0000000..e301824
 +    EXPECT_EQ("/net/share", point(folder + "/link/file"));
 +    const shell::MountTable table(directory.filePath("mounts"));
 +    EXPECT_EQ("nfs4", table.mountOf("/net/share").type);
++    EXPECT_TRUE(shell::mayHang({"", "/net/ssh", "fuse.sshfs"}));
++    EXPECT_FALSE(shell::mayHang({"", "/media/ntfs", "fuseblk"}));
 +    // The link itself is here, unless it is on the way.
 +    EXPECT_EQ("/", table.mountOf(folder + "/link", false).point);
 +    EXPECT_EQ("/net/share", table.mountOf(folder + "/link/file", false).point);
@@ -3845,7 +3902,20 @@ index 0000000..e301824
 +                              "22 20 0:51 / " + folder + "/mounted rw - fuse.sshfs server:/ rw\n");
 +    shell::setMountTablePathForTesting(directory.filePath("mounts"));
 +    const std::atomic<bool> cancelled = false;
-+    const auto items = StackContents::list(folder, StackSort::Name, cancelled).items;
++    auto items = StackContents::list(folder, StackSort::Name, cancelled).items;
++    // Its volume tells that it leads to a folder.
++    ASSERT_EQ((Names {"far", "Local", "mounted", "near", "tool.desktop"}), names(items));
++    EXPECT_TRUE(items[0].away);
++    EXPECT_TRUE(items[0].folder);
++    EXPECT_EQ("folder", items[0].iconName);
++    EXPECT_FALSE(items[4].folder);
++    {
++        const BusyVolume dead(share);
++        const auto start = std::chrono::steady_clock::now();
++        items = StackContents::list(folder, StackSort::Name, cancelled).items;
++        EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(3));
++    }
++    shell::waitForFolderThreads(std::chrono::seconds(5));
 +    shell::setMountTablePathForTesting("/proc/self/mountinfo");
 +    ASSERT_EQ((Names {"far", "Local", "mounted", "near", "tool.desktop"}), names(items));
 +    EXPECT_TRUE(items[0].away);
