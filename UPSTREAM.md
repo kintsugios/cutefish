@@ -20,12 +20,17 @@ State below: 2026-12-31.
 | Shadows of GTK windows on Xwayland | [compositor #281](https://github.com/cutefishos/cutefish-compositor/pull/281) | `cutefish-compositor/0003`, the part in `xwm.cpp` | drop it |
 | Close button of GTK 3 programs on Xwayland | [core #90](https://github.com/cutefishos/cutefish-core/pull/90) | not in this branch yet | drop it, if we have added it by then |
 | Number of updates on the icon of Settings | [core #91](https://github.com/cutefishos/cutefish-core/pull/91) | `cutefish-core/0103`, a part | keep only the dropped notification and what concerns Linux Mint |
+| Shake the pointer to find it | [compositor #283](https://github.com/cutefishos/cutefish-compositor/pull/283), for [#202](https://github.com/cutefishos/cutefish-compositor/issues/202) | `cutefish-compositor/0104` | drop it |
+| Password dialog in the user's language | [core #92](https://github.com/cutefishos/cutefish-core/pull/92) | `cutefish-core/0102` | drop it |
+| First Aid only checks Btrfs | [disk-utility #24](https://github.com/cutefishos/disk-utility/pull/24) | `disk-utility/0006`, a part | drop that part |
+| First Aid doesn't advise to erase an XFS volume with a dirty journal | [disk-utility #25](https://github.com/cutefishos/disk-utility/pull/25) | `disk-utility/0006`, the rest | drop that part |
 
 ## Asked first
 
 | What | Where | Our patch | Next |
 |---|---|---|---|
 | "Force Quit Applications" window | [compositor #278](https://github.com/cutefishos/cutefish-compositor/issues/278) | `cutefish-compositor/0108` | a pull request if they want it |
+| Menu bar on every screen | [compositor #282](https://github.com/cutefishos/cutefish-compositor/issues/282) | `cutefish-compositor/0001` | wait for the answer: [#266](https://github.com/cutefishos/cutefish-compositor/pull/266) adds bars too |
 
 ## Merged
 
@@ -36,13 +41,10 @@ State below: 2026-12-31.
 
 ## Candidates
 
-Not submitted yet, small ones first:
+Not submitted yet:
 
-- the password dialog in the user's language (`cutefish-core/0102`)
-- shake the pointer to find it (`cutefish-compositor/0104`), asked for in [compositor #202](https://github.com/cutefishos/cutefish-compositor/issues/202)
-- resize edges on other desktops (`cutefish-toolkit/0002`)
-- First Aid for Btrfs and XFS (`disk-utility/0006`)
-- the menu bar on every screen and the search (`cutefish-compositor/0001`, `0105`): large, so ask in an issue first
+- resize edges on other desktops (`cutefish-toolkit/0002`): needs a rebase and a test first
+- the search (`cutefish-compositor/0105`): not as it is, as Cutefish doesn't want it [inside the compositor](https://github.com/cutefishos/cutefish-compositor/pull/89)
 
 What is KintsugiOS's own stays here: its look and name, iCloud, the installer.
 
