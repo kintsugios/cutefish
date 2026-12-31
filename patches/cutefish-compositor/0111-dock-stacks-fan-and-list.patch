@@ -1,0 +1,1294 @@
+diff --git a/po/de.po b/po/de.po
+index 8e904ad..d243291 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -949,3 +949,29 @@ msgstr "Der Ordner wurde nicht gefunden."
+ #: src/shell/dock/stack_grid.cpp
+ msgid "You do not have permission to see the contents of this folder."
+ msgstr "Sie haben keine Berechtigung, den Inhalt dieses Ordners zu sehen."
++
++#: src/shell/dock/dock_window_stacks.cpp
++msgid "View content as"
++msgstr "Inhalt anzeigen als"
++
++#: src/shell/dock/dock_window_stacks.cpp
++msgid "Fan"
++msgstr "Fächer"
++
++#: src/shell/dock/dock_window_stacks.cpp
++msgid "Grid"
++msgstr "Gitter"
++
++#: src/shell/dock/dock_window_stacks.cpp
++msgid "List"
++msgstr "Liste"
++
++#: src/shell/dock/dock_window_stacks.cpp
++msgid "Automatic"
++msgstr "Automatisch"
++
++#: src/shell/dock/dock_window_stacks.cpp src/shell/dock/stack_fan.cpp
++msgid "{n} More in File Manager"
++msgid_plural "{n} More in File Manager"
++msgstr[0] "{n} weiteres im Dateimanager"
++msgstr[1] "{n} weitere im Dateimanager"
+diff --git a/src/shell/components.cmake b/src/shell/components.cmake
+index 121648f..8622744 100644
+--- a/src/shell/components.cmake
++++ b/src/shell/components.cmake
+@@ -35,12 +35,16 @@ add_library(cutefish-shell-dock-view STATIC
+     src/shell/dock/dock_window_interaction.cpp
+     src/shell/dock/dock_window_layout.cpp
+     src/shell/dock/dock_window_stacks.cpp
++    src/shell/dock/stack_fan.cpp
++    src/shell/dock/stack_fan.h
+     src/shell/dock/stack_grid.cpp
+     src/shell/dock/stack_grid.h
+     src/shell/dock/stack_item_icon.cpp
+     src/shell/dock/stack_item_icon.h
+     src/shell/dock/stack_popup.cpp
+     src/shell/dock/stack_popup.h
++    src/shell/dock/stack_view.cpp
++    src/shell/dock/stack_view.h
+ )
+ target_link_libraries(cutefish-shell-dock-view PUBLIC cutefish-shell cutefish-shell-dock)
+ target_link_libraries(cutefish-compositor PRIVATE cutefish-shell-dock-view)
+diff --git a/src/shell/dock/dock_window.cpp b/src/shell/dock/dock_window.cpp
+index 1c61a19..6af3f17 100644
+--- a/src/shell/dock/dock_window.cpp
++++ b/src/shell/dock/dock_window.cpp
+@@ -214,6 +214,7 @@ DockWindow::DockWindow(Shell *shell, std::unique_ptr<Dock> dock)
+     , m_raiseTimer(core::mainLoop())
+     , m_reorderTimer(core::mainLoop())
+     , m_tooltipHide(core::mainLoop())
++    , m_listWait(core::mainLoop())
+     , m_dockMenuWait(core::mainLoop())
+     , m_strutSettle(core::mainLoop())
+ {
+@@ -245,6 +246,7 @@ DockWindow::DockWindow(Shell *shell, std::unique_ptr<Dock> dock)
+     m_tooltipHide.setSingleShot(true);
+     m_tooltipHide.setInterval(std::chrono::milliseconds(150));
+     m_tooltipHide.onTimeout = [this] { hideTooltip(); };
++    m_listWait.setSingleShot(true);
+     m_dockMenuWait.setSingleShot(true);
+     m_dockMenuWait.setInterval(std::chrono::milliseconds(150));
+     m_strutSettle.setSingleShot(true);
+diff --git a/src/shell/dock/dock_window.h b/src/shell/dock/dock_window.h
+index e4439b6..f3e5f4a 100644
+--- a/src/shell/dock/dock_window.h
++++ b/src/shell/dock/dock_window.h
+@@ -48,8 +48,10 @@ namespace cutefish::shell {
+ class Dock;
+ class DockIcon;
+ class DockPresentation;
++class DockStacks;
+ class DockTooltip;
+ class ShellWindow;
++class StackContents;
+ class StackPopup;
+ 
+ class DockWindow : public Component
+@@ -225,6 +227,9 @@ private:
+     void stackClicked(DockIcon *icon, uint32_t modifiers);
+     void openStack(DockIcon *icon);
+     void closeStack();
++    // As a menu, with a submenu for each folder.
++    void openStackList(DockIcon *icon, bool waits);
++    static void addStackListEntries(ui::Menu &menu, DockStacks &stacks, const std::shared_ptr<StackContents> &contents);
+     void addStackMenuEntries(ui::Menu &menu, const std::string &path);
+ 
+     Shell *m_shell;
+@@ -297,6 +302,10 @@ private:
+     bool m_menuOpen = false;
+     std::unique_ptr<StackPopup> m_stackPopup;
+     std::string m_openStack;
++    // While the folder for a list is read.
++    std::string m_listPath;
++    base::Subscription m_listRead;
++    base::Timer m_listWait;
+     base::Timer m_dockMenuWait;
+     base::Subscription m_dockMenuUpdate;
+     bool m_dockMenuPrepared = false;
+diff --git a/src/shell/dock/dock_window_stacks.cpp b/src/shell/dock/dock_window_stacks.cpp
+index fd16ebb..8dcdca0 100644
+--- a/src/shell/dock/dock_window_stacks.cpp
++++ b/src/shell/dock/dock_window_stacks.cpp
+@@ -5,6 +5,7 @@
+ #include "shell/dock/dock_window.h"
+ 
+ #include <algorithm>
++#include <chrono>
+ #include <memory>
+ #include <string>
+ #include <utility>
+@@ -21,6 +22,7 @@
+ #include "shell/shell_window.h"
+ #include "ui/embedded_window.h"
+ #include "ui/event.h"
++#include "ui/icon.h"
+ #include "ui/menu.h"
+ #include "ui/theme.h"
+ 
+@@ -28,6 +30,11 @@ using cutefish::i18n::tr;
+ 
+ namespace cutefish::shell {
+ 
++// More rows are for the file manager.
++static constexpr size_t kMostRows = 500;
++static constexpr double kRowWidth = 320;
++static constexpr std::chrono::milliseconds kListWait(150);
++
+ void DockWindow::rebuildStacks()
+ {
+     DockStacks &stacks = m_dock->stacks();
+@@ -66,7 +73,8 @@ void DockWindow::stackClicked(DockIcon *icon, uint32_t modifiers)
+     }
+     // A press beside an open one has closed it already; this is for one that
+     // is still being read.
+-    const bool open = m_stackPopup && m_openStack == icon->key();
++    const bool open = (m_stackPopup && m_openStack == icon->key())
++            || (m_listWait.isActive() && m_listPath == icon->key());
+     closeStack();
+     if (!open)
+         openStack(icon);
+@@ -85,6 +93,10 @@ void DockWindow::openStack(DockIcon *icon)
+     const std::shared_ptr<StackContents> contents = stacks.contents(row);
+     if (contents->state() != StackContents::State::Reading)
+         contents->refresh();
++    if (stacks.at(row).view == DockStack::View::List) {
++        openStackList(icon, true);
++        return;
++    }
+ 
+     // Where the icons stand until it closes.
+     m_magnifier.setHeld(true);
+@@ -107,7 +119,7 @@ void DockWindow::openStack(DockIcon *icon)
+         place.available = {double(area.x()), double(area.y()), double(area.width()), double(area.height())};
+     }
+     m_openStack = icon->key();
+-    m_stackPopup = std::make_unique<StackPopup>(m_window->window(), place, contents);
++    m_stackPopup = std::make_unique<StackPopup>(m_window->window(), place, contents, stacks.at(row).view);
+     m_stackPopup->onOpen = [&stacks](const std::string &path) { stacks.openItem(path); };
+     m_stackPopup->onShowInFileManager = [&stacks](const std::string &path) { stacks.showInFileManager(path); };
+     m_stackPopup->onOpenInFileManager = [&stacks](const std::string &path) { stacks.openInFileManager(path); };
+@@ -122,8 +134,105 @@ void DockWindow::openStack(DockIcon *icon)
+     updateInputRegion();
+ }
+ 
++void DockWindow::openStackList(DockIcon *icon, bool waits)
++{
++    DockStacks &stacks = m_dock->stacks();
++    const std::string path = icon->key();
++    const std::shared_ptr<StackContents> contents = stacks.contents(stacks.indexOf(path));
++    const bool reading = contents->state() == StackContents::State::Reading;
++    // Until it is read or that takes long, and then with a row that says so.
++    if (!reading || !waits) {
++        auto menu = std::make_unique<ui::Menu>();
++        addStackListEntries(*menu, stacks, contents);
++        popupMenu(icon, std::move(menu));
++    }
++    if (!reading)
++        return;
++    const auto reopen = [this, path](bool waits) {
++        if (DockIcon *icon = stackIcon(path))
++            openStackList(icon, waits);
++    };
++    if (waits) {
++        m_listWait.onTimeout = [reopen] { reopen(false); };
++        m_listWait.start(kListWait);
++    }
++    m_listPath = path;
++    m_listRead = contents->changed.connect([this, path, reopen] {
++        core::mainLoop()->post([this, alive = m_alive, path, reopen] {
++            if (*alive && m_listPath == path
++                && (m_listWait.isActive() || (m_menuOpen && m_menuIcon == stackIcon(path))))
++                reopen(true);
++        });
++    });
++}
++
++void DockWindow::addStackListEntries(ui::Menu &menu, DockStacks &stacks, const std::shared_ptr<StackContents> &contents)
++{
++    const auto addNote = [&menu](const std::string &text) { menu.setItemEnabled(menu.addItem(text, {}), false); };
++    switch (contents->state()) {
++    case StackContents::State::Reading:
++        addNote(tr("Loading…"));
++        return;
++    case StackContents::State::Missing:
++        addNote(tr("The folder cannot be found."));
++        return;
++    case StackContents::State::Denied:
++        addNote(tr("You do not have permission to see the contents of this folder."));
++        return;
++    case StackContents::State::Ready:
++        break;
++    }
++
++    const std::vector<StackItem> &items = contents->items();
++    const size_t count = std::min(items.size(), kMostRows);
++    for (size_t row = 0; row < count; ++row) {
++        const StackItem &item = items[row];
++        // A file named as the icon may be on a mount that hangs.
++        std::string icon = item.iconName.starts_with('/') ? "application-x-desktop" : item.iconName;
++        if (!item.genericIconName.empty() && ui::themeIconPath(icon).empty())
++            icon = item.genericIconName;
++        if (item.folder) {
++            ui::Menu *submenu = menu.addSubmenu(item.name);
++            // Read once it opens.
++            struct Folder {
++                std::shared_ptr<StackContents> contents;
++                base::Subscription read;
++                bool filled = false;
++            };
++            submenu->onAboutToShow = [submenu, &stacks, path = item.path, sort = contents->sort(),
++                                      folder = std::make_shared<Folder>()] {
++                if (folder->contents)
++                    return;
++                folder->contents = std::make_shared<StackContents>(path, sort);
++                addStackListEntries(*submenu, stacks, folder->contents);
++                folder->read = folder->contents->changed.connect([submenu, &stacks, folder = folder.get()] {
++                    if (std::exchange(folder->filled, true))
++                        return;
++                    submenu->clear();
++                    addStackListEntries(*submenu, stacks, folder->contents);
++                    submenu->itemsChanged();
++                });
++            };
++            menu.setItemIcon(row, icon);
++        } else {
++            menu.addItem(item.name, [&stacks, path = item.path] { stacks.openItem(path); });
++            menu.setItemIcon(row, icon);
++        }
++        menu.setItemMaximumWidth(row, kRowWidth);
++    }
++    if (count > 0)
++        menu.addSeparator();
++    const int more = int(items.size() - count);
++    menu.addItem(more > 0 ? i18n::trn("{n} More in File Manager", "{n} More in File Manager", more)
++                          : tr("Open in File Manager"),
++                 [&stacks, path = contents->path()] { stacks.openInFileManager(path); });
++}
++
+ void DockWindow::closeStack()
+ {
++    m_listWait.stop();
++    m_listRead.reset();
++    m_listPath.clear();
+     if (m_stackPopup)
+         m_stackPopup->close();
+ }
+@@ -162,6 +271,17 @@ void DockWindow::addStackMenuEntries(ui::Menu &menu, const std::string &path)
+     }
+     menu.addSeparator();
+ 
++    menu.setItemEnabled(menu.addItem(tr("View content as"), {}), false);
++    const std::pair<const char *, DockStack::View> views[] = {
++            {i18n::trNoop("Fan"), DockStack::View::Fan},
++            {i18n::trNoop("Grid"), DockStack::View::Grid},
++            {i18n::trNoop("List"), DockStack::View::List},
++            {i18n::trNoop("Automatic"), DockStack::View::Automatic},
++    };
++    for (const auto &[text, view] : views)
++        addChoice(tr(text), stack.view == view, [&stacks, path, view = view] { stacks.setView(path, view); });
++    menu.addSeparator();
++
+     ui::Menu *options = menu.addSubmenu(tr("Options"));
+     options->addItem(tr("Remove from Dock"), [&stacks, path] { stacks.remove(path); });
+     options->addItem(tr("Show in File Manager"), [&stacks, path] { stacks.showInFileManager(path); });
+diff --git a/src/shell/dock/stack_fan.cpp b/src/shell/dock/stack_fan.cpp
+new file mode 100644
+index 0000000..57e5101
+--- /dev/null
++++ b/src/shell/dock/stack_fan.cpp
+@@ -0,0 +1,228 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "shell/dock/stack_fan.h"
++
++#include <algorithm>
++#include <cmath>
++#include <optional>
++
++#include "base/i18n.h"
++#include "shell/dock/stack_item_icon.h"
++#include "ui/animation.h"
++#include "ui/event.h"
++#include "ui/label.h"
++#include "ui/painter.h"
++#include "ui/theme.h"
++
++using cutefish::i18n::tr;
++using cutefish::i18n::trn;
++
++namespace cutefish::shell {
++
++static constexpr double kNameWidth = 220;
++static constexpr double kNamePadding = 10;
++static constexpr double kNameHeight = 24;
++static constexpr double kNameGap = 8;
++static constexpr double kMargin = 6;
++// Of a column at its longest; a shorter one bends less.
++static constexpr double kBend = 90;
++static constexpr std::chrono::milliseconds kOpening(280);
++// The last item starts this much of the time after the first.
++static constexpr double kStagger = 0.35;
++
++class StackFan::Cell final : public StackCell
++{
++public:
++    Cell(StackFan *fan, int index)
++        : StackCell(fan, index)
++        , m_fan(fan)
++        , m_name(addChild<ui::Label>())
++    {
++        m_name->setElide(ui::Label::Elide::Middle);
++        m_name->setVerticallyCentered(true);
++        m_name->setTextAlignment(ui::Label::TextAlignment::Center);
++        const std::vector<StackItem> &items = fan->m_contents->items();
++        if (index < fan->m_items) {
++            m_name->setText(items[size_t(index)].name);
++            icon()->setItem(items[size_t(index)], fan->m_contents);
++            return;
++        }
++        const int more = int(items.size()) - fan->m_items;
++        m_name->setText(more > 0 ? trn("{n} More in File Manager", "{n} More in File Manager", more)
++                                 : tr("Open in File Manager"));
++        icon()->setIconName("system-file-manager", "folder");
++    }
++
++    double width() const
++    {
++        return kIconSize + kNameGap + std::min(kNameWidth, std::ceil(m_name->sizeHint().width) + 2 * kNamePadding);
++    }
++
++    void currentChanged()
++    {
++        if (m_fan->m_current == index())
++            m_name->setColor(ui::Theme::current().highlightedText);
++        else
++            m_name->setColor(std::nullopt);
++        requestPaint();
++    }
++
++    // With the shadow of the name.
++    ui::RectF visualRect() const override { return localRect().adjusted(-10, 0, 10, 0); }
++
++protected:
++    void layout() override
++    {
++        const ui::RectF rect = localRect();
++        const double name = rect.width - kIconSize - kNameGap;
++        icon()->setGeometry({m_fan->m_mirrored ? 0 : rect.width - kIconSize, (rect.height - kIconSize) / 2, kIconSize,
++                             kIconSize});
++        m_plate = {m_fan->m_mirrored ? kIconSize + kNameGap : 0, (rect.height - kNameHeight) / 2, name, kNameHeight};
++        m_name->setGeometry(m_plate.adjusted(kNamePadding, 0, -kNamePadding, 0));
++    }
++
++    void paint(ui::Painter &painter) override
++    {
++        const ui::Theme &theme = ui::Theme::current();
++        const bool current = m_fan->m_current == index();
++        ui::Color plate = current ? theme.highlight : theme.secondBackground;
++        if (!current)
++            plate.a = 225;
++        painter.drawShadow(m_plate, kNameHeight / 2, 3, ui::Color {0, 0, 0, 60}, {0, 1});
++        painter.fillRoundedRect(m_plate, kNameHeight / 2, plate);
++    }
++
++    void pointerEnter() override { m_fan->setCurrent(index()); }
++    void pointerLeave() override
++    {
++        if (m_fan->m_current == index())
++            m_fan->setCurrent(-1);
++    }
++
++private:
++    StackFan *m_fan;
++    ui::Label *m_name;
++    ui::RectF m_plate;
++};
++
++StackFan::StackFan() = default;
++
++StackFan::~StackFan() = default;
++
++int StackFan::capacity(double height)
++{
++    return std::clamp(int(std::floor((height - 2 * kMargin) / kPitch)) - 1, 0, kMostItems);
++}
++
++void StackFan::setContents(std::shared_ptr<StackContents> contents, const std::string &)
++{
++    m_contents = std::move(contents);
++    m_current = -1;
++    update();
++}
++
++void StackFan::update()
++{
++    for (Cell *cell : m_cells)
++        takeChild(cell);
++    m_cells.clear();
++}
++
++ui::RectF StackFan::fit(const ui::RectF &room, ui::PointF tip)
++{
++    update();
++    m_items = std::min(int(m_contents->items().size()), capacity(tip.y - room.y));
++    double widest = 0;
++    for (int index = 0; index < cellCount(); ++index) {
++        m_cells.push_back(addChild<Cell>(this, index));
++        widest = std::max(widest, m_cells.back()->width());
++    }
++    const double left = widest - kIconSize / 2 + kMargin;
++    const double right = kIconSize / 2 + kMargin;
++    m_mirrored = tip.x - left < room.x;
++    // Away from the names, as far as the screen goes.
++    const double length = double(m_items) / kMostItems;
++    const double most = (m_mirrored ? tip.x - room.x : room.right() - tip.x) - right;
++    m_bend = std::clamp(kBend * length * length, 0.0, std::max(0.0, most));
++
++    const double height = cellCount() * kPitch + 2 * kMargin;
++    const double before = std::ceil(m_mirrored ? right + m_bend : left);
++    const double after = std::ceil(m_mirrored ? left : right + m_bend);
++    const ui::RectF rect {std::round(tip.x - before), tip.y - height, before + after, height};
++    m_origin = {tip.x - rect.x, height - kMargin - kPitch / 2};
++    setCurrent(m_current);
++    requestLayout();
++    return rect;
++}
++
++void StackFan::open()
++{
++    m_animation = std::make_unique<ui::Animation>(window());
++    m_animation->setDuration(kOpening);
++    m_animation->setEasing(ui::Animation::Easing::Linear);
++    m_animation->onUpdate = [this](double value) {
++        m_progress = value;
++        place();
++    };
++    m_progress = 0;
++    place();
++    m_animation->start();
++}
++
++void StackFan::layout()
++{
++    for (int index = 0; index < int(m_cells.size()); ++index) {
++        const double along = m_items > 0 ? double(index) / m_items : 0;
++        const double side = m_bend * along * along * (m_mirrored ? -1 : 1);
++        const double x = std::round(m_origin.x + side);
++        const double width = m_cells[size_t(index)]->width();
++        m_cells[size_t(index)]->setGeometry({m_mirrored ? x - kIconSize / 2 : x + kIconSize / 2 - width,
++                                             m_origin.y - index * kPitch - kPitch / 2, width, kPitch});
++    }
++    place();
++}
++
++// Each out of the icon to its place, those further up a little later.
++void StackFan::place()
++{
++    for (int index = 0; index < int(m_cells.size()); ++index) {
++        Cell *cell = m_cells[size_t(index)];
++        const double start = m_items > 0 ? kStagger * index / m_items : 0;
++        const double t = std::clamp((m_progress - start) / (1 - kStagger), 0.0, 1.0);
++        const double left = std::pow(1 - t, 3);
++        ui::Transform transform;
++        if (left > 0) {
++            const ui::RectF rect = cell->geometry();
++            const double icon = rect.x + (m_mirrored ? kIconSize / 2 : rect.width - kIconSize / 2);
++            transform.translation = {(m_origin.x - icon) * left, (m_origin.y - rect.y) * left};
++        }
++        cell->setTransform(transform);
++        cell->setOpacity(1 - left);
++    }
++}
++
++void StackFan::setCurrent(int index)
++{
++    m_current = std::clamp(index, -1, cellCount() - 1);
++    for (Cell *cell : m_cells)
++        cell->currentChanged();
++}
++
++// Up leads away from the dock.
++void StackFan::moveCurrent(int, int rows)
++{
++    if (rows == 0)
++        return;
++    setCurrent(m_current < 0 ? 0 : std::clamp(m_current - rows, 0, cellCount() - 1));
++}
++
++ui::RectF StackFan::cellRect(int index)
++{
++    const ui::RectF rect = m_cells[size_t(index)]->geometry();
++    const ui::PointF origin = mapToWindow({rect.x, rect.y});
++    return {origin.x, origin.y, rect.width, rect.height};
++}
++
++} // namespace cutefish::shell
+diff --git a/src/shell/dock/stack_fan.h b/src/shell/dock/stack_fan.h
+new file mode 100644
+index 0000000..7da88b9
+--- /dev/null
++++ b/src/shell/dock/stack_fan.h
+@@ -0,0 +1,73 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CUTEFISH_SHELL_DOCK_STACK_FAN_H_
++#define CUTEFISH_SHELL_DOCK_STACK_FAN_H_
++
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "shell/dock/stack_view.h"
++
++namespace cutefish::ui {
++class Animation;
++}
++
++namespace cutefish::shell {
++
++// The first items in a slightly curved column that rises from the icon, the
++// first one next to the dock.
++class StackFan : public StackView
++{
++public:
++    static constexpr double kIconSize = 48;
++    static constexpr double kPitch = 60;
++    static constexpr int kMostItems = 10;
++
++    StackFan();
++    ~StackFan() override;
++
++    // As many items as there is room for above the dock.
++    static int capacity(double height);
++
++    void setContents(std::shared_ptr<StackContents> contents, const std::string &header) override;
++    void update() override;
++    // Takes the room above `tip`, the middle of the icon's far side, and
++    // returns where the fan is; in the same coordinates.
++    ui::RectF fit(const ui::RectF &room, ui::PointF tip);
++    // Lets the items rise out of the icon.
++    void open();
++
++    int cellCount() const override { return m_items + 1; }
++    int current() const override { return m_current; }
++    void setCurrent(int index) override;
++    void moveCurrent(int columns, int rows) override;
++    ui::RectF cellRect(int index) override;
++
++protected:
++    void layout() override;
++
++private:
++    class Cell;
++
++    void place();
++
++    std::shared_ptr<StackContents> m_contents;
++    std::vector<Cell *> m_cells;
++    int m_items = 0;
++    int m_current = -1;
++    // The middle of the first item, in the view.
++    ui::PointF m_origin;
++    // How far the last one is off to the side.
++    double m_bend = 0;
++    // The names are on the left, or where there is no room for them on the right.
++    bool m_mirrored = false;
++    double m_progress = 1;
++    std::unique_ptr<ui::Animation> m_animation;
++};
++
++} // namespace cutefish::shell
++
++#endif // CUTEFISH_SHELL_DOCK_STACK_FAN_H_
+diff --git a/src/shell/dock/stack_grid.cpp b/src/shell/dock/stack_grid.cpp
+index 5349b34..07f11c4 100644
+--- a/src/shell/dock/stack_grid.cpp
++++ b/src/shell/dock/stack_grid.cpp
+@@ -35,13 +35,12 @@ static ui::Color faint(uint8_t alpha)
+     return color;
+ }
+ 
+-class StackGrid::Cell final : public ui::View
++class StackGrid::Cell final : public StackCell
+ {
+ public:
+     Cell(StackGrid *grid, int index)
+-        : m_grid(grid)
+-        , m_index(index)
+-        , m_icon(addChild<StackItemIcon>())
++        : StackCell(grid, index)
++        , m_grid(grid)
+         , m_name(addChild<ui::Label>())
+     {
+         m_name->setTextAlignment(ui::Label::TextAlignment::Center);
+@@ -50,46 +49,29 @@ public:
+         const std::vector<StackItem> &items = grid->m_contents->items();
+         if (index < int(items.size())) {
+             m_name->setText(items[size_t(index)].name);
+-            m_icon->setItem(items[size_t(index)], grid->m_contents);
++            icon()->setItem(items[size_t(index)], grid->m_contents);
+         } else {
+             m_name->setText(tr("Open in File Manager"));
+-            m_icon->setIconName("system-file-manager", "folder");
++            icon()->setIconName("system-file-manager", "folder");
+         }
+     }
+ 
+-    bool acceptsPointer() const override { return true; }
+-
+ protected:
+     void layout() override
+     {
+         const double width = localRect().width;
+-        m_icon->setGeometry({(width - kIconSize) / 2, kIconTop, kIconSize, kIconSize});
++        icon()->setGeometry({(width - kIconSize) / 2, kIconTop, kIconSize, kIconSize});
+         m_name->setGeometry({4, kNameTop, width - 8, localRect().height - kNameTop});
+     }
+ 
+     void paint(ui::Painter &painter) override
+     {
+-        if (m_grid->m_current == m_index)
++        if (m_grid->m_current == index())
+             painter.fillRoundedRect(localRect().adjusted(2, 0, -2, 0), ui::Theme::current().mediumRadius, faint(40));
+     }
+ 
+-    void pointerPress(const ui::PointerEvent &event) override
+-    {
+-        if (event.button == ui::MouseButton::Left)
+-            m_icon->setOpacity(0.6);
+-    }
+-
+-    void pointerRelease(const ui::PointerEvent &event) override
+-    {
+-        m_icon->setOpacity(1);
+-        if (event.button == ui::MouseButton::Left && localRect().contains(event.position) && m_grid->onActivated)
+-            m_grid->onActivated(m_index, event.modifiers);
+-    }
+-
+ private:
+     StackGrid *m_grid;
+-    const int m_index;
+-    StackItemIcon *m_icon;
+     ui::Label *m_name;
+ };
+ 
+diff --git a/src/shell/dock/stack_grid.h b/src/shell/dock/stack_grid.h
+index 002bb70..3c670d5 100644
+--- a/src/shell/dock/stack_grid.h
++++ b/src/shell/dock/stack_grid.h
+@@ -5,13 +5,11 @@
+ #ifndef CUTEFISH_SHELL_DOCK_STACK_GRID_H_
+ #define CUTEFISH_SHELL_DOCK_STACK_GRID_H_
+ 
+-#include <functional>
+ #include <map>
+ #include <memory>
+ #include <string>
+ 
+-#include "shell/dock/stack_contents.h"
+-#include "ui/view.h"
++#include "shell/dock/stack_view.h"
+ 
+ namespace cutefish::ui {
+ class Icon;
+@@ -21,9 +19,8 @@ class ScrollView;
+ 
+ namespace cutefish::shell {
+ 
+-// The items of a folder in rows, and a last one that opens the folder in the
+-// file manager. Only the cells in view exist.
+-class StackGrid : public ui::View
++// In rows. Only the cells in view exist.
++class StackGrid : public StackView
+ {
+ public:
+     static constexpr double kCellWidth = 112;
+@@ -33,27 +30,21 @@ public:
+ 
+     StackGrid();
+ 
+-    // Named in a header with a way back for a folder in the stack's own.
+-    void setContents(std::shared_ptr<StackContents> contents, const std::string &header);
+-    // The folder has changed.
+-    void update();
++    // The header has a way back.
++    void setContents(std::shared_ptr<StackContents> contents, const std::string &header) override;
++    void update() override;
+     // Lays the cells out in at most this room and returns the size they take.
+     ui::SizeF fit(ui::SizeF room);
+ 
+     int columns() const { return m_columns; }
+-    // The last one opens the folder.
+-    int cellCount() const;
+-    // -1 for none.
+-    int current() const { return m_current; }
+-    void setCurrent(int index);
+-    void moveCurrent(int columns, int rows);
+-    // In window coordinates, scrolled into view.
+-    ui::RectF cellRect(int index);
++    int cellCount() const override;
++    int current() const override { return m_current; }
++    void setCurrent(int index) override;
++    void moveCurrent(int columns, int rows) override;
++    ui::RectF cellRect(int index) override;
++    // In place of the items, such as one that they cannot be read.
+     const std::string &message() const { return m_message; }
+ 
+-    std::function<void(int index, uint32_t modifiers)> onActivated;
+-    std::function<void()> onBack;
+-
+ protected:
+     void layout() override;
+     void childrenLaidOut() override;
+diff --git a/src/shell/dock/stack_popup.cpp b/src/shell/dock/stack_popup.cpp
+index c2f5cdd..0738f78 100644
+--- a/src/shell/dock/stack_popup.cpp
++++ b/src/shell/dock/stack_popup.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include "base/event_loop.h"
+ #include "shell/common/text_match.h"
++#include "shell/dock/stack_fan.h"
+ #include "shell/dock/stack_grid.h"
+ #include "ui/event.h"
+ #include "ui/keys.h"
+@@ -29,27 +30,43 @@ static constexpr std::chrono::milliseconds kTypingPause(1000);
+ class StackPopup::Root final : public ui::View
+ {
+ public:
+-    explicit Root(StackPopup *popup)
++    Root(StackPopup *popup, StackView *view)
+         : m_popup(popup)
++        , m_view(view)
+     {
++        addChild(std::unique_ptr<ui::View>(view));
+     }
+ 
+-    ui::BubbleShape shape;
++    void setBody(const ui::RectF &body)
++    {
++        m_body = body;
++        requestLayout();
++    }
+ 
+     bool acceptsPointer() const override { return true; }
+     bool acceptsFocus() const override { return true; }
+ 
+ protected:
+-    void layout() override { m_popup->m_grid->setGeometry(shape.bodyRect()); }
++    void layout() override { m_view->setGeometry(m_body); }
++    // Beside the items of a fan.
++    void pointerPress(const ui::PointerEvent &) override
++    {
++        if (m_popup->m_fan)
++            m_popup->later([popup = m_popup] { popup->close(); });
++    }
+     bool keyPress(const ui::KeyEvent &event) override { return m_popup->keyPress(event); }
+ 
+ private:
+     StackPopup *m_popup;
++    StackView *m_view;
++    ui::RectF m_body;
+ };
+ 
+-StackPopup::StackPopup(ui::Window *parent, const StackPlace &place, std::shared_ptr<StackContents> contents)
++StackPopup::StackPopup(ui::Window *parent, const StackPlace &place, std::shared_ptr<StackContents> contents,
++                       DockStack::View view)
+     : m_parent(parent)
+     , m_place(place)
++    , m_viewWanted(view)
+ {
+     m_levels.push_back({std::move(contents), {}});
+     m_changed = m_levels.back().contents->changed.connect([this] { contentsChanged(); });
+@@ -90,30 +107,68 @@ void StackPopup::show()
+     m_wait.stop();
+     m_window = ui::Window::createPopup(m_parent, {}, true);
+     m_window->onCloseRequested = [this] { later([this] { close(); }); };
+-    auto root = std::make_unique<Root>(this);
+-    m_root = root.get();
+-    m_grid = m_root->addChild<StackGrid>();
+-    m_grid->onActivated = [this](int index, uint32_t modifiers) {
+-        later([this, index, modifiers] { activate(index, modifiers); });
+-    };
+-    m_grid->onBack = [this] { later([this] { back(); }); };
+-    m_window->setContentView(std::move(root));
+     showLevel();
+-    m_root->setFocus();
+     m_window->show();
++    if (m_fan)
++        m_fan->open();
++}
++
++bool StackPopup::opensAsFan() const
++{
++    const StackContents &shown = contents();
++    if (m_place.edge != ui::BubbleShape::Edge::Bottom || m_levels.size() > 1
++        || shown.state() != StackContents::State::Ready)
++        return false;
++    const int capacity = StackFan::capacity(m_place.tip.y - m_place.available.y);
++    return m_viewWanted == DockStack::View::Fan ? capacity > 0
++            : m_viewWanted == DockStack::View::Automatic && int(shown.items().size()) <= capacity;
+ }
+ 
+ void StackPopup::showLevel()
+ {
+-    m_grid->setContents(m_levels.back().contents, m_levels.back().name);
++    const bool fan = opensAsFan();
++    if (!m_view || fan != bool(m_fan)) {
++        m_fan = fan ? new StackFan : nullptr;
++        m_grid = fan ? nullptr : new StackGrid;
++        m_view = fan ? static_cast<StackView *>(m_fan) : m_grid;
++        m_view->onActivated = [this](int index, uint32_t modifiers) {
++            later([this, index, modifiers] { activate(index, modifiers); });
++        };
++        m_view->onBack = [this] { later([this] { back(); }); };
++        auto root = std::make_unique<Root>(this, m_view);
++        m_root = root.get();
++        m_window->setContentView(std::move(root));
++        m_root->setFocus();
++    }
++    m_view->setContents(m_levels.back().contents, m_levels.back().name);
+     place();
+ }
+ 
+ void StackPopup::place()
++{
++    const ui::RectF room = m_place.available.adjusted(kMargin, kMargin, -kMargin, -kMargin);
++    const ui::RectF rect = m_fan ? m_fan->fit(room, m_place.tip) : placeGrid(room);
++    if (m_fan) {
++        m_root->setBody({0, 0, rect.width, rect.height});
++        m_window->setBackgroundBlur({}, 0);
++        m_window->setBackgroundBlurShape({});
++    }
++    m_window->resize(rect.size());
++    ui::PopupPlacement placement;
++    placement.anchorRect = {rect.x, rect.y, 1, 1};
++    placement.anchor = ui::PopupAnchor::TopLeft;
++    placement.gravity = ui::PopupAnchor::BottomRight;
++    placement.flipX = false;
++    placement.flipY = false;
++    placement.slide = false;
++    m_window->setPopupPlacement(placement);
++}
++
++// A bubble that points at the icon.
++ui::RectF StackPopup::placeGrid(const ui::RectF &room)
+ {
+     using Edge = ui::BubbleShape::Edge;
+     const bool bottom = m_place.edge == Edge::Bottom;
+-    const ui::RectF room = m_place.available.adjusted(kMargin, kMargin, -kMargin, -kMargin);
+     const double across = bottom ? m_place.tip.y - room.y
+             : m_place.edge == Edge::Left ? room.right() - m_place.tip.x
+                                          : m_place.tip.x - room.x;
+@@ -140,20 +195,10 @@ void StackPopup::place()
+                   within(m_place.tip.y, shape.height, room.y, room.height)};
+         shape.arrowPosition = m_place.tip.y - origin.y;
+     }
+-
+-    m_root->shape = shape;
+-    m_root->requestLayout();
+-    m_window->resize({shape.width, shape.height});
++    m_root->setBody(shape.bodyRect());
+     m_window->setBackgroundBlur(shape.bodyRect(), shape.radius);
+     m_window->setBackgroundBlurShape(shape.path());
+-    ui::PopupPlacement placement;
+-    placement.anchorRect = {origin.x, origin.y, 1, 1};
+-    placement.anchor = ui::PopupAnchor::TopLeft;
+-    placement.gravity = ui::PopupAnchor::BottomRight;
+-    placement.flipX = false;
+-    placement.flipY = false;
+-    placement.slide = false;
+-    m_window->setPopupPlacement(placement);
++    return {origin.x, origin.y, shape.width, shape.height};
+ }
+ 
+ void StackPopup::contentsChanged()
+@@ -162,7 +207,11 @@ void StackPopup::contentsChanged()
+         show();
+         return;
+     }
+-    m_grid->update();
++    if (opensAsFan() != bool(m_fan)) {
++        showLevel();
++        return;
++    }
++    m_view->update();
+     place();
+ }
+ 
+@@ -185,15 +234,16 @@ void StackPopup::back()
+     const std::vector<StackItem> &items = contents().items();
+     const auto it = std::find_if(items.begin(), items.end(), [&path](const StackItem &item) { return item.path == path; });
+     if (it != items.end())
+-        m_grid->setCurrent(int(it - items.begin()));
++        m_view->setCurrent(int(it - items.begin()));
+ }
+ 
+ void StackPopup::activate(int index, uint32_t modifiers)
+ {
+     const std::vector<StackItem> &items = contents().items();
+-    if (index < 0 || index >= m_grid->cellCount())
++    const int last = m_view->cellCount() - 1;
++    if (index < 0 || index > last)
+         return;
+-    if (index >= int(items.size())) {
++    if (index == last) {
+         const std::string path = contents().path();
+         close();
+         if (onOpenInFileManager)
+@@ -202,7 +252,8 @@ void StackPopup::activate(int index, uint32_t modifiers)
+     }
+     const StackItem item = items[size_t(index)];
+     const bool shows = modifiers & (ui::SuperModifier | ui::ControlModifier);
+-    if (item.folder && !shows) {
++    // A fan has no way back.
++    if (item.folder && !shows && m_grid) {
+         enter(item);
+         return;
+     }
+@@ -220,33 +271,33 @@ bool StackPopup::keyPress(const ui::KeyEvent &event)
+         later([this] { close(); });
+         return true;
+     case ui::key::Left:
+-        m_grid->moveCurrent(-1, 0);
++        m_view->moveCurrent(-1, 0);
+         return true;
+     case ui::key::Right:
+-        m_grid->moveCurrent(1, 0);
++        m_view->moveCurrent(1, 0);
+         return true;
+     case ui::key::Up:
+         if (command)
+             later([this] { back(); });
+         else
+-            m_grid->moveCurrent(0, -1);
++            m_view->moveCurrent(0, -1);
+         return true;
+     case ui::key::Down:
+         if (!command) {
+-            m_grid->moveCurrent(0, 1);
++            m_view->moveCurrent(0, 1);
+             return true;
+         }
+-        later([this] { activate(m_grid->current(), 0); });
++        later([this] { activate(m_view->current(), 0); });
+         return true;
+     case ui::key::Return:
+     case ui::key::KeypadEnter:
+-        later([this, modifiers = event.modifiers] { activate(m_grid->current(), modifiers); });
++        later([this, modifiers = event.modifiers] { activate(m_view->current(), modifiers); });
+         return true;
+     default:
+         break;
+     }
+     if (command && event.key == ui::key::letter('o')) {
+-        later([this] { activate(m_grid->current(), 0); });
++        later([this] { activate(m_view->current(), 0); });
+         return true;
+     }
+     if (command || event.text.empty() || uint8_t(event.text.front()) < ' ')
+@@ -263,8 +314,8 @@ void StackPopup::find(const std::string &text)
+     const std::vector<StackItem> &items = contents().items();
+     const auto it = std::find_if(items.begin(), items.end(),
+                                  [this](const StackItem &item) { return toLower(item.name).starts_with(m_typed); });
+-    if (it != items.end())
+-        m_grid->setCurrent(int(it - items.begin()));
++    if (it != items.end() && it - items.begin() < m_view->cellCount() - 1)
++        m_view->setCurrent(int(it - items.begin()));
+ }
+ 
+ } // namespace cutefish::shell
+diff --git a/src/shell/dock/stack_popup.h b/src/shell/dock/stack_popup.h
+index 01d5deb..549eaa7 100644
+--- a/src/shell/dock/stack_popup.h
++++ b/src/shell/dock/stack_popup.h
+@@ -12,7 +12,7 @@
+ 
+ #include "base/signal.h"
+ #include "base/timer.h"
+-#include "shell/dock/stack_contents.h"
++#include "shell/dock/dock_stacks.h"
+ #include "ui/bubble_shape.h"
+ #include "ui/geometry.h"
+ 
+@@ -23,7 +23,9 @@ class Window;
+ 
+ namespace cutefish::shell {
+ 
++class StackFan;
+ class StackGrid;
++class StackView;
+ 
+ // Where a stack opens, in the dock window's coordinates.
+ struct StackPlace {
+@@ -39,7 +41,9 @@ struct StackPlace {
+ class StackPopup
+ {
+ public:
+-    StackPopup(ui::Window *parent, const StackPlace &place, std::shared_ptr<StackContents> contents);
++    // As a grid when a fan has no room, or the folder cannot be read.
++    StackPopup(ui::Window *parent, const StackPlace &place, std::shared_ptr<StackContents> contents,
++               DockStack::View view);
+     ~StackPopup();
+ 
+     StackPopup(const StackPopup &) = delete;
+@@ -48,7 +52,10 @@ public:
+     void close();
+     // Null until the folder was read, or that takes long.
+     ui::Window *window() const { return m_window.get(); }
++    StackView *view() const { return m_view; }
++    // One of them, once the window is there.
+     StackGrid *grid() const { return m_grid; }
++    StackFan *fan() const { return m_fan; }
+     // The folder shown, which may be one in the stack's.
+     const StackContents &contents() const { return *m_levels.back().contents; }
+ 
+@@ -68,7 +75,10 @@ private:
+     };
+ 
+     void show();
++    bool opensAsFan() const;
+     void place();
++    ui::RectF placeGrid(const ui::RectF &room);
++    // In the view it takes, made anew for another one.
+     void showLevel();
+     void contentsChanged();
+     void enter(const StackItem &item);
+@@ -81,11 +91,14 @@ private:
+ 
+     ui::Window *m_parent;
+     const StackPlace m_place;
++    const DockStack::View m_viewWanted;
+     std::vector<Level> m_levels;
+     base::Subscription m_changed;
+     std::unique_ptr<ui::Window> m_window;
+     Root *m_root = nullptr;
++    StackView *m_view = nullptr;
+     StackGrid *m_grid = nullptr;
++    StackFan *m_fan = nullptr;
+     bool m_closed = false;
+     base::Timer m_wait;
+     std::string m_typed;
+diff --git a/src/shell/dock/stack_view.cpp b/src/shell/dock/stack_view.cpp
+new file mode 100644
+index 0000000..38d7bb4
+--- /dev/null
++++ b/src/shell/dock/stack_view.cpp
+@@ -0,0 +1,32 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "shell/dock/stack_view.h"
++
++#include "shell/dock/stack_item_icon.h"
++#include "ui/event.h"
++
++namespace cutefish::shell {
++
++StackCell::StackCell(StackView *view, int index)
++    : m_view(view)
++    , m_index(index)
++    , m_icon(addChild<StackItemIcon>())
++{
++}
++
++void StackCell::pointerPress(const ui::PointerEvent &event)
++{
++    if (event.button == ui::MouseButton::Left)
++        m_icon->setOpacity(0.6);
++}
++
++void StackCell::pointerRelease(const ui::PointerEvent &event)
++{
++    m_icon->setOpacity(1);
++    if (event.button == ui::MouseButton::Left && localRect().contains(event.position) && m_view->onActivated)
++        m_view->onActivated(m_index, event.modifiers);
++}
++
++} // namespace cutefish::shell
+diff --git a/src/shell/dock/stack_view.h b/src/shell/dock/stack_view.h
+new file mode 100644
+index 0000000..deaf780
+--- /dev/null
++++ b/src/shell/dock/stack_view.h
+@@ -0,0 +1,65 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CUTEFISH_SHELL_DOCK_STACK_VIEW_H_
++#define CUTEFISH_SHELL_DOCK_STACK_VIEW_H_
++
++#include <cstdint>
++#include <functional>
++#include <memory>
++#include <string>
++
++#include "shell/dock/stack_contents.h"
++#include "ui/view.h"
++
++namespace cutefish::shell {
++
++class StackItemIcon;
++
++// The items of a folder, in order, and a last cell that opens the folder in
++// the file manager.
++class StackView : public ui::View
++{
++public:
++    // Named by `header` for a folder in the stack's own, else empty.
++    virtual void setContents(std::shared_ptr<StackContents> contents, const std::string &header) = 0;
++    // The folder has changed.
++    virtual void update() = 0;
++
++    virtual int cellCount() const = 0;
++    // -1 for none.
++    virtual int current() const = 0;
++    virtual void setCurrent(int index) = 0;
++    virtual void moveCurrent(int columns, int rows) = 0;
++    // In window coordinates, scrolled into view.
++    virtual ui::RectF cellRect(int index) = 0;
++
++    std::function<void(int index, uint32_t modifiers)> onActivated;
++    std::function<void()> onBack;
++};
++
++// One of a view's cells: its icon, and what a click does.
++class StackCell : public ui::View
++{
++public:
++    StackCell(StackView *view, int index);
++
++    int index() const { return m_index; }
++    StackItemIcon *icon() const { return m_icon; }
++
++    bool acceptsPointer() const override { return true; }
++
++protected:
++    void pointerPress(const ui::PointerEvent &event) override;
++    void pointerRelease(const ui::PointerEvent &event) override;
++
++private:
++    StackView *m_view;
++    const int m_index;
++    StackItemIcon *m_icon;
++};
++
++} // namespace cutefish::shell
++
++#endif // CUTEFISH_SHELL_DOCK_STACK_VIEW_H_
+diff --git a/tests/shell/shell_components_test.cpp b/tests/shell/shell_components_test.cpp
+index ceea031..3394443 100644
+--- a/tests/shell/shell_components_test.cpp
++++ b/tests/shell/shell_components_test.cpp
+@@ -32,6 +32,7 @@
+ #include "shell/dock/minimized_windows.h"
+ #include "shell/dock/dock_tooltip.h"
+ #include "shell/dock/dock_window.h"
++#include "shell/dock/stack_fan.h"
+ #include "shell/dock/stack_grid.h"
+ #include "shell/dock/stack_popup.h"
+ #include "shell/osd/level_track.h"
+@@ -2134,6 +2135,93 @@ TEST_F(DockStackTest, AMagnifiedDockStaysSoWhileAFolderIsOpen)
+     EXPECT_EQ(1, dock->stackIcon(folder)->magnification());
+ }
+ 
++TEST_F(DockStackTest, AFanRisesFromTheIconWithTheFirstItems)
++{
++    for (int i = 10; i < 30; ++i)
++        directory.write("Folder/more " + std::to_string(i) + ".txt", "x");
++    auto *dock = openStacks("name stack fan " + folder);
++    openGrid(dock);
++    shell::StackPopup *popup = dock->openStack();
++    ASSERT_NE(nullptr, popup->fan());
++    EXPECT_EQ(shell::StackFan::kMostItems + 1, popup->fan()->cellCount());
++    ASSERT_TRUE(test::runUntil([&] {
++        frame();
++        return popup->fan()->children().back()->transform().isIdentity();
++    }));
++    const base::Rect bounds = popupGeometry(dock);
++    EXPECT_TRUE(shell->workArea(*shell->output({})).contains(bounds));
++    const base::PointF centre = centreOf(dock, dock->stackIcon(folder));
++    EXPECT_LT(bounds.bottom(), centre.y());
++    // The first is next to the dock, its icon above the folder's; the last leans to the side.
++    const ui::RectF first = popup->fan()->cellRect(0);
++    const ui::RectF last = popup->fan()->cellRect(popup->fan()->cellCount() - 1);
++    EXPECT_GT(first.y, last.y);
++    EXPECT_NEAR(centre.x(), bounds.x() + first.right() - shell::StackFan::kIconSize / 2, 1);
++    EXPECT_GT(last.right(), first.right() + 50);
++
++    key(KEY_UP);
++    key(KEY_UP);
++    EXPECT_EQ(1, popup->fan()->current());
++    key(KEY_DOWN);
++    EXPECT_EQ(0, popup->fan()->current());
++    key(KEY_ENTER);
++    EXPECT_EQ(nullptr, dock->openStack());
++
++    // Beside its items it closes as anywhere else.
++    openGrid(dock);
++    click(clock += 20, bounds.x() + 3, bounds.y() + 3, BTN_LEFT);
++    test::processPendingEvents();
++    EXPECT_EQ(nullptr, dock->openStack());
++}
++
++TEST_F(DockStackTest, ManyItemsOpenAsAGridByThemselvesAndSoDoesTheSide)
++{
++    auto *dock = openStacks("name stack automatic " + folder);
++    openGrid(dock);
++    EXPECT_NE(nullptr, dock->openStack()->fan());
++    // More than fit arrive while it is open.
++    for (int i = 10; i < 30; ++i)
++        directory.write("Folder/more " + std::to_string(i) + ".txt", "x");
++    EXPECT_TRUE(test::runUntil([&] {
++        frame();
++        return dock->openStack()->grid() && dock->openStack()->grid()->cellCount() == 26;
++    }));
++    key(KEY_ESC);
++    dock->dock().stacks().setView(folder, shell::DockStack::View::Fan);
++    dock->dock().settings().setDirection(shell::DockSettings::Left);
++    frame();
++    openGrid(dock);
++    EXPECT_NE(nullptr, dock->openStack()->grid());
++}
++
++TEST_F(DockStackTest, AListIsAMenuWithASubmenuForEachFolder)
++{
++    auto *dock = openStacks("name folder list " + folder);
++    clickIcon(dock);
++    ASSERT_TRUE(test::runUntil([&] {
++        frame();
++        return dock->openMenu() && dock->openMenu()->submenu(3);
++    }));
++    EXPECT_EQ(nullptr, dock->openStack());
++    // Up from nothing lights the last row, the one for the file manager.
++    key(KEY_UP);
++    key(KEY_UP);
++    key(KEY_UP);
++    key(KEY_RIGHT);
++    ui::Menu *inner = dock->openMenu()->submenu(3);
++    EXPECT_TRUE(test::runUntil([&] {
++        frame();
++        return inner->isOpen();
++    }));
++    key(KEY_ESC);
++    key(KEY_ESC);
++    EXPECT_EQ(nullptr, dock->openMenu());
++    clickIcon(dock);
++    ASSERT_NE(nullptr, dock->openMenu());
++    clickIcon(dock);
++    EXPECT_EQ(nullptr, dock->openMenu());
++}
++
+ class DockOutputsTest : public ShellComponentsTest
+ {
+ protected:
