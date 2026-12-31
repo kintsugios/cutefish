@@ -1,0 +1,76 @@
+Icons that cannot be looked at
+
+The icon lookup threw for a path in a folder without permission, a loop of
+links or a name that is too long. All three can come from the Icon of any
+desktop entry, and ended the program that showed it. They are no icon now.
+
+diff --git a/src/ui/icon_theme_lookup.cpp b/src/ui/icon_theme_lookup.cpp
+index bd5e10b..d40da3c 100644
+--- a/src/ui/icon_theme_lookup.cpp
++++ b/src/ui/icon_theme_lookup.cpp
+@@ -13,6 +13,7 @@
+ #include <mutex>
+ #include <optional>
+ #include <sstream>
++#include <system_error>
+ #include <unordered_map>
+ #include <utility>
+ 
+@@ -165,7 +166,8 @@ IconLoader::IconTheme& IconLoader::theme(const std::string& name)
+     if (theme.loaded) {
+         // Installing the first Flatpak application creates its icon directory.
+         const bool appeared = std::any_of(theme.missing.begin(), theme.missing.end(), [](const std::string& root) {
+-            return std::filesystem::is_directory(root);
++            std::error_code error;
++            return std::filesystem::is_directory(root, error);
+         });
+         if (!appeared)
+             return theme;
+@@ -174,9 +176,10 @@ IconLoader::IconTheme& IconLoader::theme(const std::string& name)
+     }
+     theme.loaded = true;
+ 
++    std::error_code error;
+     for (const std::string& base : iconBases()) {
+         const std::string root = base + "/" + name;
+-        if (std::filesystem::is_directory(root)) {
++        if (std::filesystem::is_directory(root, error)) {
+             theme.bases.push_back(root);
+             theme.caches.push_back(std::make_shared<GtkCache>(root));
+         } else {
+@@ -289,6 +292,7 @@ std::string IconLoader::lookup(const std::string& current, const std::string& na
+     const bool shortened = name.size() < requested.size();
+     std::vector<std::string> visited;
+     std::vector<Entry> entries;
++    std::error_code error;
+     const auto search = [&](const auto& self, const std::string& themeName) -> void {
+         if (themeName.empty() || std::find(visited.begin(), visited.end(), themeName) != visited.end())
+             return;
+@@ -318,9 +322,9 @@ std::string IconLoader::lookup(const std::string& current, const std::string& na
+                 if (shortened && !directory.generic)
+                     continue;
+                 const std::string base = root + "/" + directory.path + "/" + name;
+-                if (std::filesystem::exists(base + ".png"))
++                if (std::filesystem::exists(base + ".png", error))
+                     entries.insert(entries.begin(), {&directory, base + ".png"});
+-                else if (std::filesystem::exists(base + ".svg"))
++                else if (std::filesystem::exists(base + ".svg", error))
+                     entries.push_back({&directory, base + ".svg"});
+             }
+         }
+@@ -399,9 +403,12 @@ static std::string datedTemplate(const std::string& path)
+ 
+ IconLoader::Resolved IconLoader::resolve(const std::string& name, int size, double scale)
+ {
+-    // A desktop entry's Icon may name a file by its absolute path.
+-    if (name.starts_with('/'))
+-        return {std::filesystem::is_regular_file(name) ? name : std::string(), {}, {}};
++    // A desktop entry's Icon may name a file by its absolute path. One that
++    // cannot be looked at, as in a folder without permission, is no icon.
++    if (name.starts_with('/')) {
++        std::error_code error;
++        return {std::filesystem::is_regular_file(name, error) ? name : std::string(), {}, {}};
++    }
+ 
+     const int iconScale = int(std::ceil(scale));
+     const std::string current = Theme::currentIconTheme();
