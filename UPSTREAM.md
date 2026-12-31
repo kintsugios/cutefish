@@ -18,7 +18,7 @@ State below: 2026-12-31.
 | Date on the login and lock screen in the order of the language | [compositor #272](https://github.com/cutefishos/cutefish-compositor/pull/272) | `cutefish-compositor/0106` | drop it |
 | Windows of an application with Command+\` or Alt+\` | [compositor #279](https://github.com/cutefishos/cutefish-compositor/pull/279), for [#138](https://github.com/cutefishos/cutefish-compositor/issues/138) | `cutefish-compositor/0107` | drop it |
 | Shadows of GTK windows on Xwayland | [compositor #281](https://github.com/cutefishos/cutefish-compositor/pull/281) | `cutefish-compositor/0003`, the part in `xwm.cpp` | drop it |
-| Close button of GTK 3 programs on Xwayland | [core #90](https://github.com/cutefishos/cutefish-core/pull/90) | not in this branch yet | drop it, if we have added it by then |
+| Close button of GTK 3 programs on Xwayland | [core #90](https://github.com/cutefishos/cutefish-core/pull/90) | `cutefish-core/0001` | drop it |
 | Number of updates on the icon of Settings | [core #91](https://github.com/cutefishos/cutefish-core/pull/91) | `cutefish-core/0103`, a part | keep only the dropped notification and what concerns Linux Mint |
 | Shake the pointer to find it | [compositor #283](https://github.com/cutefishos/cutefish-compositor/pull/283), for [#202](https://github.com/cutefishos/cutefish-compositor/issues/202) | `cutefish-compositor/0104` | drop it |
 | Password dialog in the user's language | [core #92](https://github.com/cutefishos/cutefish-core/pull/92) | `cutefish-core/0102` | drop it |
