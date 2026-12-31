@@ -78,11 +78,24 @@ Our patches to the compositor make it behave like macOS with more than one scree
 - Places are kept until the next login. Ending mirroring counts as a display coming back.
   Closing the lid with another display connected only makes the built-in one dark. It stays
   part of the layout, so its windows stay on it, where macOS moves them.
+- Every display has its own Spaces (`0116`), as with "Displays have separate Spaces" on
+  macOS. The switch is in the settings under Dock & Desktop > Mission Control
+  (`patches/settings/0108`) and is on by default. It takes effect at once, where macOS
+  asks for a new login. Off, all displays switch together, and the menu bar and
+  the dock are on the primary one alone.
+- Control+arrow, swipes and new Spaces concern the display with the pointer. The Spaces
+  are numbered through all displays, the primary one first. Mission Control shows each
+  display's own and takes windows from one display to another.
+- The windows of the first Space of an unplugged display join what the primary one shows;
+  its other Spaces stay Spaces there. All of them return with the display, except what the
+  user took to another Space. Names and numbers of Spaces are kept for each display.
+- A Space cannot be dragged to another display as a whole, which macOS can.
 
 The package build doesn't run the compositor's unit tests. By hand, with the built
 toolkit and framework installed: `cmake -B build -DBUILD_TESTING=ON`, then
 `menubar_view_test`, `app_menus_test`, `wallpaper_test`, `shell_components_test`,
-`launchpad_window_test`, `shell_surface_multi_display_test` and `display_runtime_test`.
+`launchpad_window_test`, `shell_surface_multi_display_test`, `display_runtime_test`,
+`desks_test` and `overview_test`.
 
 ## Search
 

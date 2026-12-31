@@ -1,0 +1,173 @@
+A switch for Spaces of each display's own, in Desktop & Dock
+
+"Displays have separate Spaces" in the section Mission Control, where macOS has
+it and under its name. Needs the compositor's 0116.
+
+The switch is by Matias Gluck <47899702+MatiasUrielGluck@users.noreply.github.com>,
+taken from https://github.com/cutefishos/settings/pull/130 (3d53d1c), which
+upstream has not merged. There it is in the display page and called "Independent
+workspaces on each display"; the place, the name, the German translation and the
+test are ours.
+
+Made from the branch feat-spaces-per-display, unchanged.
+
+diff --git a/po/cutefish-settings.pot b/po/cutefish-settings.pot
+index 4908c2e..4ec1c0a 100644
+--- a/po/cutefish-settings.pot
++++ b/po/cutefish-settings.pot
+@@ -1031,6 +1031,14 @@ msgstr ""
+ msgid "Minimized windows area"
+ msgstr ""
+ 
++#: src/pages/dock/dockpage.cpp
++msgid "Mission Control"
++msgstr ""
++
++#: src/pages/dock/dockpage.cpp
++msgid "Displays have separate Spaces"
++msgstr ""
++
+ #: src/pages/dock/dockpage.cpp
+ msgid "Desktop"
+ msgstr ""
+diff --git a/po/de.po b/po/de.po
+index d7ecc18..21073cf 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1030,6 +1030,14 @@ msgstr "Trichtereffekt"
+ msgid "Minimized windows area"
+ msgstr "Bereich für minimierte Fenster"
+ 
++#: src/pages/dock/dockpage.cpp
++msgid "Mission Control"
++msgstr "Mission Control"
++
++#: src/pages/dock/dockpage.cpp
++msgid "Displays have separate Spaces"
++msgstr "Monitore verwenden verschiedene Spaces"
++
+ #: src/pages/dock/dockpage.cpp
+ msgid "Desktop"
+ msgstr "Schreibtisch"
+diff --git a/src/pages/dock/dockpage.cpp b/src/pages/dock/dockpage.cpp
+index 3c9de3f..74d0841 100644
+--- a/src/pages/dock/dockpage.cpp
++++ b/src/pages/dock/dockpage.cpp
+@@ -14,6 +14,7 @@
+ #include "ui/layout.h"
+ #include "ui/cell_layout.h"
+ #include "ui/segmented_control.h"
++#include "ui/switch.h"
+ #include "widgets/card.h"
+ #include "widgets/imageselectionitem.h"
+ #include "widgets/listrow.h"
+@@ -332,9 +333,32 @@ public:
+         NavigationItem* hotCorners = corners->addChild<NavigationItem>(tr("Hot Corners"));
+         hotCorners->setName("dock:hotcorners");
+         hotCorners->onClicked = [&window] { window.pushPage("hotcorners"); };
++
++        buildMissionControl();
+     }
+ 
+ private:
++    void buildMissionControl()
++    {
++        // No reply from a compositor without the switch, or none at all.
++        const auto separate = m_desks.call("Independent").value<bool>();
++        if (!separate)
++            return;
++        Section* missionControl = content()->addChild<Section>(tr("Mission Control"));
++        Card* card = missionControl->addChild<Card>(Card::Style::List);
++        SwitchRow* row = card->addChild<SwitchRow>(tr("Displays have separate Spaces"));
++        row->control()->setName("dock:separateSpaces");
++        row->setChecked(*separate);
++        row->onToggled = [this, row](bool checked) {
++            row->setChecked(m_desks.call("SetIndependent", checked).value<bool>().value_or(!checked));
++        };
++        m_separateSpacesChanged = m_desks.onSignal("IndependentChanged", [row](const dbus::Message& message) {
++            bool checked = false;
++            if (message.read(checked))
++                row->setChecked(checked);
++        });
++    }
++
+     void updateGlass() { m_glass->setEnabled(!m_appearance.reduceTransparency()); }
+ 
+     void updateDirection()
+@@ -344,6 +368,9 @@ private:
+     }
+ 
+     DockSettings m_settings;
++    dbus::Proxy m_desks {dbus::Connection::session(), "org.cutefish.Desks1", "/org/cutefish/Desks1",
++                         "org.cutefish.Desks1"};
++    dbus::Match m_separateSpacesChanged;
+     Appearance m_appearance;
+     cutefish::base::Subscription m_subscription;
+     std::vector<ImageSelectionItem*> m_directions;
+diff --git a/tests/scenarios/dock_test.cpp b/tests/scenarios/dock_test.cpp
+index 5e0fcce..72da0dc 100644
+--- a/tests/scenarios/dock_test.cpp
++++ b/tests/scenarios/dock_test.cpp
+@@ -5,9 +5,12 @@
+ 
+ #include <algorithm>
+ #include <chrono>
++#include <memory>
+ #include <string>
+ 
+ #include "scenario.h"
++#include "service_thread.h"
++#include "ui/switch.h"
+ #include "widgets/sliderrow.h"
+ 
+ using namespace cutefish::ui;
+@@ -44,6 +47,49 @@ TEST(DockPage, HasEveryControl)
+     EXPECT_TRUE(driver.shows("dock:displayMode"));
+     EXPECT_TRUE(driver.shows("dock:hotcorners"));
+     EXPECT_TRUE(driver.shows("dock:minimizedArea"));
++    // Of the compositor, which does not answer here.
++    EXPECT_FALSE(driver.shows("dock:separateSpaces"));
++}
++
++TEST(DockPage, SeparateSpacesAreTheCompositorsSetting)
++{
++    struct Desks
++    {
++        std::unique_ptr<cutefish::base::dbus::Object> object;
++        bool independent = true;
++    };
++    auto desks = std::make_shared<Desks>();
++    settings::testing::ServiceThread compositor("org.cutefish.Desks1", [desks](cutefish::base::dbus::Connection& bus) {
++        desks->object = std::make_unique<cutefish::base::dbus::Object>(&bus, "/org/cutefish/Desks1",
++                                                                       "org.cutefish.Desks1");
++        desks->object->addMethod("Independent", [state = desks.get()] { return state->independent; });
++        desks->object->addMethod("SetIndependent", [state = desks.get()](bool independent) {
++            state->independent = independent;
++            return independent;
++        });
++        desks->object->addSignal("IndependentChanged", "b", {"independent"});
++        desks->object->publish();
++        return std::shared_ptr<void>(nullptr, [desks](void*) { desks->object.reset(); });
++    });
++    ASSERT_TRUE(compositor.start());
++
++    Scenario scenario("dock");
++    TestDriver& driver = scenario.driver;
++    const auto checked = [&driver] {
++        const auto* control = driver.find<Switch>("dock:separateSpaces");
++        return control && control->isChecked();
++    };
++    ASSERT_TRUE(scrollTo(driver, "page:dock", "dock:separateSpaces"));
++    EXPECT_TRUE(checked());
++    ASSERT_TRUE(driver.click("dock:separateSpaces"));
++    EXPECT_FALSE(checked());
++
++    // Changed elsewhere.
++    compositor.post([desks] {
++        desks->independent = true;
++        desks->object->emitSignal("IndependentChanged", true);
++    });
++    EXPECT_TRUE(TestDriver::waitFor(checked, std::chrono::milliseconds(3000)));
+ }
+ 
+ TEST(DockPage, MagnificationIsOneSliderThatIsOffAtItsLeftEnd)
