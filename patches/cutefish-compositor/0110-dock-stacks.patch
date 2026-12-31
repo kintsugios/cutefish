@@ -1,3 +1,12 @@
+Folders in the dock
+
+A folder stands between the applications and the minimized windows, with its
+icon or its first items on top of each other, and opens as a grid. Its menu
+sorts it and chooses how it looks. "Downloads" is there at first.
+
+Folders are read on threads of the volume they are on, so one on a dead mount
+holds up neither the dock nor the others. Files are never decoded here.
+
 diff --git a/po/de.po b/po/de.po
 index 7ba3dad..8e904ad 100644
 --- a/po/de.po
@@ -79,10 +88,10 @@ index 7ba3dad..8e904ad 100644
 +msgid "You do not have permission to see the contents of this folder."
 +msgstr "Sie haben keine Berechtigung, den Inhalt dieses Ordners zu sehen."
 diff --git a/src/shell/common/CMakeLists.txt b/src/shell/common/CMakeLists.txt
-index 13835fe..8604c8a 100644
+index 13835fe..b5a7768 100644
 --- a/src/shell/common/CMakeLists.txt
 +++ b/src/shell/common/CMakeLists.txt
-@@ -5,6 +5,8 @@ add_library(cutefish-shell-common STATIC
+@@ -5,12 +5,16 @@ add_library(cutefish-shell-common STATIC
      application_badges.h
      applications.cpp
      applications.h
@@ -91,6 +100,14 @@ index 13835fe..8604c8a 100644
      count_badge.cpp
      count_badge.h
      file_theme_icon.cpp
+     file_theme_icon.h
+     file_thread.cpp
+     file_thread.h
++    folder_threads.cpp
++    folder_threads.h
+     list_model.h
+     mime_icons.cpp
+     mime_icons.h
 diff --git a/src/shell/common/cached_thumbnail.cpp b/src/shell/common/cached_thumbnail.cpp
 new file mode 100644
 index 0000000..cc0f482
@@ -252,6 +269,259 @@ index 0000000..f649806
 +} // namespace cutefish::shell
 +
 +#endif // CUTEFISH_SHELL_COMMON_CACHED_THUMBNAIL_H_
+diff --git a/src/shell/common/folder_threads.cpp b/src/shell/common/folder_threads.cpp
+new file mode 100644
+index 0000000..87891f9
+--- /dev/null
++++ b/src/shell/common/folder_threads.cpp
+@@ -0,0 +1,202 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "shell/common/folder_threads.h"
++
++#include <algorithm>
++#include <array>
++#include <condition_variable>
++#include <deque>
++#include <fstream>
++#include <map>
++#include <mutex>
++#include <sstream>
++#include <string_view>
++#include <system_error>
++#include <thread>
++#include <utility>
++#include <vector>
++
++#include <limits.h>
++#include <unistd.h>
++
++namespace cutefish::shell {
++
++static constexpr int kThreadsOfVolume = 4;
++static constexpr int kMostLinks = 40;
++
++namespace {
++
++struct Volume {
++    int running = 0;
++    std::deque<std::function<void()>> waiting;
++};
++
++struct FolderThreads {
++    std::mutex mutex;
++    std::condition_variable finished;
++    // By mount point, those with work.
++    std::map<std::string, Volume> volumes;
++};
++
++FolderThreads &folderThreads()
++{
++    // Not destroyed, as a thread may outlive the statics.
++    static FolderThreads *threads = new FolderThreads;
++    return *threads;
++}
++
++} // namespace
++
++// The table writes a space as \040.
++static std::string unescaped(const std::string &field)
++{
++    std::string text;
++    for (size_t i = 0; i < field.size(); ++i) {
++        const auto digit = [&field, i](size_t at) { return i + at < field.size() ? field[i + at] - '0' : -1; };
++        if (field[i] == '\\' && digit(1) >= 0 && digit(1) < 4 && digit(2) >= 0 && digit(2) < 8 && digit(3) >= 0
++            && digit(3) < 8) {
++            text += char(digit(1) * 64 + digit(2) * 8 + digit(3));
++            i += 3;
++        } else {
++            text += field[i];
++        }
++    }
++    return text;
++}
++
++static std::vector<Mount> readMounts(const std::string &mountTable)
++{
++    // "36 35 98:0 /root /mnt/point rw,noatime shared:1 - ext3 /dev/sda1 rw"
++    std::vector<Mount> mounts;
++    std::ifstream table(mountTable);
++    std::string line;
++    while (std::getline(table, line)) {
++        std::istringstream fields(line);
++        std::string id, parent, device, root, point, field;
++        if (!(fields >> id >> parent >> device >> root >> point))
++            continue;
++        while (fields >> field && field != "-") {
++        }
++        std::string type;
++        fields >> type;
++        mounts.push_back({id + ' ' + device, unescaped(point), type});
++    }
++    return mounts;
++}
++
++static bool mayHang(const std::string &type)
++{
++    static constexpr std::array<std::string_view, 12> types {"autofs", "nfs",  "nfs4", "cifs", "smb3",  "smbfs",
++                                                             "9p",     "ceph", "afs",  "ncpfs", "coda", "glusterfs"};
++    return type.starts_with("fuse") || std::find(types.begin(), types.end(), type) != types.end();
++}
++
++Mount mountOf(const std::string &path, const std::string &mountTable)
++{
++    const std::vector<Mount> mounts = readMounts(mountTable);
++    const auto at = [&mounts](const std::string &point) -> const Mount * {
++        // The last one covers those before it.
++        const auto it = std::find_if(mounts.rbegin(), mounts.rend(),
++                                     [&point](const Mount &mount) { return mount.point == point; });
++        return it != mounts.rend() ? &*it : nullptr;
++    };
++    const Mount *root = at("/");
++    Mount found = root ? *root : Mount {{}, "/", {}};
++    std::vector<std::pair<std::string, Mount>> parents {{std::string(), found}};
++    // Still to go, the next one last.
++    std::vector<std::string> parts;
++    const auto push = [&parts](std::string_view rest) {
++        while (!rest.empty()) {
++            const size_t slash = rest.rfind('/');
++            const std::string_view part = slash == std::string_view::npos ? rest : rest.substr(slash + 1);
++            if (!part.empty() && part != ".")
++                parts.emplace_back(part);
++            rest = slash == std::string_view::npos ? std::string_view() : rest.substr(0, slash);
++        }
++    };
++    push(path);
++    int links = 0;
++    while (!parts.empty()) {
++        const std::string part = std::move(parts.back());
++        parts.pop_back();
++        if (part == "..") {
++            if (parents.size() > 1)
++                parents.pop_back();
++            continue;
++        }
++        const std::string here = parents.back().first + '/' + part;
++        if (const Mount *mount = at(here)) {
++            if (mayHang(mount->type))
++                return *mount;
++            parents.emplace_back(here, *mount);
++            continue;
++        }
++        char target[PATH_MAX];
++        const ssize_t length = readlink(here.c_str(), target, sizeof(target));
++        if (length > 0 && ++links <= kMostLinks) {
++            const std::string_view link(target, size_t(length));
++            if (link.starts_with('/'))
++                parents.resize(1);
++            push(link);
++            continue;
++        }
++        const Mount mount = parents.back().second;
++        parents.emplace_back(here, mount);
++    }
++    return parents.back().second;
++}
++
++static void runWaiting(const std::string &point)
++{
++    FolderThreads &threads = folderThreads();
++    std::unique_lock lock(threads.mutex);
++    Volume &volume = threads.volumes[point];
++    while (!volume.waiting.empty()) {
++        std::function<void()> work = std::move(volume.waiting.front());
++        volume.waiting.pop_front();
++        lock.unlock();
++        try {
++            work();
++        } catch (...) {
++            // A folder too much for the memory, say, must not end the session.
++        }
++        work = nullptr;
++        lock.lock();
++    }
++    if (--volume.running == 0)
++        threads.volumes.erase(point);
++    threads.finished.notify_all();
++}
++
++bool runOnFolderThread(const std::string &path, std::function<void()> work)
++{
++    const std::string point = mountOf(path).point;
++    FolderThreads &threads = folderThreads();
++    const std::lock_guard lock(threads.mutex);
++    Volume &volume = threads.volumes[point];
++    volume.waiting.push_back(std::move(work));
++    if (volume.running == kThreadsOfVolume)
++        return true;
++    ++volume.running;
++    try {
++        std::thread(runWaiting, point).detach();
++    } catch (const std::system_error &) {
++        // The others get to it, if there are any.
++        if (--volume.running > 0)
++            return true;
++        threads.volumes.erase(point);
++        return false;
++    }
++    return true;
++}
++
++void waitForFolderThreads(std::chrono::milliseconds limit)
++{
++    FolderThreads &threads = folderThreads();
++    std::unique_lock lock(threads.mutex);
++    threads.finished.wait_for(lock, limit, [&threads] { return threads.volumes.empty(); });
++}
++
++} // namespace cutefish::shell
+diff --git a/src/shell/common/folder_threads.h b/src/shell/common/folder_threads.h
+new file mode 100644
+index 0000000..4b80742
+--- /dev/null
++++ b/src/shell/common/folder_threads.h
+@@ -0,0 +1,39 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CUTEFISH_SHELL_COMMON_FOLDER_THREADS_H_
++#define CUTEFISH_SHELL_COMMON_FOLDER_THREADS_H_
++
++#include <chrono>
++#include <functional>
++#include <string>
++
++namespace cutefish::shell {
++
++struct Mount {
++    // Another one after a remount.
++    std::string id;
++    std::string point;
++    std::string type;
++
++    bool operator==(const Mount &) const = default;
++};
++
++inline constexpr const char *kMountTable = "/proc/self/mountinfo";
++
++// The one a path leads to, links included, found without asking any that may
++// not answer.
++Mount mountOf(const std::string &path, const std::string &mountTable = kMountTable);
++
++// Runs work that looks into folders on threads of the volume `path` is on: on a
++// dead network mount it never returns, and must keep neither the compositor,
++// nor other volumes, nor the end of the session waiting. In order, a few at a
++// time. False when no thread can be started.
++bool runOnFolderThread(const std::string &path, std::function<void()> work);
++// Waits for them a moment only.
++void waitForFolderThreads(std::chrono::milliseconds limit = std::chrono::milliseconds(200));
++
++} // namespace cutefish::shell
++
++#endif // CUTEFISH_SHELL_COMMON_FOLDER_THREADS_H_
 diff --git a/src/shell/components.cmake b/src/shell/components.cmake
 index 7ed53df..121648f 100644
 --- a/src/shell/components.cmake
@@ -500,10 +770,10 @@ index 7d2ffe7..0f84f3e 100644
      double m_badgeTarget = 1;
 diff --git a/src/shell/dock/dock_stacks.cpp b/src/shell/dock/dock_stacks.cpp
 new file mode 100644
-index 0000000..dc156da
+index 0000000..38bc6a6
 --- /dev/null
 +++ b/src/shell/dock/dock_stacks.cpp
-@@ -0,0 +1,439 @@
+@@ -0,0 +1,458 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -519,7 +789,6 @@ index 0000000..dc156da
 +#include <stdlib.h>
 +#include <sys/stat.h>
 +
-+#include "base/dbus.h"
 +#include "base/event_loop.h"
 +#include "base/i18n.h"
 +#include "base/mime_apps.h"
@@ -607,6 +876,11 @@ index 0000000..dc156da
 +
 +} // namespace
 +
++static constexpr std::chrono::milliseconds kDownloadsWait(500);
++static constexpr int kDownloadsTries = 120;
++// Longer than this, and what was clicked is no longer expected to open.
++static constexpr std::chrono::seconds kPatience(10);
++
 +static const StandardFolder *standardFolder(const std::string &path)
 +{
 +    using base::paths::UserDirectory;
@@ -663,26 +937,34 @@ index 0000000..dc156da
 +
 +DockStacks::~DockStacks() = default;
 +
-+// Once: a list saved without it stays without it.
++// Once: a list saved without it stays without it. The first session makes the
++// user's folders after the shell has started, so it may take a moment.
 +void DockStacks::addDownloads()
 +{
++    setStacks({});
++    m_downloadsWait.setSingleShot(true);
++    m_downloadsWait.onTimeout = [this] { lookForDownloads(); };
++    lookForDownloads();
++}
++
++void DockStacks::lookForDownloads()
++{
++    // Asked for each time, as the file that names it is one of those made then.
 +    const std::string path = saved_stacks::cleanPath(base::paths::userDirectory(base::paths::UserDirectory::Downloads));
-+    if (path == saved_stacks::cleanPath(base::paths::home())) {
-+        setStacks({});
-+        return;
-+    }
-+    runOnFolderThread([this, path, alive = std::weak_ptr<bool>(m_alive), loop = base::EventLoop::current()->handle()] {
++    const bool disabled = path == saved_stacks::cleanPath(base::paths::home());
++    runOnFolderThread(path, [this, path, disabled, alive = std::weak_ptr<bool>(m_alive),
++                             loop = base::EventLoop::current()->handle()] {
 +        struct stat st;
-+        const bool exists = stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
++        const bool exists = !disabled && stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 +        loop.post([this, path, alive, exists] {
-+            if (alive.expired() || m_loaded)
++            if (alive.expired())
 +                return;
 +            if (!exists) {
-+                setStacks({});
++                if (++m_downloadsTries < kDownloadsTries)
++                    m_downloadsWait.start(kDownloadsWait);
 +                return;
 +            }
-+            setStacks({{path, StackSort::DateAdded, DockStack::Display::Stack, DockStack::View::Fan}});
-+            save();
++            insert({path, StackSort::DateAdded, DockStack::Display::Stack, DockStack::View::Fan}, 0);
 +        });
 +    });
 +}
@@ -751,12 +1033,16 @@ index 0000000..dc156da
 +
 +bool DockStacks::add(const std::string &path, int row)
 +{
-+    const std::string clean = saved_stacks::cleanPath(path);
-+    if (!m_loaded || !clean.starts_with('/') || indexOf(clean) >= 0)
++    DockStack stack;
++    stack.path = saved_stacks::cleanPath(path);
++    return insert(std::move(stack), row);
++}
++
++bool DockStacks::insert(DockStack stack, int row)
++{
++    if (!m_loaded || !stack.path.starts_with('/') || indexOf(stack.path) >= 0)
 +        return false;
 +    const int at = row < 0 ? count() : std::min(row, count());
-+    DockStack stack;
-+    stack.path = clean;
 +    const auto added = m_rows.insert(m_rows.begin() + at, Row {std::move(stack), {}, {}});
 +    updateContents(*added);
 +    save();
@@ -882,10 +1168,13 @@ index 0000000..dc156da
 +
 +void DockStacks::openItem(const std::string &path)
 +{
-+    runOnFolderThread([this, path, alive = std::weak_ptr<bool>(m_alive), loop = base::EventLoop::current()->handle()] {
++    const int number = ++m_opening;
++    const auto start = std::chrono::steady_clock::now();
++    runOnFolderThread(path, [this, path, number, start, alive = std::weak_ptr<bool>(m_alive),
++                             loop = base::EventLoop::current()->handle()] {
 +        const Opening opening = look(path);
-+        loop.post([this, path, alive, opening] {
-+            if (!alive.expired())
++        loop.post([this, path, number, start, alive, opening] {
++            if (!alive.expired() && number == m_opening && std::chrono::steady_clock::now() - start < kPatience)
 +                open(path, opening);
 +        });
 +    });
@@ -945,10 +1234,10 @@ index 0000000..dc156da
 +} // namespace cutefish::shell
 diff --git a/src/shell/dock/dock_stacks.h b/src/shell/dock/dock_stacks.h
 new file mode 100644
-index 0000000..850f877
+index 0000000..6cfdf24
 --- /dev/null
 +++ b/src/shell/dock/dock_stacks.h
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,133 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -956,19 +1245,18 @@ index 0000000..850f877
 +#ifndef CUTEFISH_SHELL_DOCK_DOCK_STACKS_H_
 +#define CUTEFISH_SHELL_DOCK_DOCK_STACKS_H_
 +
++#include <chrono>
 +#include <functional>
 +#include <memory>
 +#include <optional>
 +#include <string>
 +#include <vector>
 +
++#include "base/dbus.h"
 +#include "base/thread_pool.h"
++#include "base/timer.h"
 +#include "shell/common/list_model.h"
 +#include "shell/dock/stack_contents.h"
-+
-+namespace cutefish::base::dbus {
-+class Connection;
-+}
 +
 +namespace cutefish::shell {
 +
@@ -1057,7 +1345,9 @@ index 0000000..850f877
 +    struct Opening;
 +
 +    void setStacks(std::vector<DockStack> stacks);
++    bool insert(DockStack stack, int row);
 +    void addDownloads();
++    void lookForDownloads();
 +    void change(const std::string &path, const std::function<void(DockStack &stack)> &apply);
 +    void updateContents(Row &row);
 +    void save();
@@ -1071,6 +1361,10 @@ index 0000000..850f877
 +    std::vector<Row> m_rows;
 +    bool m_loaded = false;
 +    base::Job m_load;
++    base::Timer m_downloadsWait;
++    int m_downloadsTries = 0;
++    // Of the item clicked last; one before it no longer opens.
++    int m_opening = 0;
 +    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 +};
 +
@@ -1334,7 +1628,7 @@ index b3a989e..55cb5fe 100644
  }
  
 diff --git a/src/shell/dock/dock_window_layout.cpp b/src/shell/dock/dock_window_layout.cpp
-index b9a9317..4f12bf9 100644
+index e7af446..6529ab7 100644
 --- a/src/shell/dock/dock_window_layout.cpp
 +++ b/src/shell/dock/dock_window_layout.cpp
 @@ -7,6 +7,7 @@
@@ -1364,18 +1658,18 @@ index b9a9317..4f12bf9 100644
      const int bound = output ? (bottom ? output->bounds.width() : m_shell->workArea(*output).height()) : 0;
      const int separatorCount = applications.count() > applications.pinnedCount() ? 2 : 1;
      const auto fits = [&](const DockMetrics &metrics) {
-@@ -136,8 +140,10 @@ void DockWindow::updateMetrics(bool animate)
-         m_fromMetrics = animate ? m_drawn : DrawnDockMetrics::of(metrics);
-         m_metrics = metrics;
-         m_applications->setPitch(metrics.pitch(), animate);
-+        m_stacks->setPitch(metrics.pitch(), animate);
-         m_minimized->setPitch(metrics.pitch(), animate);
-         m_applications->setItemSize(metrics.iconSize);
-+        m_stacks->setItemSize(metrics.iconSize);
-         m_minimized->setItemSize(metrics.iconSize);
-         if (!animate)
-             m_fromEnds = -1;
-@@ -167,7 +173,9 @@ void DockWindow::resize(bool animate)
+@@ -138,8 +142,10 @@ void DockWindow::updateMetrics(bool animate)
+     }
+     // The first time too, when the metrics are the ones the dock starts with.
+     m_applications->setPitch(metrics.pitch(), animate);
++    m_stacks->setPitch(metrics.pitch(), animate);
+     m_minimized->setPitch(metrics.pitch(), animate);
+     m_applications->setItemSize(metrics.iconSize);
++    m_stacks->setItemSize(metrics.iconSize);
+     m_minimized->setItemSize(metrics.iconSize);
+     if (changed && !animate)
+         m_fromEnds = -1;
+@@ -168,7 +174,9 @@ void DockWindow::resize(bool animate)
      m_magnifier.setEnabled(settings.magnification());
      m_window->setOutput(output->name);
      m_window->setEdgeReach(settings.magnification() ? windowAcross(restWindowThickness()) : 0);
@@ -1386,7 +1680,7 @@ index b9a9317..4f12bf9 100644
      if (!m_windowRect.isEmpty())
          m_window->setGeometry(m_windowRect);
      m_surfaceLength = settings.direction() == DockSettings::Bottom ? m_windowRect.width() : m_windowRect.height();
-@@ -182,6 +190,7 @@ void DockWindow::resize(bool animate)
+@@ -183,6 +191,7 @@ void DockWindow::resize(bool animate)
      updateMinimizeTargets();
      if (m_initialItemsReady) {
          m_applications->setAnimationsEnabled(true);
@@ -1394,7 +1688,7 @@ index b9a9317..4f12bf9 100644
          m_minimized->setAnimationsEnabled(true);
      }
  }
-@@ -200,10 +209,12 @@ void DockWindow::updateLayoutStart()
+@@ -201,10 +210,12 @@ void DockWindow::updateLayoutStart()
              return target;
          return m_fromEnds + (target - m_fromEnds) * m_applications->resizeProgress();
      }();
@@ -1409,7 +1703,7 @@ index b9a9317..4f12bf9 100644
      const auto restingStart = [this](double length) {
          return std::floor((m_surfaceLength - length) / 2);
      };
-@@ -386,9 +397,43 @@ void DockWindow::layoutItems()
+@@ -387,9 +398,43 @@ void DockWindow::layoutItems()
          it = m_applicationIcons.erase(it);
      }
  
@@ -1454,7 +1748,7 @@ index b9a9317..4f12bf9 100644
      const std::set<std::string> stayingWindows = staying(*m_minimized);
      for (const DockPresentation::Entry &entry : m_minimized->entries()) {
          const uint64_t id = std::stoull(entry.key);
-@@ -506,7 +551,8 @@ void DockWindow::updatePanelRects(const base::Rect &rest, const base::Rect &draw
+@@ -507,7 +552,8 @@ void DockWindow::updatePanelRects(const base::Rect &rest, const base::Rect &draw
  base::Rect DockWindow::minimizedSlot(int index, int count) const
  {
      const double pitch = m_metrics.pitch();
@@ -1644,10 +1938,10 @@ index 0000000..fd16ebb
 +} // namespace cutefish::shell
 diff --git a/src/shell/dock/stack_contents.cpp b/src/shell/dock/stack_contents.cpp
 new file mode 100644
-index 0000000..6a2b773
+index 0000000..eada4ad
 --- /dev/null
 +++ b/src/shell/dock/stack_contents.cpp
-@@ -0,0 +1,340 @@
+@@ -0,0 +1,364 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1655,11 +1949,10 @@ index 0000000..6a2b773
 +#include "shell/dock/stack_contents.h"
 +
 +#include <algorithm>
-+#include <condition_variable>
-+#include <mutex>
++#include <exception>
++#include <filesystem>
 +#include <optional>
-+#include <system_error>
-+#include <thread>
++#include <string_view>
 +
 +#include <dirent.h>
 +#include <errno.h>
@@ -1669,7 +1962,6 @@ index 0000000..6a2b773
 +#include <sys/stat.h>
 +#include <unistd.h>
 +
-+#include "base/application_bundle.h"
 +#include "base/collator.h"
 +#include "base/desktop_entry.h"
 +#include "base/event_loop.h"
@@ -1680,69 +1972,22 @@ index 0000000..6a2b773
 +
 +namespace cutefish::shell {
 +
-+static constexpr int kMostThreads = 32;
 +static constexpr std::chrono::milliseconds kSettle(100);
 +static constexpr std::chrono::milliseconds kRetry(2000);
-+static constexpr std::chrono::milliseconds kRetryLimit(60000);
 +static constexpr size_t kThumbnailBatch = 8;
 +static constexpr size_t kMostThumbnailRequests = 200;
 +static constexpr off_t kLargestLauncher = 256 * 1024;
 +static constexpr uint32_t kWatched = IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_CLOSE_WRITE | IN_ATTRIB
 +        | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR;
-+
-+namespace {
-+
-+struct FolderThreads {
-+    std::mutex mutex;
-+    std::condition_variable finished;
-+    int count = 0;
-+};
-+
-+FolderThreads &folderThreads()
-+{
-+    // Not destroyed, as a thread may outlive the statics.
-+    static FolderThreads *threads = new FolderThreads;
-+    return *threads;
-+}
-+
-+} // namespace
-+
-+bool runOnFolderThread(std::function<void()> work)
-+{
-+    FolderThreads &threads = folderThreads();
-+    {
-+        const std::lock_guard lock(threads.mutex);
-+        if (threads.count >= kMostThreads)
-+            return false;
-+        ++threads.count;
-+    }
-+    const auto finish = [&threads] {
-+        const std::lock_guard lock(threads.mutex);
-+        --threads.count;
-+        threads.finished.notify_all();
-+    };
-+    try {
-+        std::thread([work = std::move(work), finish]() mutable {
-+            work();
-+            work = nullptr;
-+            finish();
-+        }).detach();
-+    } catch (const std::system_error &) {
-+        finish();
-+        return false;
-+    }
-+    return true;
-+}
-+
-+void waitForFolderThreads(std::chrono::milliseconds limit)
-+{
-+    FolderThreads &threads = folderThreads();
-+    std::unique_lock lock(threads.mutex);
-+    threads.finished.wait_for(lock, limit, [&threads] { return threads.count == 0; });
-+}
++// Of the folder a missing or closed one is to come back in.
++static constexpr uint32_t kParentWatched = IN_CREATE | IN_MOVED_TO | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF
++        | IN_ONLYDIR;
++static constexpr size_t kLongestName = 255;
 +
 +struct StackContents::Watch {
 +    int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
++    // Of the one reading.
++    int parent = -1;
 +
 +    ~Watch()
 +    {
@@ -1751,7 +1996,30 @@ index 0000000..6a2b773
 +    }
 +};
 +
-+// A launcher shows under its own name and icon, as in the file manager.
++// As one line that reads as it is: without control characters, among them those
++// that turn the direction of the text, as in "invoice.exe" turned "exe.pdf".
++static std::string shownName(std::string_view text)
++{
++    const std::string valid = base::strings::sanitizedUtf8(text);
++    std::string name;
++    for (size_t at = 0; at < valid.size();) {
++        const auto byte = [&valid, at](size_t i) { return at + i < valid.size() ? uint8_t(valid[at + i]) : 0; };
++        const size_t length = byte(0) < 0x80 ? 1 : byte(0) < 0xe0 ? 2 : byte(0) < 0xf0 ? 3 : 4;
++        const bool control = byte(0) < 0x20 || byte(0) == 0x7f || (byte(0) == 0xc2 && byte(1) < 0xa0)
++                || (byte(0) == 0xe2 && byte(1) == 0x80 && byte(2) >= 0xaa && byte(2) <= 0xae)
++                || (byte(0) == 0xe2 && byte(1) == 0x81 && byte(2) >= 0xa6 && byte(2) <= 0xa9);
++        if (name.size() + length > kLongestName)
++            break;
++        if (!control)
++            name += valid.substr(at, length);
++        at += length;
++    }
++    return name;
++}
++
++// A launcher shows under its own name and icon, as in the file manager. Not
++// with a picture it names by its path: that may be any file, and would be
++// decoded here.
 +static void readLauncher(StackItem &item)
 +{
 +    struct stat st;
@@ -1761,17 +2029,26 @@ index 0000000..6a2b773
 +    const auto entry = contents ? base::DesktopEntry::parse(item.name, item.path, *contents) : std::nullopt;
 +    if (!entry)
 +        return;
-+    if (!entry->name.empty())
-+        item.name = entry->name;
-+    if (!entry->icon.empty())
++    if (const std::string name = shownName(entry->name); !name.empty())
++        item.name = name;
++    if (!entry->icon.empty() && entry->icon.size() <= kLongestName && entry->icon.find('/') == std::string::npos)
 +        item.iconName = entry->icon;
++}
++
++static int64_t nanoseconds(const statx_timestamp &time)
++{
++    return int64_t(time.tv_sec) * 1000000000 + time.tv_nsec;
 +}
 +
 +StackContents::Listing StackContents::list(const std::string &path, StackSort sort, const std::atomic<bool> &cancelled)
 +{
 +    Listing listing;
 +    listing.sort = sort;
-+    DIR *directory = opendir(path.c_str());
++    struct Close {
++        void operator()(DIR *directory) const { closedir(directory); }
++    };
++    const std::unique_ptr<DIR, Close> opened(opendir(path.c_str()));
++    DIR *directory = opened.get();
 +    if (!directory) {
 +        listing.state = errno == EACCES || errno == EPERM ? State::Denied : State::Missing;
 +        return listing;
@@ -1796,34 +2073,26 @@ index 0000000..6a2b773
 +            continue;
 +        Row row;
 +        row.item.path = path.ends_with('/') ? path + name : path + '/' + name;
-+        row.item.name = base::strings::sanitizedUtf8(name);
++        row.item.name = shownName(name);
 +        row.item.folder = entry->d_type == DT_DIR;
-+        // A folder read for its names alone is not asked about every file.
 +        struct statx info;
-+        if ((dated || entry->d_type == DT_LNK || entry->d_type == DT_UNKNOWN)
-+            && statx(dirfd(directory), entry->d_name, 0, STATX_TYPE | STATX_MTIME | STATX_CTIME | STATX_BTIME, &info)
-+                    == 0) {
++        if (statx(dirfd(directory), entry->d_name, AT_NO_AUTOMOUNT,
++                  STATX_TYPE | STATX_MTIME | STATX_CTIME | STATX_BTIME, &info)
++            == 0) {
 +            row.item.folder = S_ISDIR(info.stx_mode);
++            row.item.modified = nanoseconds(info.stx_mtime);
 +            // Linux keeps no date added. A file moved or renamed into place
 +            // changes its inode then, which comes closest.
 +            const statx_timestamp &time = sort == StackSort::DateAdded ? info.stx_ctime
 +                    : sort == StackSort::DateCreated && (info.stx_mask & STATX_BTIME) ? info.stx_btime
 +                                                                                      : info.stx_mtime;
 +            if (dated)
-+                row.time = int64_t(time.tv_sec) * 1000000000 + time.tv_nsec;
-+        }
-+        if (row.item.folder && !base::bundle::bundlePath(row.item.path).empty()) {
-+            if (const auto bundle = base::bundle::read(row.item.path, {})) {
-+                row.item.folder = false;
-+                row.item.name = bundle->name;
-+                row.kind = base::bundle::kType;
-+                row.item.iconName = bundle->icon.empty() ? "application-x-executable" : bundle->icon;
-+            }
++                row.time = nanoseconds(time);
 +        }
 +        if (row.item.folder) {
 +            row.kind = "inode/directory";
 +            row.item.iconName = "folder";
-+        } else if (row.kind.empty()) {
++        } else {
 +            row.kind = base::mime::typeForFileName(name);
 +            row.item.iconName = base::mime::iconName(row.kind);
 +            row.item.genericIconName = base::mime::genericIconName(row.kind);
@@ -1833,7 +2102,6 @@ index 0000000..6a2b773
 +        row.nameKey = collator.sortKey(row.item.name);
 +        rows.push_back(std::move(row));
 +    }
-+    closedir(directory);
 +
 +    std::sort(rows.begin(), rows.end(), [sort](const Row &a, const Row &b) {
 +        if (sort == StackSort::Kind && a.kind != b.kind)
@@ -1856,7 +2124,8 @@ index 0000000..6a2b773
 +    : m_path(std::move(path))
 +    , m_sort(sort)
 +    , m_watch(std::make_shared<Watch>())
-+    , m_retryDelay(kRetry)
++    , m_mount(mountOf(m_path))
++    , m_mountsFd(open(kMountTable, O_RDONLY | O_CLOEXEC))
 +{
 +    m_settle.setSingleShot(true);
 +    m_settle.onTimeout = [this] { refresh(); };
@@ -1864,6 +2133,8 @@ index 0000000..6a2b773
 +    m_retry.onTimeout = [this] { refresh(); };
 +    if (m_watch->fd >= 0)
 +        m_watchId = base::EventLoop::current()->watch(m_watch->fd, EPOLLIN, [this](uint32_t) { folderTouched(); });
++    if (m_mountsFd >= 0)
++        m_mountsWatch = base::EventLoop::current()->watch(m_mountsFd, EPOLLPRI, [this](uint32_t) { mountsChanged(); });
 +    refresh();
 +}
 +
@@ -1873,16 +2144,40 @@ index 0000000..6a2b773
 +        *m_cancelled = true;
 +    if (m_watchId)
 +        base::EventLoop::current()->unwatch(m_watchId);
++    if (m_mountsWatch)
++        base::EventLoop::current()->unwatch(m_mountsWatch);
++    if (m_mountsFd >= 0)
++        close(m_mountsFd);
 +}
 +
 +void StackContents::folderTouched()
 +{
-+    char events[4096];
-+    while (read(m_watch->fd, events, sizeof(events)) > 0) {
++    alignas(inotify_event) char events[4096];
++    bool touched = false;
++    for (ssize_t size; (size = read(m_watch->fd, events, sizeof(events))) > 0;) {
++        for (ssize_t at = 0; at < size;) {
++            const auto *event = reinterpret_cast<const inotify_event *>(events + at);
++            // A volume that went is mountsChanged()'s.
++            touched = touched || !(event->mask & (IN_UNMOUNT | IN_IGNORED));
++            at += ssize_t(sizeof(inotify_event) + event->len);
++        }
 +    }
++    if (!touched)
++        return;
 +    // A folder that takes long to read is not read all the time while it fills.
 +    if (!m_settle.isActive())
 +        m_settle.start(std::max<std::chrono::nanoseconds>(kSettle, m_readTime * 4));
++}
++
++void StackContents::mountsChanged()
++{
++    Mount mount = mountOf(m_path);
++    if (mount == m_mount)
++        return;
++    m_mount = std::move(mount);
++    // One mounted on demand has gone to sleep; reading it would wake it.
++    if (m_mount.type != "autofs")
++        refresh();
 +}
 +
 +void StackContents::setSort(StackSort sort)
@@ -1904,13 +2199,17 @@ index 0000000..6a2b773
 +    m_settle.stop();
 +    m_retry.stop();
 +    m_cancelled = std::make_shared<std::atomic<bool>>(false);
-+    m_reading = runOnFolderThread([this, alive = std::weak_ptr<bool>(m_alive), loop = base::EventLoop::current()->handle(),
-+                                   path = m_path, sort = m_sort, cancelled = m_cancelled, watch = m_watch] {
++    m_reading = runOnFolderThread(m_path, [this, alive = std::weak_ptr<bool>(m_alive),
++                                           loop = base::EventLoop::current()->handle(), path = m_path, sort = m_sort,
++                                           cancelled = m_cancelled, watch = m_watch] {
 +        const auto start = std::chrono::steady_clock::now();
-+        // Before reading, so no change goes unseen; and here, as it can hang too.
-+        if (watch->fd >= 0)
-+            inotify_add_watch(watch->fd, path.c_str(), kWatched);
-+        auto listing = std::make_shared<Listing>(list(path, sort, *cancelled));
++        auto listing = std::make_shared<Listing>();
++        listing->sort = sort;
++        try {
++            watchAndList(path, *watch, *cancelled, *listing);
++        } catch (const std::exception &) {
++            // Such as one too much for the memory: as if it was not there.
++        }
 +        const auto duration = std::chrono::steady_clock::now() - start;
 +        loop.post([this, alive, listing, duration] {
 +            if (!alive.expired())
@@ -1918,7 +2217,32 @@ index 0000000..6a2b773
 +        });
 +    });
 +    if (!m_reading)
-+        m_retry.start(m_retryDelay);
++        m_retry.start(kRetry);
++}
++
++// On a folder thread. Watched before it is read, so no change goes unseen, and
++// here, as that can hang too.
++void StackContents::watchAndList(const std::string &path, Watch &watch, const std::atomic<bool> &cancelled,
++                                 Listing &listing)
++{
++    if (watch.fd < 0) {
++        listing = list(path, listing.sort, cancelled);
++        return;
++    }
++    if (watch.parent >= 0)
++        inotify_rm_watch(watch.fd, std::exchange(watch.parent, -1));
++    inotify_add_watch(watch.fd, path.c_str(), kWatched);
++    listing = list(path, listing.sort, cancelled);
++    if (listing.state == State::Ready)
++        return;
++    std::filesystem::path parent = path;
++    while (watch.parent < 0 && parent.has_relative_path()) {
++        parent = parent.parent_path();
++        watch.parent = inotify_add_watch(watch.fd, parent.c_str(), kParentWatched);
++    }
++    // Come back in between.
++    if (access(path.c_str(), R_OK | X_OK) == 0)
++        listing = list(path, listing.sort, cancelled);
 +}
 +
 +void StackContents::take(Listing listing, std::chrono::nanoseconds duration)
@@ -1929,13 +2253,6 @@ index 0000000..6a2b773
 +        m_again = false;
 +        refresh();
 +        return;
-+    }
-+    // Back once its volume is.
-+    if (listing.state == State::Ready) {
-+        m_retryDelay = kRetry;
-+    } else {
-+        m_retry.start(m_retryDelay);
-+        m_retryDelay = std::min(m_retryDelay * 2, kRetryLimit);
 +    }
 +    const bool different = listing.state != m_state || listing.items != m_items;
 +    m_state = listing.state;
@@ -1976,6 +2293,7 @@ index 0000000..6a2b773
 +        loadThumbnails();
 +    };
 +    m_loadingThumbnails = runOnFolderThread(
++            m_path,
 +            [deliver, paths, alive = std::weak_ptr<bool>(m_alive), loop = base::EventLoop::current()->handle()] {
 +                auto images = std::make_shared<std::vector<ui::Image>>();
 +                for (const std::string &path : paths)
@@ -1990,10 +2308,10 @@ index 0000000..6a2b773
 +} // namespace cutefish::shell
 diff --git a/src/shell/dock/stack_contents.h b/src/shell/dock/stack_contents.h
 new file mode 100644
-index 0000000..cc2e23e
+index 0000000..0f56744
 --- /dev/null
 +++ b/src/shell/dock/stack_contents.h
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,123 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2003,6 +2321,7 @@ index 0000000..cc2e23e
 +
 +#include <atomic>
 +#include <chrono>
++#include <cstdint>
 +#include <deque>
 +#include <functional>
 +#include <memory>
@@ -2012,6 +2331,7 @@ index 0000000..cc2e23e
 +
 +#include "base/signal.h"
 +#include "base/timer.h"
++#include "shell/common/folder_threads.h"
 +#include "ui/image.h"
 +
 +namespace cutefish::shell {
@@ -2031,16 +2351,11 @@ index 0000000..cc2e23e
 +    // For an icon theme without the type's own.
 +    std::string genericIconName;
 +    bool folder = false;
++    // In nanoseconds; another one makes the thumbnail anew.
++    int64_t modified = 0;
 +
 +    bool operator==(const StackItem &) const = default;
 +};
-+
-+// Runs work that looks into folders on a thread of its own: one on a dead
-+// network mount never returns, and must keep neither the compositor, nor other
-+// folders, nor the end of the session waiting. False when too many hang.
-+bool runOnFolderThread(std::function<void()> work);
-+// Waits for them a moment only.
-+void waitForFolderThreads(std::chrono::milliseconds limit = std::chrono::milliseconds(200));
 +
 +// What a folder shows in the dock, kept up to date.
 +class StackContents
@@ -2071,7 +2386,8 @@ index 0000000..cc2e23e
 +    void setSort(StackSort sort);
 +    State state() const { return m_state; }
 +    const std::vector<StackItem> &items() const { return m_items; }
-+    // Changes on a network mount are only seen this way.
++    // Changes on a network mount are only seen this way, and one that comes
++    // and goes by itself is not woken in between.
 +    void refresh();
 +
 +    // The picture the thumbnail cache has of the file; `done` is not called
@@ -2087,8 +2403,11 @@ index 0000000..cc2e23e
 +    struct Watch;
 +    using ThumbnailRequest = std::pair<std::string, std::function<void(const ui::Image &)>>;
 +
++    static void watchAndList(const std::string &path, Watch &watch, const std::atomic<bool> &cancelled,
++                             Listing &listing);
 +    void take(Listing listing, std::chrono::nanoseconds duration);
 +    void folderTouched();
++    void mountsChanged();
 +    void loadThumbnails();
 +
 +    std::string m_path;
@@ -2101,9 +2420,12 @@ index 0000000..cc2e23e
 +    // Shared with the thread that reads, which adds the folder to it.
 +    std::shared_ptr<Watch> m_watch;
 +    int m_watchId = 0;
++    Mount m_mount;
++    int m_mountsFd = -1;
++    int m_mountsWatch = 0;
 +    base::Timer m_settle;
++    // For a free thread.
 +    base::Timer m_retry;
-+    std::chrono::milliseconds m_retryDelay;
 +    std::chrono::nanoseconds m_readTime {0};
 +    std::deque<ThumbnailRequest> m_thumbnails;
 +    bool m_loadingThumbnails = false;
@@ -3139,10 +3461,10 @@ index 17de926..020c780 100644
  cutefish_add_shell_test(clipboard_history_test cutefish-shell-clipboard)
 diff --git a/tests/shell/dock_stacks_test.cpp b/tests/shell/dock_stacks_test.cpp
 new file mode 100644
-index 0000000..0fcd7a5
+index 0000000..e5f433f
 --- /dev/null
 +++ b/tests/shell/dock_stacks_test.cpp
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,521 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -3168,9 +3490,11 @@ index 0000000..0fcd7a5
 +#include "shell/common/app_launcher.h"
 +#include "shell/common/cached_thumbnail.h"
 +#include "shell/common/file_thread.h"
++#include "shell/common/folder_threads.h"
 +#include "shell/dock/dock_stacks.h"
 +#include "shell_test_util.h"
 +#include "temporary_directory.h"
++#include "ui/icon.h"
 +
 +using namespace cutefish;
 +namespace dbus = base::dbus;
@@ -3214,6 +3538,25 @@ index 0000000..0fcd7a5
 +    dbus::Object standard;
 +    dbus::Object runtime;
 +    std::vector<std::string> calls;
++};
++
++// Takes the threads of a volume until it goes, as a dead mount would.
++class BusyVolume
++{
++public:
++    explicit BusyVolume(const std::string &path)
++    {
++        for (int i = 0; i < 4; ++i) {
++            shell::runOnFolderThread(path, [busy = m_busy] {
++                while (*busy)
++                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
++            });
++        }
++    }
++    ~BusyVolume() { *m_busy = false; }
++
++private:
++    std::shared_ptr<std::atomic<bool>> m_busy = std::make_shared<std::atomic<bool>>(true);
 +};
 +
 +class DockStacksTest : public testing::Test
@@ -3337,6 +3680,100 @@ index 0000000..0fcd7a5
 +    EXPECT_EQ("tool-icon", listing.items[1].iconName);
 +}
 +
++// Anybody can put a launcher where downloads go.
++TEST_F(DockStacksTest, ALauncherCannotNameAnyPictureAndABundleIsAFolder)
++{
++    const std::string loop = folder + "/loop";
++    ASSERT_EQ(0, symlink("loop", loop.c_str()));
++    const std::string longName(5000, 'x');
++    int number = 0;
++    for (const std::string &icon : {std::string("/root/x"), loop, folder + "/loop/x.png", longName, '/' + longName}) {
++        EXPECT_EQ("", ui::themeIconPath(icon));
++        write(std::to_string(++number) + ".desktop",
++              "[Desktop Entry]\nType=Application\nName=Tool\nIcon=" + icon + "\nExec=true\n");
++    }
++    std::filesystem::create_directories(folder + "/Tool.app/Contents");
++    ASSERT_EQ(0, mkfifo((folder + "/Tool.app/Contents/Info.plist").c_str(), 0600));
++    const std::atomic<bool> cancelled = false;
++    int launchers = 0;
++    for (const shell::StackItem &item : StackContents::list(folder, StackSort::Name, cancelled).items) {
++        if (item.path.ends_with(".desktop")) {
++            ++launchers;
++            EXPECT_EQ("Tool", item.name);
++            EXPECT_EQ("application-x-desktop", item.iconName);
++        } else if (item.path.ends_with(".app")) {
++            EXPECT_TRUE(item.folder);
++            EXPECT_EQ("Tool.app", item.name);
++            EXPECT_EQ("folder", item.iconName);
++        }
++    }
++    EXPECT_EQ(5, launchers);
++}
++
++TEST_F(DockStacksTest, ANameIsOneShortLine)
++{
++    write("a.desktop", "[Desktop Entry]\nType=Application\nName=In\tvoice \u202Efdp.exe\x1b\nExec=true\n");
++    write("b.desktop", "[Desktop Entry]\nType=Application\nName=" + std::string(100000, 'b') + "\nExec=true\n");
++    write("c\nd.txt");
++    const Names shown = list(StackSort::Name);
++    ASSERT_EQ(3u, shown.size());
++    EXPECT_EQ(std::string(255, 'b'), shown[0]);
++    EXPECT_EQ("cd.txt", shown[1]);
++    EXPECT_EQ("Invoice fdp.exe", shown[2]);
++}
++
++TEST_F(DockStacksTest, AFileChangedInPlaceIsAnotherOne)
++{
++    write("a.txt", "x", 1000);
++    StackContents contents(folder, StackSort::Name);
++    ASSERT_TRUE(test::runUntil([&] { return contents.state() == StackContents::State::Ready; }));
++    const int64_t before = contents.items().front().modified;
++    int changes = 0;
++    const base::Subscription changed = contents.changed.connect([&] { ++changes; });
++    write("a.txt", "y", 2000);
++    EXPECT_TRUE(test::runUntil([&] { return changes > 0; }));
++    EXPECT_NE(before, contents.items().front().modified);
++}
++
++TEST_F(DockStacksTest, TheVolumeOfAFolderIsKnownWithoutAskingIt)
++{
++    std::filesystem::create_directory_symlink("/net/share/deep", folder + "/link");
++    directory.write("mounts", "20 1 8:1 / / rw - ext4 /dev/sda1 rw\n"
++                              "21 20 8:2 / /media/My\\040Disk rw shared:1 - ext4 /dev/sdb1 rw\n"
++                              "22 20 0:50 / /net/share rw shared:2 master:3 - nfs4 server:/ rw\n"
++                              "damaged\n");
++    const auto point = [this](const std::string &path) {
++        return shell::mountOf(path, directory.filePath("mounts")).point;
++    };
++    EXPECT_EQ("/", point(folder));
++    EXPECT_EQ("/", point("/media/gone"));
++    EXPECT_EQ("/media/My Disk", point("/media/My Disk/a/b"));
++    EXPECT_EQ("/", point("/media/My Disk/../x"));
++    EXPECT_EQ("/net/share", point("/net/share/a/../b"));
++    EXPECT_EQ("/net/share", point(folder + "/link/file"));
++    EXPECT_EQ("nfs4", shell::mountOf("/net/share", directory.filePath("mounts")).type);
++}
++
++TEST_F(DockStacksTest, OnlyTheLastOfTheClicksThatWaitedOpens)
++{
++    dbus::Connection *bus = dbus::Connection::session(core::mainLoop());
++    FakeServices services(bus);
++    start("[Dock]\nStacks=\n", bus);
++    for (const char *name : {"one", "two", "three"})
++        std::filesystem::create_directory(folder + '/' + name);
++    {
++        const BusyVolume busy(folder);
++        for (const char *name : {"one", "two", "three"})
++            stacks->openItem(folder + '/' + name);
++        test::runFor(std::chrono::milliseconds(50));
++        EXPECT_TRUE(services.calls.empty());
++    }
++    EXPECT_TRUE(test::runUntil([&] { return !services.calls.empty(); }));
++    shell::waitForFolderThreads(std::chrono::seconds(5));
++    test::processPendingEvents();
++    EXPECT_EQ((Names {"open " + folder + "/three"}), services.calls);
++}
++
 +TEST_F(DockStacksTest, AFolderIsFollowed)
 +{
 +    write("one.txt");
@@ -3435,8 +3872,9 @@ index 0000000..0fcd7a5
 +    EXPECT_EQ(0, stacks->count());
 +    EXPECT_TRUE(saved().empty());
 +
++    // The first session makes it after the dock has started.
 +    std::filesystem::create_directories(downloads);
-+    start();
++    ASSERT_TRUE(test::runUntil([this] { return stacks->count() > 0; }));
 +    ASSERT_EQ((Names {downloads}), paths());
 +    EXPECT_EQ(StackSort::DateAdded, stacks->at(0).sort);
 +    EXPECT_EQ(DockStack::View::Fan, stacks->at(0).view);
@@ -3445,9 +3883,14 @@ index 0000000..0fcd7a5
 +    EXPECT_EQ((Names {"added stack fan " + downloads}), saved());
 +    EXPECT_EQ("files", base::Settings(directory.filePath("shell.conf")).stringListValue("Dock/Pinned").front());
 +
++    start();
++    test::runFor(std::chrono::milliseconds(700));
++    EXPECT_EQ((Names {downloads}), paths());
++
 +    stacks->remove(downloads);
 +    saved();
 +    start();
++    test::runFor(std::chrono::milliseconds(700));
 +    EXPECT_EQ(0, stacks->count());
 +    std::filesystem::remove(downloads);
 +}
@@ -3544,7 +3987,7 @@ index 0000000..0fcd7a5
 +    EXPECT_TRUE(services.calls.empty());
 +}
 diff --git a/tests/shell/shell_components_test.cpp b/tests/shell/shell_components_test.cpp
-index a8672b7..ceea031 100644
+index c179878..ba20746 100644
 --- a/tests/shell/shell_components_test.cpp
 +++ b/tests/shell/shell_components_test.cpp
 @@ -4,6 +4,7 @@
@@ -3648,7 +4091,7 @@ index a8672b7..ceea031 100644
 +    EXPECT_EQ(shell::DockIcon::Kind::Stack, icon->kind());
 +    EXPECT_EQ("Folder", icon->toolTipText());
 +    EXPECT_GT(icon->restGeometry().x, dock->panelRect().x() + dock->divider().x());
-+    EXPECT_NEAR(icon->restGeometry().x + 70, dock->trashIcon()->restGeometry().x, 0.01);
++    EXPECT_NEAR(icon->restGeometry().x + shell::DockMetrics().pitch(), dock->trashIcon()->restGeometry().x, 0.01);
 +
 +    ASSERT_TRUE(test::runUntil([&] { return icon->pile().size() == 3; }));
 +    EXPECT_EQ("Alpha.txt", icon->pile().front().name);
@@ -3659,7 +4102,7 @@ index a8672b7..ceea031 100644
 +    dock->dock().stacks().remove(folder);
 +    EXPECT_TRUE(test::runUntil([&] {
 +        frame();
-+        return !dock->stackIcon(folder) && dock->panelRect().width() == width - 70;
++        return !dock->stackIcon(folder) && dock->panelRect().width() == width - shell::DockMetrics().pitch();
 +    }));
 +}
 +
