@@ -1,0 +1,3985 @@
+Input sources: several keyboard layouts, as on macOS
+
+Up to four layouts in one keymap. Control+Space goes to the previous input
+source, Control+Option+Space to the next one in the menu, and the fn key
+switches too. Holding the keys shows the list. The menu bar has an input menu,
+the text cursor a small badge, the lock and login screen a badge that switches
+with a click. The first layout with Latin letters is the one of the login
+screen. Command shortcuts keep their keys under layouts without Latin letters.
+
+The groups in one keymap and the first menu are by Balyaev-D-A, taken from
+https://github.com/cutefishos/cutefish-compositor/pull/245; the shortcuts under
+layouts without Latin letters by davidpovarsky, from
+https://github.com/cutefishos/cutefish-compositor/pull/277. Upstream has merged
+neither. Ours are on top of them.
+
+Made from the branch feat-input-sources of our fork. Only here: the entry of the
+settings page for the search (0105) and the test that Command+` and Command+<
+(0107) are the same keys with every input source.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1b8e693..c0cde1d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -446,6 +446,14 @@ target_link_libraries(cutefish-input PUBLIC cutefish-display cutefish-compositor
+     PkgConfig::Xkbcommon)
+ set_target_properties(cutefish-input PROPERTIES POSITION_INDEPENDENT_CODE ON)
+ 
++add_library(cutefish-input-sources STATIC
++    src/input/input_sources.cpp
++    src/input/input_sources.h
++)
++target_include_directories(cutefish-input-sources PUBLIC src)
++target_link_libraries(cutefish-input-sources PUBLIC cutefish-input cutefish-keyboard-settings)
++set_target_properties(cutefish-input-sources PROPERTIES POSITION_INDEPENDENT_CODE ON)
++
+ add_library(cutefish-wm STATIC
+     src/wm/types.cpp
+     src/wm/types.h
+@@ -675,7 +683,8 @@ add_library(cutefish-accelerators STATIC
+     src/accelerators/menu_shortcut.h
+ )
+ target_include_directories(cutefish-accelerators PUBLIC src)
+-target_link_libraries(cutefish-accelerators PUBLIC cutefish-wm cutefish-session cutefish-input-dbus PkgConfig::Xkbcommon)
++target_link_libraries(cutefish-accelerators PUBLIC cutefish-wm cutefish-session cutefish-input-dbus
++    cutefish-input-sources PkgConfig::Xkbcommon)
+ set_target_properties(cutefish-accelerators PROPERTIES POSITION_INDEPENDENT_CODE ON)
+ 
+ add_library(cutefish-wayland-shell STATIC
+@@ -901,7 +910,7 @@ target_include_directories(cutefish-auth PUBLIC src)
+ # The menu bar's items and backdrop rules come from the shell's libraries,
+ # defined further down.
+ find_package(CutefishClients REQUIRED COMPONENTS accounts)
+-target_link_libraries(cutefish-auth PUBLIC cutefish-session cutefish-toolkit-host
++target_link_libraries(cutefish-auth PUBLIC cutefish-session cutefish-toolkit-host cutefish-input-sources
+     cutefish-shell-bar-items cutefish-shell-wallpaper
+     PRIVATE cutefish-shell-clock-format PkgConfig::TitleText Cutefish::AccountsClient)
+ target_compile_definitions(cutefish-auth PRIVATE
+@@ -926,7 +935,7 @@ add_library(cutefish-shell STATIC
+     src/shell/shell_window.cpp src/shell/shell_window.h
+     src/shell/window_renderer.cpp src/shell/window_renderer.h)
+ target_include_directories(cutefish-shell PUBLIC src)
+-target_link_libraries(cutefish-shell PUBLIC cutefish-wm cutefish-input cutefish-display
++target_link_libraries(cutefish-shell PUBLIC cutefish-wm cutefish-input cutefish-input-sources cutefish-display
+     cutefish-decoration cutefish-toolkit-host cutefish-shell-common PRIVATE cutefish-wayland-shell)
+ target_compile_definitions(cutefish-shell PRIVATE
+     CUTEFISH_SHELL_DATA_DIR="${CMAKE_INSTALL_FULL_DATADIR}/cutefish-compositor/shell")
+diff --git a/README.md b/README.md
+index 3516150..9d5c5ed 100644
+--- a/README.md
++++ b/README.md
+@@ -24,6 +24,42 @@ sudo make install
+ 
+ Pass `-DBUILD_TESTING=ON` to build the tests.
+ 
++## Keyboard layouts
++
++The compositor reads `/etc/default/keyboard` at session startup. For example,
++to switch between English (US) and Russian with Alt+Shift, use
++
++```ini
++XKBLAYOUT="us,ru"
++XKBVARIANT=","
++XKBOPTIONS="grp:alt_shift_toggle"
++```
++
++Variants follow the order of the layouts, so `XKBVARIANT=",phonetic"` changes
++only the Russian one. Changes to the file take effect at the next login.
++
++Users choose their own layouts, up to four, on the Keyboard page in Cutefish
++Settings, which applies them at once through `org.cutefish.Keyboard1.setLayouts`.
++They replace the system's and are kept in `compositor.conf` as
++`Keyboard/layouts`; the single `Keyboard/layout` of earlier versions is read as
++well. Other XKB options than `grp:` ones are inherited. Calling `setLayout` with
++an empty string restores the system defaults.
++
++With two or more layouts
++
++- the menu bar shows the current one and a menu to choose another, unless
++  `setInputMenuShown` turned it off;
++- Control+Space goes back to the layout used before, further presses of Space
++  while Control is held go through all of them; Control+Alt+Space goes to the
++  next. Both can be changed like any other shortcut. With one layout the keys go
++  to the window;
++- the Fn or Globe key pressed by itself goes to the next, on keyboards that
++  report it, unless `setFunctionKeySwitches` turned it off;
++- `setLayoutPerWindow` lets every window keep the layout last used in it.
++
++The next session starts with the layout in use at the end of the last one. The
++login screen takes a single layout and gets the first with Latin letters.
++
+ ## Open-source references
+ 
+ Parts of the compositor were written with an open-source project as their
+diff --git a/po/cutefish-compositor.pot b/po/cutefish-compositor.pot
+index 012082c..02bf0d1 100644
+--- a/po/cutefish-compositor.pot
++++ b/po/cutefish-compositor.pot
+@@ -374,6 +374,10 @@ msgstr ""
+ msgid "Desktop"
+ msgstr ""
+ 
++#: src/shell/menubar/menu_bar_window.cpp
++msgid "Open Keyboard Settings…"
++msgstr ""
++
+ #: src/shell/menubar/menu_bar_window.cpp
+ msgid "Show Percentage"
+ msgstr ""
+diff --git a/po/de.po b/po/de.po
+index f5983ef..7b2bb21 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -370,6 +370,10 @@ msgstr "Andere ausblenden"
+ msgid "Desktop"
+ msgstr "Schreibtisch"
+ 
++#: src/shell/menubar/menu_bar_window.cpp
++msgid "Open Keyboard Settings…"
++msgstr "Tastatureinstellungen öffnen …"
++
+ #: src/shell/menubar/menu_bar_window.cpp
+ msgid "Show Percentage"
+ msgstr "Prozentsatz anzeigen"
+diff --git a/src/accelerators/accelerator_actions.cpp b/src/accelerators/accelerator_actions.cpp
+index 5e4adb2..eb7ab4b 100644
+--- a/src/accelerators/accelerator_actions.cpp
++++ b/src/accelerators/accelerator_actions.cpp
+@@ -15,7 +15,7 @@ namespace cutefish::accelerators {
+ 
+ namespace {
+ 
+-constexpr std::array<std::pair<AcceleratorAction, const char *>, 55> kActionNames = {{
++constexpr std::array<std::pair<AcceleratorAction, const char *>, 57> kActionNames = {{
+         {AcceleratorAction::ToggleAppList, "toggle-app-list"},
+         {AcceleratorAction::LockScreen, "lock-screen"},
+         {AcceleratorAction::CycleForwardMru, "cycle-forward-mru"},
+@@ -59,6 +59,8 @@ constexpr std::array<std::pair<AcceleratorAction, const char *>, 55> kActionName
+         {AcceleratorAction::ToggleClipboardHistory, "toggle-clipboard-history"},
+         {AcceleratorAction::ToggleSearch, "toggle-search"},
+         {AcceleratorAction::ForceQuit, "force-quit"},
++        {AcceleratorAction::SelectPreviousInputSource, "select-previous-input-source"},
++        {AcceleratorAction::SelectNextInputSource, "select-next-input-source"},
+         {AcceleratorAction::MediaPlayPause, "media-play-pause"},
+         {AcceleratorAction::MediaPause, "media-pause"},
+         {AcceleratorAction::MediaPrevious, "media-previous"},
+diff --git a/src/accelerators/accelerator_actions.h b/src/accelerators/accelerator_actions.h
+index 0ad83c3..4fa4e45 100644
+--- a/src/accelerators/accelerator_actions.h
++++ b/src/accelerators/accelerator_actions.h
+@@ -66,6 +66,9 @@ enum class AcceleratorAction : uint32_t {
+     ToggleSearch,
+     ForceQuit,
+ 
++    SelectPreviousInputSource,
++    SelectNextInputSource,
++
+     MediaPlayPause,
+     MediaPause,
+     MediaPrevious,
+diff --git a/src/accelerators/accelerator_commands.cpp b/src/accelerators/accelerator_commands.cpp
+index 7abde30..76c5b6e 100644
+--- a/src/accelerators/accelerator_commands.cpp
++++ b/src/accelerators/accelerator_commands.cpp
+@@ -13,6 +13,7 @@
+ 
+ #include "accelerators/accelerator_delegate.h"
+ #include "display/display_manager.h"
++#include "input/input_sources.h"
+ #include "session/screen_saver_service.h"
+ #include "session/session_controller.h"
+ #include "wm/activation.h"
+@@ -47,6 +48,11 @@ bool canCycleApplicationWindows(const CommandContext &context)
+     return context.windowCycle && context.windowCycle->canCycleApplicationWindows();
+ }
+ 
++bool canSwitchInputSource(const CommandContext &context)
++{
++    return context.inputSources && context.inputSources->canSwitch();
++}
++
+ bool canLock(const CommandContext &context)
+ {
+     return context.session && !context.session->isBlocked();
+@@ -271,6 +277,16 @@ void forceQuit(const CommandContext &context)
+     context.delegate->forceQuit();
+ }
+ 
++void selectPreviousInputSource(const CommandContext &context)
++{
++    context.inputSources->cyclePrevious();
++}
++
++void selectNextInputSource(const CommandContext &context)
++{
++    context.inputSources->cycleNext();
++}
++
+ void mediaPlayPause(const CommandContext &context)
+ {
+     context.delegate->mediaPlayPause();
+diff --git a/src/accelerators/accelerator_commands.h b/src/accelerators/accelerator_commands.h
+index 9723a85..c2616b4 100644
+--- a/src/accelerators/accelerator_commands.h
++++ b/src/accelerators/accelerator_commands.h
+@@ -10,6 +10,10 @@
+ 
+ #include "accelerators/accelerator_actions.h"
+ 
++namespace cutefish::input {
++class InputSources;
++} // namespace cutefish::input
++
+ namespace cutefish::session {
+ class ScreenSaverService;
+ class SessionController;
+@@ -31,6 +35,8 @@ struct CommandContext {
+     session::SessionController *session = nullptr;
+     session::ScreenSaverService *screenSaver = nullptr;
+     AcceleratorDelegate *delegate = nullptr;
++    // Null where there is no keyboard to switch.
++    input::InputSources *inputSources = nullptr;
+ };
+ 
+ namespace commands {
+@@ -41,6 +47,7 @@ wm::Window *targetWindow(const CommandContext &context);
+ bool canCycleMru(const CommandContext &context);
+ bool canCycleApplicationWindows(const CommandContext &context);
+ bool canLock(const CommandContext &context);
++bool canSwitchInputSource(const CommandContext &context);
+ bool canWindowSnap(const CommandContext &context);
+ bool canMoveActiveWindowBetweenDisplays(const CommandContext &context);
+ bool canCloseWindow(const CommandContext &context);
+@@ -78,6 +85,8 @@ void stopScreenRecording(const CommandContext &context);
+ void toggleClipboardHistory(const CommandContext &context);
+ void toggleSearch(const CommandContext &context);
+ void forceQuit(const CommandContext &context);
++void selectPreviousInputSource(const CommandContext &context);
++void selectNextInputSource(const CommandContext &context);
+ void mediaPlayPause(const CommandContext &context);
+ void mediaPause(const CommandContext &context);
+ void mediaPrevious(const CommandContext &context);
+diff --git a/src/accelerators/accelerator_controller.cpp b/src/accelerators/accelerator_controller.cpp
+index 3047625..74c0b97 100644
+--- a/src/accelerators/accelerator_controller.cpp
++++ b/src/accelerators/accelerator_controller.cpp
+@@ -160,6 +160,9 @@ bool AcceleratorController::canPerformAction(AcceleratorAction action,
+         return commands::canCycleApplicationWindows(m_context);
+     case AcceleratorAction::LockScreen:
+         return commands::canLock(m_context);
++    case AcceleratorAction::SelectPreviousInputSource:
++    case AcceleratorAction::SelectNextInputSource:
++        return commands::canSwitchInputSource(m_context);
+     case AcceleratorAction::MoveActiveWindowBetweenDisplays:
+         return commands::canMoveActiveWindowBetweenDisplays(m_context);
+     case AcceleratorAction::ToggleAppList:
+@@ -339,6 +342,12 @@ void AcceleratorController::performAction(AcceleratorAction action, const Accele
+     case AcceleratorAction::ForceQuit:
+         commands::forceQuit(m_context);
+         break;
++    case AcceleratorAction::SelectPreviousInputSource:
++        commands::selectPreviousInputSource(m_context);
++        break;
++    case AcceleratorAction::SelectNextInputSource:
++        commands::selectNextInputSource(m_context);
++        break;
+     case AcceleratorAction::MediaPlayPause:
+         commands::mediaPlayPause(m_context);
+         break;
+diff --git a/src/accelerators/accelerator_filter.cpp b/src/accelerators/accelerator_filter.cpp
+index 891fab8..8ffda7f 100644
+--- a/src/accelerators/accelerator_filter.cpp
++++ b/src/accelerators/accelerator_filter.cpp
+@@ -9,11 +9,14 @@
+ #include "accelerators/accelerator_filter.h"
+ 
+ #include <string>
++#include <utility>
+ 
++#include <linux/input-event-codes.h>
+ #include <xkbcommon/xkbcommon.h>
+ 
+ #include "accelerators/accelerator_controller.h"
+ #include "core/logging.h"
++#include "input/input_sources.h"
+ #include "input/seat.h"
+ #include "input/xkb_tracker.h"
+ #include "wm/activation.h"
+@@ -48,15 +51,30 @@ bool isSystemKey(xkb_keysym_t keysym)
+     }
+ }
+ 
++// Held longer, the Fn key was meant for a key that then was not pressed.
++constexpr std::chrono::milliseconds kFunctionKeyTap {500};
++
+ } // namespace
+ 
+ bool usesPositionalShortcuts(const input::XkbTracker &xkb)
+ {
+     // No layout set means xkbcommon's default, which is us.
+-    const std::string &layout = xkb.layoutName();
++    const auto layout = xkb.activeLayout();
+     return !layout.empty() && layout.rfind("us", 0) != 0;
+ }
+ 
++uint32_t shortcutKeysym(const input::XkbTracker &xkb, uint32_t evdevCode, uint32_t modifiers)
++{
++    const uint32_t keysym = xkb.baseKeysym(evdevCode);
++    // Without a modifier the key types, and AltGr types as well.
++    if (!(modifiers & (ControlDown | AltDown | MetaDown)) || (modifiers & AltGrDown))
++        return keysym;
++    // The function keys, the keypad and the like are the same everywhere.
++    if ((keysym >= XKB_KEY_BackSpace && keysym <= XKB_KEY_Delete) || xkb_keysym_to_utf32(keysym) <= ' ')
++        return keysym;
++    return xkb.latinKeysym(evdevCode);
++}
++
+ AcceleratorFilter::AcceleratorFilter(AcceleratorController *controller,
+                                      const input::XkbTracker *xkb,
+                                      wm::WindowManager *windowManager,
+@@ -92,6 +110,12 @@ Accelerator AcceleratorFilter::acceleratorForKey(uint32_t evdevCode, bool presse
+                                : Accelerator::KeyState::Released);
+ }
+ 
++Accelerator AcceleratorFilter::shortcutFor(const Accelerator &accelerator) const
++{
++    return Accelerator(shortcutKeysym(*m_xkb, accelerator.evdevCode(), accelerator.modifiers()),
++                       accelerator.evdevCode(), accelerator.modifiers(), accelerator.keyState());
++}
++
+ void AcceleratorFilter::setKeyRepeatSettings(const input::KeyRepeatSettings &settings)
+ {
+     m_repeatSettings = settings;
+@@ -99,6 +123,41 @@ void AcceleratorFilter::setKeyRepeatSettings(const input::KeyRepeatSettings &set
+         stopRepeat();
+ }
+ 
++void AcceleratorFilter::trackFunctionKey(input::Timestamp timestamp, uint32_t evdevCode, bool pressed)
++{
++    if (evdevCode != KEY_FN) {
++        if (pressed)
++            m_functionKeyDown.reset();
++        return;
++    }
++    if (pressed) {
++        m_functionKeyDown = timestamp;
++        return;
++    }
++    const auto down = std::exchange(m_functionKeyDown, std::nullopt);
++    input::Seat *seat = m_windowManager ? m_windowManager->seat() : nullptr;
++    if (down && timestamp - *down < kFunctionKeyTap && m_inputSources
++        && !(seat && seat->shortcutsInhibition()->isActive()))
++        m_inputSources->functionKeyPressed();
++}
++
++bool AcceleratorFilter::switchesInputSource(const Accelerator &accelerator) const
++{
++    return m_controller->doesAcceleratorMatchAction(accelerator, AcceleratorAction::SelectPreviousInputSource)
++            || m_controller->doesAcceleratorMatchAction(accelerator, AcceleratorAction::SelectNextInputSource);
++}
++
++// The cycle lasts as long as any modifier of the shortcut that began it.
++void AcceleratorFilter::trackInputSourceCycle(const Accelerator &accelerator)
++{
++    if (!m_inputSources || !m_inputSources->isCycling())
++        return;
++    if (switchesInputSource(accelerator))
++        m_sourceModifiers = accelerator.modifiers();
++    if (!(accelerator.modifiers() & m_sourceModifiers))
++        m_inputSources->endCycle();
++}
++
+ void AcceleratorFilter::startRepeat(const Accelerator &accelerator)
+ {
+     if (!m_repeatSettings.enabled || !m_controller->isRepeatable(accelerator))
+@@ -130,6 +189,7 @@ bool AcceleratorFilter::onPointerButton(input::Timestamp timestamp, const base::
+                                         uint32_t evdevButton, bool pressed)
+ {
+     m_controller->launchpadStateMachine()->onPointerButton(pressed);
++    m_functionKeyDown.reset();
+     if (pressed && m_windowCycle && m_windowCycle->onPointerButtonPressed(location))
+         return true;
+     return m_next && m_next->onPointerButton(timestamp, location, evdevButton, pressed);
+@@ -171,19 +231,23 @@ void AcceleratorFilter::onTouchCancel(input::Timestamp timestamp)
+ 
+ bool AcceleratorFilter::onKey(input::Timestamp timestamp, uint32_t evdevCode, bool pressed)
+ {
+-    const Accelerator accelerator = acceleratorForKey(evdevCode, pressed);
++    trackFunctionKey(timestamp, evdevCode, pressed);
++    // The history and the shell get the key as it was typed.
++    const Accelerator typed = acceleratorForKey(evdevCode, pressed);
++    const Accelerator accelerator = shortcutFor(typed);
+ 
+     // A key going down ends the repeat, as it does for the seat's.
+     if (pressed || evdevCode == m_repeatAccelerator.evdevCode())
+         stopRepeat();
+ 
+     // Recorded first, so the history sees the key whatever happens to it afterwards.
+-    m_controller->history()->storeCurrentAccelerator(accelerator);
++    m_controller->history()->storeCurrentAccelerator(typed);
+     if (pressed && onKeyPressed)
+-        onKeyPressed(accelerator);
++        onKeyPressed(typed);
+     else if (!pressed && onKeyReleased)
+-        onKeyReleased(accelerator);
++        onKeyReleased(typed);
+     m_controller->launchpadStateMachine()->onKey(accelerator.keysym(), pressed);
++    trackInputSourceCycle(accelerator);
+ 
+     // The way out of a window holding the pointer or the shortcuts; checked
+     // before an inhibitor could hand the key to it.
+@@ -208,6 +272,7 @@ bool AcceleratorFilter::onKey(input::Timestamp timestamp, uint32_t evdevCode, bo
+     }
+ 
+     if (processAccelerator(accelerator)) {
++        trackInputSourceCycle(accelerator);
+         if (m_windowCycle && m_windowCycle->isCycling())
+             m_cycleModifiers = accelerator.modifiers() & ~ShiftDown;
+         if (pressed)
+@@ -217,11 +282,18 @@ bool AcceleratorFilter::onKey(input::Timestamp timestamp, uint32_t evdevCode, bo
+     return m_next && m_next->onKey(timestamp, evdevCode, pressed);
+ }
+ 
+-bool AcceleratorFilter::onSecureKey(input::Timestamp, uint32_t evdevCode, bool pressed)
++bool AcceleratorFilter::onSecureKey(input::Timestamp timestamp, uint32_t evdevCode, bool pressed)
+ {
+-    const Accelerator accelerator = acceleratorForKey(evdevCode, pressed);
++    trackFunctionKey(timestamp, evdevCode, pressed);
++    const Accelerator accelerator = shortcutFor(acceleratorForKey(evdevCode, pressed));
++    trackInputSourceCycle(accelerator);
+     if (pressed || evdevCode == m_repeatAccelerator.evdevCode())
+         stopRepeat();
++    // A password may need another layout than the one the screen was locked with.
++    if (pressed && switchesInputSource(accelerator) && m_controller->process(accelerator)) {
++        trackInputSourceCycle(accelerator);
++        return true;
++    }
+     if (!isSystemKey(accelerator.keysym()))
+         return false;
+     m_controller->process(accelerator);
+diff --git a/src/accelerators/accelerator_filter.h b/src/accelerators/accelerator_filter.h
+index 8dd6350..873534b 100644
+--- a/src/accelerators/accelerator_filter.h
++++ b/src/accelerators/accelerator_filter.h
+@@ -10,6 +10,7 @@
+ #define CUTEFISH_ACCELERATORS_ACCELERATOR_FILTER_H_
+ 
+ #include <functional>
++#include <optional>
+ 
+ #include "accelerators/accelerator.h"
+ #include "base/geometry.h"
+@@ -18,6 +19,7 @@
+ #include "input/types.h"
+ 
+ namespace cutefish::input {
++class InputSources;
+ class XkbTracker;
+ }
+ 
+@@ -33,6 +35,11 @@ class AcceleratorController;
+ // Every layout but the US ones pins punctuation shortcuts by position.
+ bool usesPositionalShortcuts(const input::XkbTracker &xkb);
+ 
++// What the key means in a shortcut held with the modifiers: its base keysym,
++// or the one a US layout has there when the active layout types no Latin
++// letters, so Meta+L stays Meta+L under Hebrew or Russian.
++uint32_t shortcutKeysym(const input::XkbTracker &xkb, uint32_t evdevCode, uint32_t modifiers);
++
+ class AcceleratorFilter : public input::EventSink
+ {
+ 
+@@ -45,6 +52,8 @@ public:
+ 
+     // Under the current xkb state, which the seat has already advanced for this key.
+     Accelerator acceleratorForKey(uint32_t evdevCode, bool pressed) const;
++    // The same key with the keysym the shortcuts are looked up by.
++    Accelerator shortcutFor(const Accelerator &accelerator) const;
+ 
+     // Told of every key going down or up, whatever becomes of it.
+     std::function<void(const Accelerator &)> onKeyPressed;
+@@ -54,6 +63,10 @@ public:
+     // again at the keyboard's own rate, the way the seat repeats for clients.
+     void setKeyRepeatSettings(const input::KeyRepeatSettings &settings);
+ 
++    // Told when the keys that switch the keyboard layout are let go, and of the
++    // Fn or Globe key pressed by itself. Must outlive the filter; null for none.
++    void setInputSources(input::InputSources *sources) { m_inputSources = sources; }
++
+     bool onPointerMotion(input::Timestamp timestamp, const base::PointF &location) override;
+     bool onPointerButton(input::Timestamp timestamp, const base::PointF &location,
+                          uint32_t evdevButton, bool pressed) override;
+@@ -73,6 +86,10 @@ private:
+     bool shouldProcessAcceleratorNow(const Accelerator &accelerator) const;
+     bool canConsumeSystemKeys() const;
+ 
++    void trackFunctionKey(input::Timestamp timestamp, uint32_t evdevCode, bool pressed);
++    bool switchesInputSource(const Accelerator &accelerator) const;
++    void trackInputSourceCycle(const Accelerator &accelerator);
++
+     void startRepeat(const Accelerator &accelerator);
+     void stopRepeat();
+     void onRepeat();
+@@ -84,6 +101,11 @@ private:
+     wm::WindowManager *m_windowManager = nullptr;
+     wm::WindowCycleController *m_windowCycle = nullptr;
+     input::EventSink *m_next = nullptr;
++    input::InputSources *m_inputSources = nullptr;
++    // What the accelerator that switched the input source held.
++    uint32_t m_sourceModifiers = 0;
++    // When the Fn key went down, while nothing else was pressed since.
++    std::optional<input::Timestamp> m_functionKeyDown;
+ 
+     input::KeyRepeatSettings m_repeatSettings;
+     base::Timer m_repeatTimer;
+diff --git a/src/accelerators/accelerator_service.cpp b/src/accelerators/accelerator_service.cpp
+index 7b0d0e9..70c4cfd 100644
+--- a/src/accelerators/accelerator_service.cpp
++++ b/src/accelerators/accelerator_service.cpp
+@@ -13,6 +13,7 @@
+ #include <xkbcommon/xkbcommon.h>
+ 
+ #include "accelerators/accelerator_controller.h"
++#include "accelerators/accelerator_filter.h"
+ #include "core/logging.h"
+ #include "input/dbus_export.h"
+ #include "input/xkb_tracker.h"
+@@ -188,8 +189,8 @@ std::string AcceleratorService::accelerators()
+ Accelerator AcceleratorService::resolve(uint32_t keycode, uint32_t keysym, uint32_t modifiers) const
+ {
+     // The compositor's keymap is what the client typed against, so the evdev
+-    // code gives the same base keysym the filter will see.
+-    uint32_t resolved = keycode != 0 && m_xkb ? m_xkb->baseKeysym(keycode) : 0;
++    // code gives the same keysym the filter will look the shortcut up by.
++    uint32_t resolved = keycode != 0 && m_xkb ? shortcutKeysym(*m_xkb, keycode, modifiers) : 0;
+     if (resolved == 0)
+         resolved = xkb_keysym_to_lower(keysym);
+     // On a positional layout a punctuation key is stored as the US key at its
+diff --git a/src/accelerators/accelerator_table.h b/src/accelerators/accelerator_table.h
+index 03e6c7a..f532c39 100644
+--- a/src/accelerators/accelerator_table.h
++++ b/src/accelerators/accelerator_table.h
+@@ -81,6 +81,10 @@ inline constexpr auto kAcceleratorData = std::to_array<AcceleratorData>({
+         {true, XKB_KEY_v, MetaDown, AcceleratorAction::ToggleClipboardHistory},
+         {true, XKB_KEY_space, MetaDown, AcceleratorAction::ToggleSearch},
+ 
++        // Only with more than one keyboard layout; the window gets them otherwise.
++        {true, XKB_KEY_space, ControlDown, AcceleratorAction::SelectPreviousInputSource},
++        {true, XKB_KEY_space, ControlDown | AltDown, AcceleratorAction::SelectNextInputSource},
++
+         {true, XKB_KEY_XF86AudioPlay, NoModifier, AcceleratorAction::MediaPlayPause},
+         {true, XKB_KEY_XF86AudioPause, NoModifier, AcceleratorAction::MediaPause},
+         {true, XKB_KEY_XF86AudioPrev, NoModifier, AcceleratorAction::MediaPrevious},
+@@ -162,6 +166,10 @@ inline constexpr auto kCommandAcceleratorData = std::to_array<AcceleratorData>({
+         {true, XKB_KEY_v, ControlDown | MetaDown, AcceleratorAction::ToggleClipboardHistory},
+         {true, XKB_KEY_space, MetaDown, AcceleratorAction::ToggleSearch},
+ 
++        // Only with more than one keyboard layout; the window gets them otherwise.
++        {true, XKB_KEY_space, ControlDown, AcceleratorAction::SelectPreviousInputSource},
++        {true, XKB_KEY_space, ControlDown | AltDown, AcceleratorAction::SelectNextInputSource},
++
+         {true, XKB_KEY_XF86AudioPlay, NoModifier, AcceleratorAction::MediaPlayPause},
+         {true, XKB_KEY_XF86AudioPause, NoModifier, AcceleratorAction::MediaPause},
+         {true, XKB_KEY_XF86AudioPrev, NoModifier, AcceleratorAction::MediaPrevious},
+@@ -178,14 +186,16 @@ inline constexpr auto kCommandAcceleratorData = std::to_array<AcceleratorData>({
+         {true, XKB_KEY_XF86KbdBrightnessUp, NoModifier, AcceleratorAction::KeyboardBrightnessUp},
+ });
+ 
+-// Switching applications always switches, over a fullscreen game too, and
+-// the overview comes up over one.
++// Switching applications or keyboard layouts always switches, over a
++// fullscreen game too, and the overview comes up over one.
+ inline constexpr std::array kPreferredActions = {
+         AcceleratorAction::CycleBackwardMru,
+         AcceleratorAction::CycleForwardMru,
+         AcceleratorAction::CycleApplicationWindowsForward,
+         AcceleratorAction::CycleApplicationWindowsBackward,
+         AcceleratorAction::ToggleOverview,
++        AcceleratorAction::SelectPreviousInputSource,
++        AcceleratorAction::SelectNextInputSource,
+ };
+ 
+ inline constexpr std::array kReservedActions = {
+@@ -207,6 +217,9 @@ inline constexpr std::array kActionsAllowedAtLockScreen = {
+         AcceleratorAction::VolumeDown,
+         AcceleratorAction::VolumeMuteToggle,
+         AcceleratorAction::VolumeUp,
++
++        AcceleratorAction::SelectPreviousInputSource,
++        AcceleratorAction::SelectNextInputSource,
+ };
+ 
+ inline constexpr std::array kRepeatableActions = {
+diff --git a/src/auth/auth_status.cpp b/src/auth/auth_status.cpp
+index a0a82ff..4eaa268 100644
+--- a/src/auth/auth_status.cpp
++++ b/src/auth/auth_status.cpp
+@@ -10,6 +10,7 @@
+ #include "cutefish/powerprofiles/power_profiles.h"
+ #include "cutefish/upower/battery_status.h"
+ #include "shell/menubar/battery.h"
++#include "shell/menubar/input_source_badge.h"
+ #include "shell/menubar/status_icon.h"
+ #include "shell/menubar/wireless_status.h"
+ 
+@@ -26,6 +27,9 @@ constexpr double kInset = shell::BarContext::kHighlightGap / 2;
+ AuthStatus::AuthStatus(bool login)
+ {
+     setName("auth-status");
++    m_inputSource = addChild<shell::InputSourceItem>(this);
++    m_inputSource->setName("input-source");
++    m_inputSource->setVisible(false);
+     m_network = addChild<shell::StatusIcon>(this);
+     m_network->setName("network");
+     m_battery = addChild<shell::StatusIcon>(this);
+@@ -61,10 +65,18 @@ void AuthStatus::setLightContents(bool light)
+     if (light == m_lightContents)
+         return;
+     m_lightContents = light;
++    m_inputSource->updateLook();
+     m_network->updateLook();
+     m_battery->updateLook();
+ }
+ 
++void AuthStatus::setInputSource(const std::string &label)
++{
++    m_inputSource->setVisible(!label.empty());
++    m_inputSource->setText(label);
++    requestLayout();
++}
++
+ void AuthStatus::updateBattery()
+ {
+     m_battery->showBattery(*m_batteryStatus, true, m_powerProfiles->activeProfile() == "power-saver");
+@@ -77,34 +89,36 @@ void AuthStatus::updateNetwork()
+     requestLayout();
+ }
+ 
+-std::vector<shell::StatusIcon *> AuthStatus::shownIcons() const
++std::vector<AuthStatus::Shown> AuthStatus::shownItems() const
+ {
+-    std::vector<shell::StatusIcon *> icons;
++    std::vector<Shown> items;
+     for (shell::StatusIcon *icon : {m_battery, m_network}) {
+         if (icon->isVisible())
+-            icons.push_back(icon);
++            items.push_back({icon, icon->preferredWidth()});
+     }
+-    return icons;
++    if (m_inputSource->isVisible())
++        items.push_back({m_inputSource, m_inputSource->preferredWidth()});
++    return items;
+ }
+ 
+ double AuthStatus::preferredWidth() const
+ {
+-    const std::vector<shell::StatusIcon *> icons = shownIcons();
++    const std::vector<Shown> items = shownItems();
+     double width = 0;
+-    for (const shell::StatusIcon *icon : icons)
+-        width += icon->preferredWidth();
+-    return icons.empty() ? 0 : width + kLastRightInset - kInset;
++    for (const Shown &shown : items)
++        width += shown.width;
++    return items.empty() ? 0 : width + kLastRightInset - kInset;
+ }
+ 
+ void AuthStatus::layout()
+ {
+     double right = localRect().width;
+     bool last = true;
+-    for (shell::StatusIcon *icon : shownIcons()) {
+-        icon->setInsets(kInset, last ? kLastRightInset : kInset);
+-        const double width = icon->preferredWidth() + (last ? kLastRightInset - kInset : 0);
++    for (const Shown &shown : shownItems()) {
++        shown.item->setInsets(kInset, last ? kLastRightInset : kInset);
++        const double width = shown.width + (last ? kLastRightInset - kInset : 0);
+         right -= width;
+-        icon->setGeometry({right, 0, width, localRect().height});
++        shown.item->setGeometry({right, 0, width, localRect().height});
+         last = false;
+     }
+ }
+diff --git a/src/auth/auth_status.h b/src/auth/auth_status.h
+index a57136e..2e78341 100644
+--- a/src/auth/auth_status.h
++++ b/src/auth/auth_status.h
+@@ -6,6 +6,7 @@
+ #define CUTEFISH_AUTH_STATUS_H
+ 
+ #include <memory>
++#include <string>
+ #include <vector>
+ 
+ #include "base/signal.h"
+@@ -17,6 +18,7 @@ class PowerProfiles;
+ 
+ namespace cutefish::shell {
+ class Battery;
++class InputSourceItem;
+ class StatusIcon;
+ class WirelessStatus;
+ } // namespace cutefish::shell
+@@ -36,11 +38,15 @@ public:
+     void setLightContents(bool light);
+     bool lightContents() const override { return m_lightContents; }
+ 
+-    // 0 when neither shows.
++    // The letters of the keyboard layout; empty for none.
++    void setInputSource(const std::string &label);
++
++    // 0 when none shows.
+     double preferredWidth() const;
+ 
+     shell::StatusIcon *networkIcon() const { return m_network; }
+     shell::StatusIcon *batteryIcon() const { return m_battery; }
++    shell::InputSourceItem *inputSourceItem() const { return m_inputSource; }
+ 
+ protected:
+     void layout() override;
+@@ -48,12 +54,17 @@ protected:
+ private:
+     void updateBattery();
+     void updateNetwork();
++    struct Shown {
++        shell::BarItem *item;
++        double width;
++    };
+     // Right to left.
+-    std::vector<shell::StatusIcon *> shownIcons() const;
++    std::vector<Shown> shownItems() const;
+ 
+     std::unique_ptr<shell::Battery> m_batteryStatus;
+     std::unique_ptr<powerprofiles::PowerProfiles> m_powerProfiles;
+     std::unique_ptr<shell::WirelessStatus> m_wirelessStatus;
++    shell::InputSourceItem *m_inputSource = nullptr;
+     shell::StatusIcon *m_network = nullptr;
+     shell::StatusIcon *m_battery = nullptr;
+     bool m_lightContents = false;
+diff --git a/src/auth/auth_ui.cpp b/src/auth/auth_ui.cpp
+index 32d14db..8a327f1 100644
+--- a/src/auth/auth_ui.cpp
++++ b/src/auth/auth_ui.cpp
+@@ -12,10 +12,12 @@
+ #include "auth/pam_backend.h"
+ #include "base/locale.h"
+ #include "core/logging.h"
++#include "input/input_sources.h"
+ #include "input/xkb_tracker.h"
+ #include "scene/node.h"
+ #include "scene/wallpaper_picture.h"
+ #include "session/session_controller.h"
++#include "shell/menubar/input_source_badge.h"
+ #include "shell/wallpaper/bar_backdrop.h"
+ #include "toolkit/toolkit_host.h"
+ #include "ui/application.h"
+@@ -480,6 +482,7 @@ void AuthUi::refreshStatus(const session::SecureOutput &target)
+         m_statusWindow->setBackgroundColor(ui::Color {0, 0, 0, 0});
+         auto status = std::make_unique<AuthStatus>(m_session->state() == session::SessionState::Login);
+         m_status = status.get();
++        updateInputSource();
+         m_statusWindow->setContentView(std::move(status));
+         m_statusPanel = std::make_unique<toolkit::PanelTexture>(m_statusWindow.get());
+         m_statusWindow->onRenderRequested = [this] {
+@@ -516,6 +519,31 @@ void AuthUi::refreshStatus(const session::SecureOutput &target)
+     }
+ }
+ 
++void AuthUi::setInputSources(input::InputSources *sources)
++{
++    m_inputSources = sources;
++    m_inputSourcesChanged.reset();
++    if (sources)
++        m_inputSourcesChanged = sources->changed.connect([this] { updateInputSource(); });
++    updateInputSource();
++}
++
++void AuthUi::updateInputSource()
++{
++    if (!m_status)
++        return;
++    const bool choice = m_inputSources && m_inputSources->canSwitch();
++    m_status->setInputSource(choice ? m_inputSources->label(m_inputSources->current()) : std::string());
++}
++
++bool AuthUi::isOnInputSource(const base::PointF &position) const
++{
++    if (!m_statusNode || !m_statusNode->isEffectivelyVisible() || !m_status->inputSourceItem()->isVisible())
++        return false;
++    const base::PointF local = position - base::PointF(m_statusNode->absolutePosition());
++    return m_status->inputSourceItem()->geometry().contains({local.x(), local.y()});
++}
++
+ void AuthUi::judgeBackdrop()
+ {
+     const auto *secure = m_session->secureContainer();
+@@ -656,6 +684,11 @@ bool AuthUi::onPointerButton(input::Timestamp, const base::PointF &position, uin
+         m_controller->userActive();
+     if (button != BTN_LEFT)
+         return true;
++    // No menu opens over the lock screen, so a click goes on to the next one.
++    if (pressed && isOnInputSource(position)) {
++        m_inputSources->select((m_inputSources->current() + 1) % m_inputSources->count());
++        return true;
++    }
+     const base::PointF local = position - base::PointF(m_node->absolutePosition());
+     m_window->updateLayout();
+     m_window->pointerMove({local.x(), local.y()});
+diff --git a/src/auth/auth_ui.h b/src/auth/auth_ui.h
+index 888eb41..710b271 100644
+--- a/src/auth/auth_ui.h
++++ b/src/auth/auth_ui.h
+@@ -22,6 +22,7 @@
+ #include <vector>
+ 
+ namespace cutefish::input {
++class InputSources;
+ class XkbTracker;
+ }
+ 
+@@ -102,6 +103,10 @@ public:
+         m_keyboardLayoutApplier = std::move(applier);
+     }
+ 
++    // The layouts a password can be typed with; the current one shows beside
++    // the battery while there is a choice. Null for none.
++    void setInputSources(input::InputSources *sources);
++
+     // In panel coordinates.
+     base::RectF fieldBounds() const;
+     double fieldOpacity() const;
+@@ -122,6 +127,8 @@ private:
+     void clear();
+     void scheduleRefresh();
+     void refreshStatus(const session::SecureOutput &target);
++    void updateInputSource();
++    bool isOnInputSource(const base::PointF &position) const;
+     void judgeBackdrop();
+     const session::SecureOutput &
+     panelOutput(const std::vector<session::SecureOutput> &outputs) const;
+@@ -129,6 +136,8 @@ private:
+     void updateCursor();
+     session::SessionController *m_session;
+     const input::XkbTracker *m_xkb;
++    input::InputSources *m_inputSources = nullptr;
++    base::Subscription m_inputSourcesChanged;
+     AuthBackend *m_injectedBackend;
+     base::Timer m_refresh;
+     base::Timer m_repeatTimer;
+diff --git a/src/backend/input/libinput_backend.cpp b/src/backend/input/libinput_backend.cpp
+index b85cd4e..914a4dc 100644
+--- a/src/backend/input/libinput_backend.cpp
++++ b/src/backend/input/libinput_backend.cpp
+@@ -509,6 +509,9 @@ void LibinputBackend::processEvent(libinput_event *event)
+                                            LIBINPUT_DEVICE_CAP_KEYBOARD)) {
+             m_keyboardLayouts[libinput_event_get_device(event)] =
+                     modifierLayout(libinput_event_get_device(event));
++            if (libinput_device_keyboard_has_key(libinput_event_get_device(event), KEY_FN) > 0)
++                m_functionKeyKeyboards.insert(libinput_event_get_device(event));
++            m_inputManager->setHasFunctionKey(!m_functionKeyKeyboards.empty());
+             libinput_device_led_update(libinput_event_get_device(event),
+                                        static_cast<libinput_led>(m_leds));
+         }
+@@ -519,6 +522,8 @@ void LibinputBackend::processEvent(libinput_event *event)
+         break;
+     case LIBINPUT_EVENT_DEVICE_REMOVED:
+         m_keyboardLayouts.erase(libinput_event_get_device(event));
++        m_functionKeyKeyboards.erase(libinput_event_get_device(event));
++        m_inputManager->setHasFunctionKey(!m_functionKeyKeyboards.empty());
+         removePointingDevice(libinput_event_get_device(event));
+         removeTouchscreen(libinput_event_get_device(event));
+         CF_DEBUG(cfInputTransitions)
+diff --git a/src/backend/input/libinput_backend.h b/src/backend/input/libinput_backend.h
+index f0252e5..a90df0c 100644
+--- a/src/backend/input/libinput_backend.h
++++ b/src/backend/input/libinput_backend.h
+@@ -93,6 +93,7 @@ private:
+     // Touchpad presses sent as another button, so their releases follow.
+     std::map<std::pair<libinput_device *, uint32_t>, uint32_t> m_touchpadButtons;
+     std::map<libinput_device *, input::KeyboardModifierLayout> m_keyboardLayouts;
++    std::set<libinput_device *> m_functionKeyKeyboards;
+     uint32_t m_leds = 0;
+ };
+ 
+diff --git a/src/core/compositor_shell.cpp b/src/core/compositor_shell.cpp
+index e89b461..60b8fed 100644
+--- a/src/core/compositor_shell.cpp
++++ b/src/core/compositor_shell.cpp
+@@ -47,6 +47,7 @@
+ #include "display/display_topology_coordinator.h"
+ #include "input/cursor_shape.h"
+ #include "input/drag.h"
++#include "input/input_sources.h"
+ #include "input/key_translator.h"
+ #include "ipc/display_config_service.h"
+ #include "render/egl_renderer.h"
+@@ -64,6 +65,7 @@
+ #include "shell/dock/dock.h"
+ #include "shell/dock/dock_window.h"
+ #include "shell/forcequit/force_quit_window.h"
++#include "shell/inputsource/input_source_indicator.h"
+ #include "shell/notresponding/not_responding_sheets.h"
+ #include "shell/notification/notification_ui.h"
+ #include "shell/notification/notifications.h"
+@@ -376,13 +378,30 @@ void CompositorShell::initKeyboard()
+     m_inputSubscriptions.push_back(m_keyboardSettings.repeatDelayChanged.connect(applyRepeat));
+     m_inputSubscriptions.push_back(m_keyboardSettings.repeatIntervalChanged.connect(applyRepeat));
+ 
++    m_inputSubscriptions.push_back(m_seat.keyboardGroupChanged.connect([this] {
++        if (m_acceleratorController)
++            m_acceleratorController->setUsePositionalLookup(
++                    accelerators::usesPositionalShortcuts(*m_seat.xkbTracker()));
++    }));
+     m_keyboardSettings.setLayoutApplier([this](const std::string &name) {
+-        return m_seat.setKeyboardLayout(name);
++        return m_seat.setKeyboardLayout(name, m_keyboardSettings.xkbOptions());
+     });
+ 
++    m_inputSources = std::make_unique<input::InputSources>(&m_seat, &m_keyboardSettings);
++    if (m_options.login)
++        m_inputSources->setRemembered(false);
++    else
++        m_inputSources->restore();
++    m_authUi.setInputSources(m_inputSources.get());
++    const auto applyFunctionKey = [this] {
++        m_keyboardSettings.setHasFunctionKey(m_inputManager.hasFunctionKey());
++    };
++    applyFunctionKey();
++    m_inputSubscriptions.push_back(m_inputManager.hasFunctionKeyChanged.connect(applyFunctionKey));
++
+     if (m_options.login) {
+         m_authUi.setKeyboardLayoutApplier([this](const std::string &name) {
+-            return m_seat.setKeyboardLayout(name);
++            return m_seat.setKeyboardLayout(name, m_keyboardSettings.xkbOptions());
+         });
+     } else if (!m_options.noDrm) {
+         m_seat.setNumLock(m_keyboardSettings.numLock());
+@@ -411,7 +430,7 @@ void CompositorShell::shareKeyboardLayout()
+                             << reply.error().message;
+                 }
+             },
+-            m_keyboardSettings.savedLayout());
++            m_inputSources->loginLayout());
+ }
+ 
+ void CompositorShell::initComputerControl()
+@@ -476,6 +495,7 @@ void CompositorShell::initAccelerators()
+     context.session = &m_sessionController;
+     context.screenSaver = &m_screenSaver;
+     context.delegate = m_acceleratorDelegate.get();
++    context.inputSources = m_inputSources.get();
+     m_acceleratorController = std::make_unique<accelerators::AcceleratorController>(
+             m_acceleratorConfiguration.get(), context, [this] {
+                 return !m_seat.pressedKeys().empty();
+@@ -495,6 +515,11 @@ void CompositorShell::initAccelerators()
+             m_acceleratorController.get(), m_seat.xkbTracker(), &m_windowManager,
+             m_windowCycle.get(), m_inputManager.eventSink());
+     m_acceleratorFilter->setKeyRepeatSettings(m_seat.keyRepeatSettings());
++    m_acceleratorFilter->setInputSources(m_inputSources.get());
++    m_windowManagerSignals.push_back(m_windowManager.activeWindowChanged.connect(
++            [this](wm::Window *window) { m_inputSources->setActiveWindow(window ? window->id() : 0); }));
++    m_windowManagerSignals.push_back(m_windowManager.windowRemoved.connect(
++            [this](wm::Window *window) { m_inputSources->forgetWindow(window->id()); }));
+     m_inputManager.setEventSink(m_acceleratorFilter.get());
+ 
+     m_acceleratorService = std::make_unique<accelerators::AcceleratorService>(
+@@ -770,6 +795,11 @@ void CompositorShell::initShell()
+         wayland::WaylandXdgActivation *activation = m_globals->xdgActivation();
+         environment.createActivationToken = [activation] { return activation->createShellToken(); };
+     }
++    environment.inputSources = m_inputSources.get();
++    environment.caretRectangle = [this] {
++        const wayland::InputMethodManager *inputMethod = m_globals ? m_globals->inputMethod() : nullptr;
++        return inputMethod ? inputMethod->caretRectangle() : std::nullopt;
++    };
+     environment.theme = &m_decorationTheme;
+     environment.shortcutText = [this](const std::string &key, uint32_t modifiers, bool activeWindow) {
+         return shortcutText(key, modifiers, activeWindow);
+@@ -811,6 +841,7 @@ void CompositorShell::initShell()
+     });
+     auto *osd = m_shell->addComponent(std::make_unique<shell::Osd>(
+             m_shell.get(), shell::createSessionOsdLevels(environment.bus)));
++    m_shell->addComponent(std::make_unique<shell::InputSourceIndicator>(m_shell.get()));
+     auto dock = std::make_unique<shell::Dock>(environment.bus, m_shell->tasks(), m_shell->launcher(),
+                                               preferencesFile("shell"));
+     shell::Dock *dockService = dock.get();
+@@ -1494,6 +1525,7 @@ CompositorShell::~CompositorShell()
+     m_inputManager.setGestureFilter(nullptr);
+     m_gestureHandler.reset();
+     m_deskPreferences.reset();
++    m_authUi.setInputSources(nullptr);
+     m_seat.shutdown();
+ 
+     // Clients go first: their surfaces own GL textures that need the context.
+@@ -1550,12 +1582,4 @@ void CompositorShell::onKeyboardModifierUpdated()
+         m_keyboardSettings.setNumLock(m_seat.clientXkbTracker()->numLock());
+ }
+ 
+-void CompositorShell::onKeyboardLayoutUpdated()
+-{
+-    if (m_acceleratorController) {
+-        m_acceleratorController->setUsePositionalLookup(
+-                accelerators::usesPositionalShortcuts(*m_seat.xkbTracker()));
+-    }
+-}
+-
+ } // namespace cutefish::core
+diff --git a/src/core/compositor_shell.h b/src/core/compositor_shell.h
+index 4950da7..1f87e16 100644
+--- a/src/core/compositor_shell.h
++++ b/src/core/compositor_shell.h
+@@ -64,6 +64,10 @@ class PermissionConsent;
+ class RememberedApps;
+ } // namespace computer_control
+ 
++namespace input {
++class InputSources;
++}
++
+ namespace display {
+ class CallbackNativeDisplayDelegate;
+ class DisplayConfigurationController;
+@@ -266,6 +270,7 @@ private:
+     session::ScreenSaverService m_screenSaver;
+     session::SleepLock m_sleepLock;
+     input::KeyboardSettings m_keyboardSettings;
++    std::unique_ptr<input::InputSources> m_inputSources;
+     base::dbus::PendingCall m_keyboardLayoutShareCall;
+     std::vector<base::Subscription> m_inputSubscriptions;
+     std::unique_ptr<wm::DemoController> m_demoController;
+@@ -328,7 +333,6 @@ private:
+     void onCursorChanged() override;
+     void onCursorPositionChanged() override;
+     void onKeyboardModifierUpdated() override;
+-    void onKeyboardLayoutUpdated() override;
+     std::unique_ptr<wayland::Server> m_server;
+     std::unique_ptr<wayland::LinuxDmabufGlobal> m_dmabufGlobal;
+     std::unique_ptr<wayland::DmaBufScanoutPolicy> m_scanoutPolicy;
+diff --git a/src/input/input_manager.cpp b/src/input/input_manager.cpp
+index 1b43d13..c6a6dd8 100644
+--- a/src/input/input_manager.cpp
++++ b/src/input/input_manager.cpp
+@@ -538,6 +538,14 @@ int InputManager::vtForKey(uint32_t physicalCode) const
+     return 0;
+ }
+ 
++void InputManager::setHasFunctionKey(bool present)
++{
++    if (present == m_hasFunctionKey)
++        return;
++    m_hasFunctionKey = present;
++    hasFunctionKeyChanged();
++}
++
+ void InputManager::onKey(Timestamp timestamp, uint32_t physicalCode, bool pressed,
+                          KeyboardModifierLayout layout)
+ {
+@@ -560,7 +568,7 @@ void InputManager::onKey(Timestamp timestamp, uint32_t physicalCode, bool presse
+         m_positionalKeys.erase(it);
+     }
+     const bool suppressed = m_seat->keySuppressed(evdevCode);
+-    if (!m_seat->updateKeyState(evdevCode, pressed))
++    if (!m_seat->updateKeyState(evdevCode, pressed, physicalCode))
+         return;
+     if (auto *gate = m_seat->sessionGate(); gate && gate->restrictsInput()) {
+         if ((!suppressed || m_secureKeys.contains(evdevCode))
+diff --git a/src/input/input_manager.h b/src/input/input_manager.h
+index 3f6f908..a56f84c 100644
+--- a/src/input/input_manager.h
++++ b/src/input/input_manager.h
+@@ -122,6 +122,11 @@ public:
+     void onTouchCancel(Timestamp timestamp);
+     void onTouchFrame(Timestamp timestamp);
+ 
++    // Whether a keyboard with an Fn or Globe key the system sees is there.
++    bool hasFunctionKey() const { return m_hasFunctionKey; }
++    void setHasFunctionKey(bool present);
++
++    base::Signal<> hasFunctionKeyChanged;
+     base::Signal<> userActivity;
+     // Every pointer move while the desktop has the input, clamped to the
+     // layout, before any sink, drag or grab sees it.
+@@ -158,6 +163,7 @@ private:
+     // whatever convention is in force by then.
+     std::map<uint32_t, uint32_t> m_positionalKeys;
+     std::function<void(int)> m_vtSwitch;
++    bool m_hasFunctionKey = false;
+     // Function keys that switched the terminal; nobody saw them go down.
+     std::set<uint32_t> m_vtKeys;
+     bool m_motionConsumed = false;
+diff --git a/src/input/input_sources.cpp b/src/input/input_sources.cpp
+new file mode 100644
+index 0000000..b441afc
+--- /dev/null
++++ b/src/input/input_sources.cpp
+@@ -0,0 +1,200 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "input/input_sources.h"
++
++#include <algorithm>
++#include <optional>
++#include <utility>
++
++#include <linux/input-event-codes.h>
++#include <xkbcommon/xkbcommon-keysyms.h>
++
++#include "base/i18n.h"
++#include "base/strings.h"
++#include "core/main_loop.h"
++#include "input/keyboard_settings.h"
++#include "input/seat.h"
++#include "input/xkb_tracker.h"
++
++namespace cutefish::input {
++
++static constexpr auto descriptionDomain = "xkeyboard-config";
++
++static std::optional<uint32_t> indexOf(const std::vector<std::string> &ids, const std::string &id)
++{
++    const auto it = std::find(ids.begin(), ids.end(), id);
++    if (it == ids.end())
++        return std::nullopt;
++    return uint32_t(it - ids.begin());
++}
++
++InputSources::InputSources(Seat *seat, KeyboardSettings *settings)
++    : m_seat(seat)
++    , m_settings(settings)
++    , m_listTimer(core::mainLoop())
++{
++    i18n::bindDomain(descriptionDomain);
++    m_listTimer.setSingleShot(true);
++    m_listTimer.setInterval(kListDelay);
++    m_listTimer.onTimeout = [this] { switched(true); };
++    m_current = ids()[current()];
++    m_subscriptions.push_back(m_seat->keyboardGroupChanged.connect([this] { groupChanged(); }));
++    m_subscriptions.push_back(m_settings->layoutChanged.connect([this] {
++        if (!m_cycling)
++            noteCurrent();
++        changed();
++    }));
++    m_subscriptions.push_back(m_settings->inputMenuShownChanged.connect([this] { changed(); }));
++    m_subscriptions.push_back(m_settings->layoutPerWindowChanged.connect([this] { m_windowSources.clear(); }));
++}
++
++void InputSources::restore()
++{
++    if (const auto index = indexOf(ids(), m_settings->activeLayout()))
++        select(*index);
++}
++
++uint32_t InputSources::current() const
++{
++    const uint32_t group = m_seat->xkbTracker()->modifiers().group;
++    return group < count() ? group : 0;
++}
++
++std::vector<std::string> InputSources::ids() const
++{
++    // Without a name it is xkbcommon's default.
++    const std::string &names = m_seat->xkbTracker()->layoutName();
++    return base::strings::split(names.empty() ? std::string("us") : names, ',');
++}
++
++std::string InputSources::name(uint32_t index) const
++{
++    const std::string description = m_seat->xkbTracker()->layoutDescription(index);
++    return i18n::dtr(descriptionDomain, description.c_str());
++}
++
++std::string InputSources::label(uint32_t index) const
++{
++    const std::vector<std::string> all = ids();
++    if (index >= all.size())
++        return {};
++    return base::strings::toAsciiUpper(all[index].substr(0, std::min<size_t>(all[index].find('-'), 3)));
++}
++
++bool InputSources::menuShown() const
++{
++    return m_settings->inputMenuShown();
++}
++
++void InputSources::select(uint32_t index)
++{
++    if (index < count() && index != current())
++        m_seat->setKeyboardGroup(index);
++}
++
++void InputSources::cycleTo(uint32_t index)
++{
++    const bool again = std::exchange(m_cycling, true);
++    select(index);
++    if (again)
++        m_listTimer.stop();
++    else
++        m_listTimer.start();
++    switched(again);
++}
++
++void InputSources::cyclePrevious()
++{
++    if (!canSwitch())
++        return;
++    const uint32_t next = (current() + 1) % count();
++    cycleTo(m_cycling ? next : indexOf(ids(), m_previous).value_or(next));
++}
++
++void InputSources::cycleNext()
++{
++    if (canSwitch())
++        cycleTo((current() + 1) % count());
++}
++
++void InputSources::endCycle()
++{
++    if (!m_cycling)
++        return;
++    m_cycling = false;
++    m_listTimer.stop();
++    noteCurrent();
++    cycleEnded();
++}
++
++void InputSources::functionKeyPressed()
++{
++    if (!canSwitch() || !m_settings->functionKeySwitches())
++        return;
++    select((current() + 1) % count());
++    switched(true);
++}
++
++void InputSources::groupChanged()
++{
++    if (!m_cycling)
++        noteCurrent();
++    changed();
++}
++
++void InputSources::noteCurrent()
++{
++    const std::vector<std::string> all = ids();
++    const std::string id = all[current()];
++    if (id != m_current)
++        m_previous = std::exchange(m_current, id);
++    if (m_remembered)
++        m_settings->setActiveLayout(all.size() > 1 ? id : std::string());
++    // One that was removed is no source to go back to.
++    if (!indexOf(all, m_previous))
++        m_previous.clear();
++}
++
++void InputSources::setActiveWindow(uint64_t window)
++{
++    if (window == m_window)
++        return;
++    endCycle();
++    const uint64_t left = std::exchange(m_window, window);
++    if (!m_settings->layoutPerWindow())
++        return;
++    if (left)
++        m_windowSources[left] = m_current;
++    if (const auto it = m_windowSources.find(window); it != m_windowSources.end()) {
++        if (const auto index = indexOf(ids(), it->second))
++            select(*index);
++    }
++}
++
++void InputSources::forgetWindow(uint64_t window)
++{
++    if (window == m_window)
++        m_window = 0;
++    m_windowSources.erase(window);
++}
++
++std::string InputSources::loginLayout() const
++{
++    const std::string &saved = m_settings->savedLayout();
++    if (saved.find(',') == std::string::npos)
++        return saved;
++    const std::vector<std::string> all = base::strings::split(saved, ',');
++    XkbTracker layout;
++    for (const std::string &id : all) {
++        if (!layout.updateKeyboardLayout(id))
++            continue;
++        const uint32_t letter = layout.baseKeysym(KEY_A);
++        if (letter >= XKB_KEY_a && letter <= XKB_KEY_z)
++            return id;
++    }
++    return all.front();
++}
++
++} // namespace cutefish::input
+diff --git a/src/input/input_sources.h b/src/input/input_sources.h
+new file mode 100644
+index 0000000..ba0d71d
+--- /dev/null
++++ b/src/input/input_sources.h
+@@ -0,0 +1,95 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#pragma once
++
++#include <chrono>
++#include <cstdint>
++#include <map>
++#include <string>
++#include <vector>
++
++#include "base/signal.h"
++#include "base/timer.h"
++
++namespace cutefish::input {
++
++class KeyboardSettings;
++class Seat;
++
++// The keyboard layouts of the seat's keymap as the input sources a user
++// switches between: which was used last, which each window had, and the one the
++// next session starts with.
++class InputSources
++{
++public:
++    // How long the shortcut's modifier is held before the list shows.
++    static constexpr std::chrono::milliseconds kListDelay {400};
++
++    InputSources(Seat *seat, KeyboardSettings *settings);
++    InputSources(const InputSources &) = delete;
++    InputSources &operator=(const InputSources &) = delete;
++
++    // Off for the login screen, which is nobody's session.
++    void setRemembered(bool remembered) { m_remembered = remembered; }
++    // Selects the source the last session ended with, if it is still there.
++    void restore();
++
++    uint32_t count() const { return uint32_t(ids().size()); }
++    bool canSwitch() const { return count() > 1; }
++    uint32_t current() const;
++    // "layout" or "layout-variant", in the order of the menu.
++    std::vector<std::string> ids() const;
++    // As xkeyboard-config describes the layout, in the user's language.
++    std::string name(uint32_t index) const;
++    // A few letters for a small space, such as "DE".
++    std::string label(uint32_t index) const;
++    bool menuShown() const;
++
++    void select(uint32_t index);
++
++    // The shortcuts, performed while their modifiers are held: the source used
++    // before this one, then on through the menu with every further press, or
++    // through the menu from the start. endCycle() when they are let go.
++    void cyclePrevious();
++    void cycleNext();
++    void endCycle();
++    bool isCycling() const { return m_cycling; }
++    // The Fn or Globe key by itself: the next source, with the list.
++    void functionKeyPressed();
++
++    // The window that has the keyboard, 0 for none.
++    void setActiveWindow(uint64_t window);
++    void forgetWindow(uint64_t window);
++
++    // The one a login screen starts with, which knows only one and has a
++    // password typed into it: the first with Latin letters. Empty while the
++    // user has chosen none.
++    std::string loginLayout() const;
++
++    // The sources, the current one or whether the menu shows changed.
++    base::Signal<> changed;
++    // The keyboard switched, and `list` tells whether all are to be shown.
++    base::Signal<bool> switched;
++    base::Signal<> cycleEnded;
++
++private:
++    void groupChanged();
++    // What the user settled on.
++    void noteCurrent();
++    void cycleTo(uint32_t index);
++
++    Seat *const m_seat;
++    KeyboardSettings *const m_settings;
++    bool m_remembered = true;
++    bool m_cycling = false;
++    std::string m_current;
++    std::string m_previous;
++    uint64_t m_window = 0;
++    std::map<uint64_t, std::string> m_windowSources;
++    base::Timer m_listTimer;
++    std::vector<base::Subscription> m_subscriptions;
++};
++
++} // namespace cutefish::input
+diff --git a/src/input/keyboard_settings.cpp b/src/input/keyboard_settings.cpp
+index 69f8f65..7cd857b 100644
+--- a/src/input/keyboard_settings.cpp
++++ b/src/input/keyboard_settings.cpp
+@@ -51,31 +51,23 @@ static bool isLayoutToken(std::string_view token)
+ static std::string unquoteShellValue(std::string_view raw)
+ {
+     raw = base::strings::trimmed(raw);
++    const size_t hash = raw.find('#');
++    if (hash != std::string_view::npos)
++        raw = base::strings::trimmed(raw.substr(0, hash));
+     if (raw.size() >= 2
+         && ((raw.front() == '"' && raw.back() == '"')
+             || (raw.front() == '\'' && raw.back() == '\''))) {
+         return std::string(raw.substr(1, raw.size() - 2));
+     }
+-    const size_t hash = raw.find('#');
+-    if (hash != std::string_view::npos)
+-        raw = base::strings::trimmed(raw.substr(0, hash));
+     return std::string(raw);
+ }
+ 
+-static std::string firstListEntry(std::string_view value)
+-{
+-    const size_t comma = value.find(',');
+-    if (comma != std::string_view::npos)
+-        value = value.substr(0, comma);
+-    return std::string(base::strings::trimmed(value));
+-}
+-
+ void setSystemKeyboardFilesForTesting(std::optional<std::vector<std::string>> files)
+ {
+     testSystemKeyboardFiles() = std::move(files);
+ }
+ 
+-std::string readSystemKeyboardLayout()
++static std::string readSystemKeyboard(std::string &options)
+ {
+     const std::vector<std::string> defaults {"/etc/default/keyboard", "/etc/vconsole.conf"};
+     const auto &overrideFiles = testSystemKeyboardFiles();
+@@ -88,6 +80,7 @@ std::string readSystemKeyboardLayout()
+ 
+         std::string xkbLayout;
+         std::string xkbVariant;
++        std::string xkbOptions;
+         size_t pos = 0;
+         while (pos < contents->size()) {
+             size_t end = contents->find('\n', pos);
+@@ -106,20 +99,42 @@ std::string readSystemKeyboardLayout()
+                 xkbLayout = unquoteShellValue(line.substr(eq + 1));
+             else if (key == "XKBVARIANT")
+                 xkbVariant = unquoteShellValue(line.substr(eq + 1));
++            else if (key == "XKBOPTIONS")
++                xkbOptions = unquoteShellValue(line.substr(eq + 1));
+         }
+ 
+-        const std::string layout = firstListEntry(xkbLayout);
+-        if (!isLayoutToken(layout))
++        const auto layouts = base::strings::splitViews(xkbLayout, ',');
++        const auto variants = base::strings::splitViews(xkbVariant, ',');
++        std::string combined;
++        for (size_t i = 0; i < layouts.size(); ++i) {
++            const auto layout = base::strings::trimmed(layouts[i]);
++            if (!isLayoutToken(layout))
++                continue;
++            if (!combined.empty())
++                combined += ',';
++            combined += layout;
++            if (i < variants.size()) {
++                const auto variant = base::strings::trimmed(variants[i]);
++                if (isLayoutToken(variant)) {
++                    combined += '-';
++                    combined += variant;
++                }
++            }
++        }
++        if (combined.empty() && (!xkbLayout.empty() || xkbOptions.empty()))
+             continue;
+-
+-        const std::string variant = firstListEntry(xkbVariant);
+-        const std::string combined =
+-                isLayoutToken(variant) ? layout + '-' + variant : layout;
+-        return combined == defaultLayout() ? std::string() : combined;
++        options = xkbOptions;
++        return combined == defaultLayout() && options.empty() ? std::string() : combined;
+     }
+     return {};
+ }
+ 
++std::string readSystemKeyboardLayout()
++{
++    std::string options;
++    return readSystemKeyboard(options);
++}
++
+ static int storedMilliseconds(const base::Settings &settings, const std::string &key,
+                               int fallback, int min, int max)
+ {
+@@ -134,6 +149,30 @@ static int storedMilliseconds(const base::Settings &settings, const std::string
+     return std::clamp(int(value), min, max);
+ }
+ 
++static std::string withLayoutSwitch(const std::string &options, const std::string &shortcut)
++{
++    std::vector<std::string> result;
++    for (auto option : base::strings::splitViews(options, ',')) {
++        option = base::strings::trimmed(option);
++        if (!option.empty() && !option.starts_with("grp:"))
++            result.emplace_back(option);
++    }
++    if (!shortcut.empty())
++        result.push_back(shortcut);
++    return base::strings::join(result, ",");
++}
++
++std::string KeyboardSettings::layoutSwitch() const
++{
++    std::vector<std::string_view> groups;
++    for (auto option : base::strings::splitViews(m_xkbOptions, ',')) {
++        option = base::strings::trimmed(option);
++        if (option.starts_with("grp:"))
++            groups.push_back(option);
++    }
++    return base::strings::join(groups, ",");
++}
++
+ KeyboardSettings::KeyboardSettings(const std::string &settingsFile)
+     : m_settings(settingsFile.empty() ? preferencesFile("compositor") : settingsFile)
+ {
+@@ -143,8 +182,20 @@ KeyboardSettings::KeyboardSettings(const std::string &settingsFile)
+     m_repeatInterval = storedMilliseconds(m_settings, "Keyboard/repeatInterval",
+                                           kDefaultKeyRepeatIntervalMs, kMinRepeatIntervalMs,
+                                           kMaxRepeatIntervalMs);
+-    m_layout = m_settings.stringValue("Keyboard/layout");
+-    m_systemLayout = readSystemKeyboardLayout();
++    m_systemLayout = readSystemKeyboard(m_systemOptions);
++    m_xkbOptions = m_systemOptions;
++    m_layout = m_settings.stringValue("Keyboard/layouts");
++    if (!m_layout.empty())
++        m_xkbOptions = withLayoutSwitch(m_systemOptions, m_settings.stringValue("Keyboard/layoutSwitch"));
++    // The single layout of an earlier version is what the user chose, whatever
++    // the system has.
++    else
++        m_layout = m_settings.stringValue("Keyboard/layout");
++    m_activeLayout = m_settings.stringValue("Keyboard/activeLayout");
++    if (m_settings.contains("Keyboard/inputMenuShown"))
++        m_inputMenuShown = m_settings.boolValue("Keyboard/inputMenuShown", true);
++    m_layoutPerWindow = m_settings.boolValue("Keyboard/layoutPerWindow", false);
++    m_functionKeySwitches = m_settings.boolValue("Keyboard/functionKeySwitches", true);
+     if (m_settings.stringValue("Keyboard/shortcutConvention") == pcConvention)
+         m_shortcutConvention = ShortcutConvention::Pc;
+     m_numLock = m_settings.boolValue("Keyboard/numLock", false);
+@@ -165,7 +216,21 @@ bool KeyboardSettings::registerService()
+     object.addProperty("repeatEnabled", [this] { return m_repeatEnabled; });
+     object.addProperty("repeatDelay", [this] { return int32_t(m_repeatDelay); });
+     object.addProperty("repeatInterval", [this] { return int32_t(m_repeatInterval); });
++    object.addProperty("layoutSwitch", [this] { return layoutSwitch(); });
++    object.addMethod("setLayouts", [this](const std::string &layouts, const std::string &shortcut) {
++        return setLayouts(layouts, shortcut);
++    }, base::dbus::ArgumentNames{{"layouts", "shortcut"}, {"result"}});
+     object.addProperty("layout", [this] { return layout(); });
++    object.addProperty("inputMenuShown", [this] { return inputMenuShown(); });
++    object.addMethod("setInputMenuShown", [this](bool shown) { setInputMenuShown(shown); },
++                     base::dbus::ArgumentNames{{"shown"}, {}});
++    object.addProperty("layoutPerWindow", [this] { return m_layoutPerWindow; });
++    object.addMethod("setLayoutPerWindow", [this](bool enabled) { setLayoutPerWindow(enabled); },
++                     base::dbus::ArgumentNames{{"enabled"}, {}});
++    object.addProperty("functionKeySwitches", [this] { return m_functionKeySwitches; });
++    object.addMethod("setFunctionKeySwitches", [this](bool enabled) { setFunctionKeySwitches(enabled); },
++                     base::dbus::ArgumentNames{{"enabled"}, {}});
++    object.addProperty("hasFunctionKey", [this] { return m_hasFunctionKey; });
+     object.addProperty("shortcutConvention", [this] { return shortcutConventionName(); });
+     object.addMethod("setRepeatEnabled", [this](bool enabled) { setRepeatEnabled(enabled); },
+                      base::dbus::ArgumentNames{{"enabled"}, {}});
+@@ -182,7 +247,8 @@ bool KeyboardSettings::registerService()
+                      base::dbus::ArgumentNames{{"name"}, {"result"}});
+     for (const char *member : {"repeatEnabledChanged", "repeatDelayChanged",
+                                "repeatIntervalChanged", "layoutChanged",
+-                               "shortcutConventionChanged"})
++                               "shortcutConventionChanged", "inputMenuShownChanged",
++                               "layoutPerWindowChanged", "functionKeyChanged"})
+         object.addSignal(member, "");
+     if (!exported->publish("keyboard settings"))
+         return false;
+@@ -207,7 +273,8 @@ void KeyboardSettings::setLayoutApplier(LayoutApplier applier)
+             return;
+         CF_WARNING(cfInput).printf("Cannot use the saved keyboard layout \"%s\"", m_layout.c_str());
+         m_layout.clear();
+-        if (!m_systemLayout.empty() && !m_applier(m_systemLayout)) {
++        m_xkbOptions = m_systemOptions;
++        if ((!m_systemLayout.empty() || !m_xkbOptions.empty()) && !m_applier(m_systemLayout)) {
+             CF_WARNING(cfInput).printf("Cannot use the system keyboard layout \"%s\"",
+                                        m_systemLayout.c_str());
+             m_systemLayout.clear();
+@@ -215,7 +282,7 @@ void KeyboardSettings::setLayoutApplier(LayoutApplier applier)
+         notify(layoutChanged, "layoutChanged");
+         return;
+     }
+-    if (!m_systemLayout.empty() && !m_applier(m_systemLayout)) {
++    if ((!m_systemLayout.empty() || !m_xkbOptions.empty()) && !m_applier(m_systemLayout)) {
+         CF_WARNING(cfInput).printf("Cannot use the system keyboard layout \"%s\"",
+                                    m_systemLayout.c_str());
+         m_systemLayout.clear();
+@@ -275,13 +342,56 @@ void KeyboardSettings::setRepeatInterval(int milliseconds)
+     notify(repeatIntervalChanged, "repeatIntervalChanged");
+ }
+ 
++bool KeyboardSettings::setLayouts(const std::string &layouts, const std::string &shortcut)
++{
++    // The Wayland V1 keymap format supports four XKB groups.
++    const auto ids = base::strings::splitViews(layouts, ',');
++    if (!m_applier || layouts.empty() || ids.size() > 4)
++        return false;
++    for (auto it = ids.begin(); it != ids.end(); ++it) {
++        if (!isLayoutToken(*it) || std::find(ids.begin(), it, *it) != it)
++            return false;
++    }
++    // Preserve unlisted system shortcuts when only the layout list changes.
++    static constexpr std::string_view choices[] = {
++        "", "grp:lctrl_lshift_toggle", "grp:rctrl_rshift_toggle", "grp:ctrl_shift_toggle",
++        "grp:lalt_lshift_toggle", "grp:alt_shift_toggle", "grp:win_space_toggle",
++        "grp:ctrl_space_toggle", "grp:caps_toggle"
++    };
++    if (shortcut != layoutSwitch() && std::find(std::begin(choices), std::end(choices), shortcut) == std::end(choices))
++        return false;
++
++    const size_t count = layoutCount();
++    const auto previous = m_xkbOptions;
++    m_xkbOptions = withLayoutSwitch(m_systemOptions, shortcut);
++    if (!m_applier(layouts)) {
++        m_xkbOptions = previous;
++        return false;
++    }
++    m_layout = layouts;
++    m_settings.setValue("Keyboard/layouts", layouts);
++    m_settings.setValue("Keyboard/layoutSwitch", shortcut);
++    m_settings.remove("Keyboard/layout");
++    if (count < 2 && ids.size() > 1 && m_inputMenuShown) {
++        m_inputMenuShown.reset();
++        m_settings.remove("Keyboard/inputMenuShown");
++    }
++    if (!m_settings.sync())
++        CF_WARNING(cfInput) << "Cannot persist keyboard settings to" << m_settings.path();
++    notify(layoutChanged, "layoutChanged");
++    return true;
++}
++
+ bool KeyboardSettings::setLayout(const std::string &name)
+ {
+     if (name == m_layout)
+         return true;
+     if (!m_applier)
+         return false;
++    if (!name.empty() && m_settings.contains("Keyboard/layouts"))
++        return setLayouts(name, layoutSwitch());
+     if (name.empty()) {
++        m_xkbOptions = m_systemOptions;
+         if (!m_systemLayout.empty()) {
+             if (!m_applier(m_systemLayout)) {
+                 CF_WARNING(cfInput).printf("Cannot use the system keyboard layout \"%s\"",
+@@ -297,6 +407,8 @@ bool KeyboardSettings::setLayout(const std::string &name)
+         return false;
+     }
+     m_layout = name;
++    m_settings.remove("Keyboard/layouts");
++    m_settings.remove("Keyboard/layoutSwitch");
+     save("layout", name.empty() ? std::nullopt : std::optional(name));
+     notify(layoutChanged, "layoutChanged");
+     return true;
+@@ -320,6 +432,55 @@ bool KeyboardSettings::setShortcutConvention(const std::string &name)
+     return true;
+ }
+ 
++size_t KeyboardSettings::layoutCount() const
++{
++    const std::string layouts = layout();
++    return size_t(std::count(layouts.begin(), layouts.end(), ',')) + 1;
++}
++
++void KeyboardSettings::setActiveLayout(const std::string &name)
++{
++    if (name == m_activeLayout)
++        return;
++    m_activeLayout = name;
++    save("activeLayout", name.empty() ? std::nullopt : std::optional(name));
++}
++
++void KeyboardSettings::setInputMenuShown(bool shown)
++{
++    if (m_inputMenuShown == shown)
++        return;
++    m_inputMenuShown = shown;
++    save("inputMenuShown", std::optional(shown));
++    notify(inputMenuShownChanged, "inputMenuShownChanged");
++}
++
++void KeyboardSettings::setLayoutPerWindow(bool enabled)
++{
++    if (m_layoutPerWindow == enabled)
++        return;
++    m_layoutPerWindow = enabled;
++    save("layoutPerWindow", std::optional(enabled));
++    notify(layoutPerWindowChanged, "layoutPerWindowChanged");
++}
++
++void KeyboardSettings::setFunctionKeySwitches(bool enabled)
++{
++    if (m_functionKeySwitches == enabled)
++        return;
++    m_functionKeySwitches = enabled;
++    save("functionKeySwitches", std::optional(enabled));
++    notify(functionKeyChanged, "functionKeyChanged");
++}
++
++void KeyboardSettings::setHasFunctionKey(bool present)
++{
++    if (m_hasFunctionKey == present)
++        return;
++    m_hasFunctionKey = present;
++    notify(functionKeyChanged, "functionKeyChanged");
++}
++
+ void KeyboardSettings::setNumLock(bool enabled)
+ {
+     if (m_numLock == enabled)
+diff --git a/src/input/keyboard_settings.h b/src/input/keyboard_settings.h
+index 84c68e7..6365064 100644
+--- a/src/input/keyboard_settings.h
++++ b/src/input/keyboard_settings.h
+@@ -19,7 +19,7 @@ namespace cutefish::input {
+ class DBusExport;
+ 
+ // Parses XKBLAYOUT / XKBVARIANT from /etc/default/keyboard or /etc/vconsole.conf
+-// (first entry when comma-separated); empty when unconfigured or "us".
++// as comma-separated layout[-variant] entries, empty for a plain US default.
+ std::string readSystemKeyboardLayout();
+ // std::nullopt restores /etc/default/keyboard and /etc/vconsole.conf;
+ // an empty vector disables reading system files.
+@@ -49,9 +49,9 @@ public:
+ 
+     int repeatInterval() const { return m_repeatInterval; }
+ 
+-    // "layout" or "layout-variant", e.g. "de-neo"; the system layout or xkb
+-    // default when the user never picked one.
++    // Comma-separated layout[-variant] entries, in switching order.
+     std::string layout() const;
++    const std::string &xkbOptions() const { return m_xkbOptions; }
+     // The user's explicit override, or empty when inheriting the default.
+     const std::string &savedLayout() const { return m_layout; }
+ 
+@@ -67,6 +67,29 @@ public:
+     void setRepeatInterval(int milliseconds);
+     // An empty name goes back to the default.
+     bool setLayout(const std::string &name);
++    std::string layoutSwitch() const;
++    bool setLayouts(const std::string &layouts, const std::string &shortcut);
++    size_t layoutCount() const;
++
++    // The layout in use when the session ended, which the next one starts with.
++    const std::string &activeLayout() const { return m_activeLayout; }
++    void setActiveLayout(const std::string &name);
++
++    // The Input menu in the menu bar: with more than one layout unless the user
++    // chose otherwise. Adding a second one brings it back.
++    bool inputMenuShown() const { return m_inputMenuShown.value_or(layoutCount() > 1); }
++    void setInputMenuShown(bool shown);
++
++    // Every window keeps the layout last used in it.
++    bool layoutPerWindow() const { return m_layoutPerWindow; }
++    void setLayoutPerWindow(bool enabled);
++
++    // Whether pressing the Fn or Globe key by itself goes to the next layout.
++    bool functionKeySwitches() const { return m_functionKeySwitches; }
++    void setFunctionKeySwitches(bool enabled);
++    // Whether a keyboard with such a key is there.
++    bool hasFunctionKey() const { return m_hasFunctionKey; }
++    void setHasFunctionKey(bool present);
+     // False for a name that is not a convention.
+     bool setShortcutConvention(const std::string &name);
+     void setNumLock(bool enabled);
+@@ -75,6 +98,9 @@ public:
+     base::Signal<> repeatDelayChanged;
+     base::Signal<> repeatIntervalChanged;
+     base::Signal<> layoutChanged;
++    base::Signal<> inputMenuShownChanged;
++    base::Signal<> layoutPerWindowChanged;
++    base::Signal<> functionKeyChanged;
+     base::Signal<> shortcutConventionChanged;
+ 
+ private:
+@@ -90,6 +116,13 @@ private:
+     int m_repeatInterval = 0;
+     std::string m_layout;
+     std::string m_systemLayout;
++    std::string m_systemOptions;
++    std::string m_xkbOptions;
++    std::string m_activeLayout;
++    std::optional<bool> m_inputMenuShown;
++    bool m_layoutPerWindow = false;
++    bool m_functionKeySwitches = true;
++    bool m_hasFunctionKey = false;
+     ShortcutConvention m_shortcutConvention = ShortcutConvention::Command;
+     bool m_numLock = false;
+     std::unique_ptr<DBusExport> m_object;
+diff --git a/src/input/seat.cpp b/src/input/seat.cpp
+index 0a6714d..8b396a3 100644
+--- a/src/input/seat.cpp
++++ b/src/input/seat.cpp
+@@ -7,6 +7,7 @@
+ 
+ #include "input/seat.h"
+ #include "base/auto_reset.h"
++#include "base/strings.h"
+ #include "input/session_gate.h"
+ 
+ #include <algorithm>
+@@ -79,20 +80,42 @@ void Seat::removeObserver(SeatObserver *observer)
+                       m_observers.end());
+ }
+ 
+-bool Seat::setKeyboardLayout(const std::string &name)
++bool Seat::setKeyboardLayout(const std::string &name, const std::string &options)
+ {
+-    if (!m_xkbTracker->updateKeyboardLayout(name))
++    // Keep typing in the same layout when the user edits another group or the shortcut.
++    const std::string active(m_xkbTracker->activeLayout());
++    if (!m_xkbTracker->updateKeyboardLayout(name, options))
+         return false;
+     for (const auto &[code, state] : m_pressedKeys)
+         m_xkbTracker->updateKey(code, true);
+     // The same keymap compiled again cannot fail where the first did not.
+-    m_clientXkbTracker->updateKeyboardLayout(name);
++    m_clientXkbTracker->updateKeyboardLayout(name, options);
+     for (const uint32_t code : m_keyTranslator.deliveredKeys())
+         m_clientXkbTracker->updateKey(code, true);
++    if (m_xkbTracker->layoutCount() > 1 && !active.empty()) {
++        const auto groups = base::strings::splitViews(name, ',');
++        const auto it = std::find(groups.begin(), groups.end(), active);
++        if (it != groups.end()) {
++            const auto group = uint32_t(it - groups.begin());
++            m_xkbTracker->setLayoutGroup(group);
++            m_clientXkbTracker->setLayoutGroup(group);
++        }
++    }
+     for (SeatObserver *observer : std::vector<SeatObserver *>(m_observers)) {
+         if (std::find(m_observers.begin(), m_observers.end(), observer) != m_observers.end())
+             observer->onKeyboardLayoutUpdated();
+     }
++    keyboardGroupChanged();
++    return true;
++}
++
++bool Seat::setKeyboardGroup(uint32_t group)
++{
++    if (!m_xkbTracker->setLayoutGroup(group))
++        return false;
++    m_clientXkbTracker->setLayoutGroup(group);
++    notifyKeyboardModifiers();
++    keyboardGroupChanged();
+     return true;
+ }
+ 
+@@ -648,7 +671,7 @@ std::map<uint32_t, KeyState> Seat::clientPressedKeys() const
+     return keys;
+ }
+ 
+-bool Seat::updateKeyState(uint32_t evdevCode, bool pressed)
++bool Seat::updateKeyState(uint32_t evdevCode, bool pressed, uint32_t physicalCode)
+ {
+     if (m_wasShutdown)
+         return false;
+@@ -661,7 +684,8 @@ bool Seat::updateKeyState(uint32_t evdevCode, bool pressed)
+             return false;
+         m_suppressedKeys.erase(evdevCode);
+     }
+-    m_xkbTracker->updateKey(evdevCode, pressed);
++    if (m_xkbTracker->updateKey(evdevCode, pressed, physicalCode))
++        keyboardGroupChanged();
+     return true;
+ }
+ 
+@@ -679,11 +703,23 @@ void Seat::syncKeyboardLocks()
+         notifyKeyboardModifiers();
+ }
+ 
++// A modifier may be withheld or translated. Only the physical keyboard
++// decides which group clients use.
++static bool syncClientGroup(const XkbTracker &keyboard, XkbTracker &client)
++{
++    if (keyboard.layoutCount() < 2)
++        return false;
++    const auto group = keyboard.modifiers().group;
++    return client.modifiers().group != group && client.setLayoutGroup(group);
++}
++
+ void Seat::dispatchKey(Timestamp timestamp, uint32_t evdevCode, bool pressed)
+ {
+     if (m_wasShutdown)
+         return;
+     m_keyTranslator.onKey(timestamp, evdevCode, pressed);
++    if (syncClientGroup(*m_xkbTracker, *m_clientXkbTracker))
++        notifyKeyboardModifiers();
+ }
+ 
+ void Seat::deliverKey(Timestamp timestamp, uint32_t evdevCode, bool pressed)
+@@ -692,6 +728,7 @@ void Seat::deliverKey(Timestamp timestamp, uint32_t evdevCode, bool pressed)
+         return;
+     const KeyboardModifiers before = m_clientXkbTracker->modifiers();
+     m_clientXkbTracker->updateKey(evdevCode, pressed);
++    syncClientGroup(*m_xkbTracker, *m_clientXkbTracker);
+     // A translated key can carry modifiers of its own, which must reach the
+     // clients before the next key does.
+     const base::ScopeGuard modifiers([this, before] {
+@@ -733,7 +770,7 @@ void Seat::dispatchKeyToClients(Timestamp timestamp, uint32_t evdevCode, bool pr
+ void Seat::onKey(Timestamp timestamp, uint32_t evdevCode, bool pressed)
+ {
+     const bool suppressed = keySuppressed(evdevCode);
+-    if (!updateKeyState(evdevCode, pressed))
++    if (!updateKeyState(evdevCode, pressed, evdevCode))
+         return;
+     if (m_drag.key(evdevCode, pressed)) {
+         if (pressed)
+diff --git a/src/input/seat.h b/src/input/seat.h
+index 6c5c61d..3fa3078 100644
+--- a/src/input/seat.h
++++ b/src/input/seat.h
+@@ -18,6 +18,7 @@
+ 
+ #include "clipboard/selection.h"
+ #include "base/geometry.h"
++#include "base/signal.h"
+ #include "compositor/surface_observer.h"
+ #include "input/cursor_shape.h"
+ #include "input/drag.h"
+@@ -80,7 +81,10 @@ public:
+     }
+ 
+     // Keys held across the change stay held in the new state.
+-    bool setKeyboardLayout(const std::string &name);
++    bool setKeyboardLayout(const std::string &name, const std::string &options = {});
++    bool setKeyboardGroup(uint32_t group);
++    // Effective group or the list of available keyboard layouts changed.
++    base::Signal<> keyboardGroupChanged;
+ 
+     void setNumLock(bool enabled);
+ 
+@@ -173,7 +177,7 @@ public:
+ 
+     // Does not tell clients: dispatchKey() sends each key, then the modifiers it changed, since
+     // clients read a modifier key's event against the state before it.
+-    bool updateKeyState(uint32_t evdevCode, bool pressed);
++    bool updateKeyState(uint32_t evdevCode, bool pressed, uint32_t physicalCode);
+     void notifyKeyboardModifiers();
+     // After a key the clients never got: a Caps Lock toggled on the lock
+     // screen must reach them and the lights too, or the two states drift.
+diff --git a/src/input/xkb_tracker.cpp b/src/input/xkb_tracker.cpp
+index 8390179..06b765c 100644
+--- a/src/input/xkb_tracker.cpp
++++ b/src/input/xkb_tracker.cpp
+@@ -14,6 +14,7 @@
+ 
+ #include <linux/input-event-codes.h>
+ 
++#include "base/strings.h"
+ #include "core/logging.h"
+ 
+ namespace cutefish::input {
+@@ -28,7 +29,7 @@ XkbTracker::XkbTracker()
+ 
+ XkbTracker::~XkbTracker() = default;
+ 
+-bool XkbTracker::updateKeyboardLayout(const std::string &name)
++bool XkbTracker::updateKeyboardLayout(const std::string &name, const std::string &options)
+ {
+     const char *const locks[] = {XKB_MOD_NAME_CAPS, XKB_MOD_NAME_NUM};
+     bool locked[std::size(locks)] = {};
+@@ -37,24 +38,28 @@ bool XkbTracker::updateKeyboardLayout(const std::string &name)
+                 && xkb_state_mod_name_is_active(m_state.get(), locks[i], XKB_STATE_MODS_LOCKED)
+                         > 0;
+ 
+-    if (name.empty()) {
++    if (name.empty() && options.empty()) {
+         if (!updateKeyboardLayoutInternal(nullptr))
+             return false;
+     } else {
+-        // "layout-variant".
+-        std::string layout = name;
++        std::string layout;
+         std::string variant;
+-        const size_t dash = name.find('-');
+-        if (dash != std::string::npos) {
+-            layout = name.substr(0, dash);
+-            variant = name.substr(dash + 1);
++        for (const auto entry : base::strings::splitViews(name, ',')) {
++            if (!layout.empty()) {
++                layout += ',';
++                variant += ',';
++            }
++            const auto dash = entry.find('-');
++            layout += entry.substr(0, dash);
++            if (dash != std::string_view::npos)
++                variant += entry.substr(dash + 1);
+         }
+ 
+         xkb_rule_names names = {};
+         names.model = "pc101";
+         names.layout = layout.c_str();
+         names.variant = variant.c_str();
+-        names.options = "";
++        names.options = options.c_str();
+         if (!updateKeyboardLayoutInternal(&names))
+             return false;
+     }
+@@ -92,17 +97,75 @@ bool XkbTracker::updateKeyboardLayoutInternal(const xkb_rule_names *names)
+ 
+     m_keymap = std::move(keymap);
+     m_state = std::move(state);
++    m_physicalState.reset();
+     m_typesLatin = -1;
+     m_shiftState.reset();
+     return true;
+ }
+ 
+-void XkbTracker::updateKey(uint32_t evdevCode, bool pressed)
++uint32_t XkbTracker::layoutCount() const
++{
++    return m_keymap ? xkb_keymap_num_layouts(m_keymap.get()) : 0;
++}
++
++std::string_view XkbTracker::activeLayout() const
++{
++    std::string_view name = m_layoutName;
++    for (uint32_t group = modifiers().group; group > 0; --group) {
++        const auto comma = name.find(',');
++        if (comma == std::string_view::npos)
++            return {};
++        name.remove_prefix(comma + 1);
++    }
++    return name.substr(0, name.find(','));
++}
++
++std::string XkbTracker::layoutDescription(uint32_t group) const
++{
++    const char *name = group < layoutCount() ? xkb_keymap_layout_get_name(m_keymap.get(), group) : nullptr;
++    return name ? name : std::string();
++}
++
++static void selectGroup(xkb_state *state, uint32_t group)
++{
++    xkb_state_update_mask(state, xkb_state_serialize_mods(state, XKB_STATE_MODS_DEPRESSED),
++                          xkb_state_serialize_mods(state, XKB_STATE_MODS_LATCHED),
++                          xkb_state_serialize_mods(state, XKB_STATE_MODS_LOCKED), 0, 0, group);
++}
++
++bool XkbTracker::setLayoutGroup(uint32_t group)
++{
++    if (group >= layoutCount())
++        return false;
++    selectGroup(m_state.get(), group);
++    if (m_physicalState)
++        selectGroup(m_physicalState.get(), group);
++    m_typesLatin = -1;
++    return true;
++}
++
++bool XkbTracker::updateKey(uint32_t evdevCode, bool pressed, std::optional<uint32_t> physicalCode)
+ {
+     if (!m_state)
+-        return;
+-    xkb_state_update_key(m_state.get(), evdevCode + kEvdevToXkbOffset,
+-                         pressed ? XKB_KEY_DOWN : XKB_KEY_UP);
++        return false;
++    const auto direction = pressed ? XKB_KEY_DOWN : XKB_KEY_UP;
++    if (physicalCode && !m_physicalState && layoutCount() > 1) {
++        m_physicalState.reset(xkb_state_new(m_keymap.get()));
++        if (m_physicalState)
++            selectGroup(m_physicalState.get(), modifiers().group);
++    }
++    auto changed = xkb_state_update_key(m_state.get(), evdevCode + kEvdevToXkbOffset, direction);
++    if (m_physicalState) {
++        changed = xkb_state_update_key(m_physicalState.get(),
++                                       physicalCode.value_or(evdevCode) + kEvdevToXkbOffset, direction);
++        const auto group = xkb_state_serialize_layout(m_physicalState.get(), XKB_STATE_LAYOUT_EFFECTIVE);
++        if (group != xkb_state_serialize_layout(m_state.get(), XKB_STATE_LAYOUT_EFFECTIVE))
++            selectGroup(m_state.get(), group);
++    }
++    if (!(changed & XKB_STATE_LAYOUT_EFFECTIVE))
++        return false;
++    m_typesLatin = -1;
++    return true;
+ }
+ 
+ uint32_t XkbTracker::keysym(uint32_t evdevCode) const
+@@ -323,6 +386,7 @@ bool XkbTracker::copyLocks(const XkbTracker &source)
+                           xkb_state_serialize_layout(state, XKB_STATE_LAYOUT_DEPRESSED),
+                           xkb_state_serialize_layout(state, XKB_STATE_LAYOUT_LATCHED),
+                           lockedLayout);
++    m_typesLatin = -1;
+     return true;
+ }
+ 
+diff --git a/src/input/xkb_tracker.h b/src/input/xkb_tracker.h
+index 6b377a2..f21a2d5 100644
+--- a/src/input/xkb_tracker.h
++++ b/src/input/xkb_tracker.h
+@@ -11,6 +11,7 @@
+ #include <memory>
+ #include <optional>
+ #include <string>
++#include <string_view>
+ #include <vector>
+ 
+ #include <xkbcommon/xkbcommon.h>
+@@ -33,11 +34,16 @@ public:
+     XkbTracker &operator=(const XkbTracker &) = delete;
+     ~XkbTracker();
+ 
+-    // Everything after the first '-' is the variant; an empty name is the built-in default.
++    // Comma-separated layout[-variant] entries. An empty name uses the built-in default.
+     // Returns false and keeps the previous keymap on failure; only Caps Lock and Num Lock carry over.
+-    bool updateKeyboardLayout(const std::string &name);
++    bool updateKeyboardLayout(const std::string &name, const std::string &options = {});
++    uint32_t layoutCount() const;
++    std::string_view activeLayout() const;
++    std::string layoutDescription(uint32_t group) const;
++    bool setLayoutGroup(uint32_t group);
+ 
+-    void updateKey(uint32_t evdevCode, bool pressed);
++    // Returns whether the effective layout changed.
++    bool updateKey(uint32_t evdevCode, bool pressed, std::optional<uint32_t> physicalCode = {});
+ 
+     uint32_t keysym(uint32_t evdevCode) const;
+ 
+@@ -104,6 +110,8 @@ private:
+     std::unique_ptr<xkb_context, ContextDeleter> m_context;
+     std::unique_ptr<xkb_keymap, KeymapDeleter> m_keymap;
+     std::unique_ptr<xkb_state, StateDeleter> m_state;
++    // Group actions follow the physical keyboard even when Command swaps Alt and Meta.
++    std::unique_ptr<xkb_state, StateDeleter> m_physicalState;
+     mutable std::unique_ptr<xkb_keymap, KeymapDeleter> m_latinKeymap;
+     mutable bool m_latinKeymapFailed = false;
+     // A state with only Shift down, made on first use for the current keymap.
+diff --git a/src/shell/components.cmake b/src/shell/components.cmake
+index 5f4561e..9017291 100644
+--- a/src/shell/components.cmake
++++ b/src/shell/components.cmake
+@@ -20,6 +20,13 @@ target_link_libraries(cutefish-shell-osd PUBLIC cutefish-shell cutefish-shell-me
+     Cutefish::AudioClient)
+ target_link_libraries(cutefish-compositor PRIVATE cutefish-shell-osd)
+ 
++add_library(cutefish-shell-input-source STATIC
++    src/shell/inputsource/input_source_indicator.cpp
++    src/shell/inputsource/input_source_indicator.h
++)
++target_link_libraries(cutefish-shell-input-source PUBLIC cutefish-shell cutefish-shell-bar-items)
++target_link_libraries(cutefish-compositor PRIVATE cutefish-shell-input-source)
++
+ add_library(cutefish-shell-dock-view STATIC
+     src/shell/dock/dock_icon.cpp
+     src/shell/dock/dock_icon.h
+@@ -183,6 +190,8 @@ target_link_libraries(cutefish-compositor PRIVATE cutefish-shell-controlcenter)
+ add_library(cutefish-shell-bar-items STATIC
+     src/shell/menubar/bar_item.cpp
+     src/shell/menubar/bar_item.h
++    src/shell/menubar/input_source_badge.cpp
++    src/shell/menubar/input_source_badge.h
+     src/shell/menubar/menu_bar_panels.h
+     src/shell/menubar/status_icon.cpp
+     src/shell/menubar/status_icon.h
+diff --git a/src/shell/inputsource/input_source_indicator.cpp b/src/shell/inputsource/input_source_indicator.cpp
+new file mode 100644
+index 0000000..8c288bf
+--- /dev/null
++++ b/src/shell/inputsource/input_source_indicator.cpp
+@@ -0,0 +1,224 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "shell/inputsource/input_source_indicator.h"
++
++#include <algorithm>
++#include <cmath>
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "compositor/surface.h"
++#include "core/main_loop.h"
++#include "input/input_sources.h"
++#include "shell/menubar/input_source_badge.h"
++#include "shell/shell_data.h"
++#include "shell/shell_window.h"
++#include "ui/label.h"
++#include "ui/painter.h"
++#include "ui/theme.h"
++
++namespace cutefish::shell {
++
++static constexpr double kListRadius = 12;
++static constexpr double kRowRadius = 6;
++static constexpr double kRowPadding = 8;
++// Wide enough for the letters of every row, so the names start at one line.
++static constexpr double kBadgeColumn = 30;
++
++namespace {
++
++class SourceRow final : public ui::View
++{
++public:
++    SourceRow(const std::string &label, const std::string &name, bool current)
++        : m_current(current)
++    {
++        const ui::Theme &theme = ui::Theme::current();
++        m_badge = addChild<InputSourceBadge>();
++        m_badge->setText(label);
++        if (current)
++            m_badge->setColors(theme.highlightedText, theme.highlight);
++        else
++            m_badge->setColors(theme.text, theme.darkMode ? ui::Color {0, 0, 0, 255}
++                                                               : ui::Color {255, 255, 255, 255});
++        m_name = addChild<ui::Label>();
++        m_name->setText(name);
++        m_name->setColor(current ? theme.highlightedText : theme.text);
++    }
++
++    ui::SizeF sizeHint() const override
++    {
++        return {kRowPadding + kBadgeColumn + kRowPadding + std::ceil(m_name->sizeHint().width) + kRowPadding,
++                double(InputSourceIndicator::kRowHeight)};
++    }
++
++protected:
++    void layout() override
++    {
++        const double height = localRect().height;
++        const ui::SizeF badge = m_badge->sizeHint();
++        m_badge->setGeometry({kRowPadding + (kBadgeColumn - badge.width) / 2, (height - badge.height) / 2,
++                              badge.width, badge.height});
++        const ui::SizeF name = m_name->sizeHint();
++        const double x = kRowPadding + kBadgeColumn + kRowPadding;
++        m_name->setGeometry({x, (height - name.height) / 2, localRect().width - x - kRowPadding, name.height});
++    }
++
++    void paint(ui::Painter &painter) override
++    {
++        if (m_current)
++            painter.fillRoundedRect(localRect(), kRowRadius, ui::Theme::current().highlight);
++    }
++
++private:
++    const bool m_current;
++    InputSourceBadge *m_badge;
++    ui::Label *m_name;
++};
++
++class SourceList final : public ui::View
++{
++public:
++    explicit SourceList(const input::InputSources &sources)
++    {
++        for (uint32_t i = 0; i < sources.count(); ++i)
++            m_rows.push_back(addChild<SourceRow>(sources.label(i), sources.name(i), i == sources.current()));
++    }
++
++    ui::SizeF sizeHint() const override
++    {
++        double width = 0;
++        for (const SourceRow *row : m_rows)
++            width = std::max(width, row->sizeHint().width);
++        return {width + 2 * InputSourceIndicator::kListPadding,
++                double(m_rows.size() * InputSourceIndicator::kRowHeight + 2 * InputSourceIndicator::kListPadding)};
++    }
++
++protected:
++    void layout() override
++    {
++        double y = InputSourceIndicator::kListPadding;
++        for (SourceRow *row : m_rows) {
++            row->setGeometry({double(InputSourceIndicator::kListPadding), y,
++                              localRect().width - 2 * InputSourceIndicator::kListPadding,
++                              double(InputSourceIndicator::kRowHeight)});
++            y += InputSourceIndicator::kRowHeight;
++        }
++    }
++
++private:
++    std::vector<SourceRow *> m_rows;
++};
++
++base::Size ceiled(const ui::SizeF &size)
++{
++    return base::Size(int(std::ceil(size.width)), int(std::ceil(size.height)));
++}
++
++} // namespace
++
++InputSourceIndicator::InputSourceIndicator(Shell *shell)
++    : m_shell(shell)
++    , m_hideTimer(core::mainLoop())
++{
++    m_window = std::make_unique<ShellWindow>(shell, wm::WindowRole::Osd);
++    m_window->setFocusPolicy(wm::FocusPolicy::NoFocus);
++    m_window->setAcceptsInput(false);
++    m_hideTimer.setSingleShot(true);
++    m_hideTimer.setInterval(kHideDelay);
++    m_hideTimer.onTimeout = [this] {
++        // The list stays while the keys are held.
++        if (!m_list || !m_shell->inputSources()->isCycling())
++            hide();
++    };
++    if (input::InputSources *sources = m_shell->inputSources()) {
++        m_subscriptions.push_back(sources->switched.connect([this](bool list) { present(list); }));
++        m_subscriptions.push_back(sources->cycleEnded.connect([this] {
++            if (m_list)
++                hide();
++        }));
++    }
++}
++
++InputSourceIndicator::~InputSourceIndicator()
++{
++    m_subscriptions.clear();
++    m_window.reset();
++}
++
++bool InputSourceIndicator::isShown() const
++{
++    return m_window->isShown();
++}
++
++void InputSourceIndicator::hide()
++{
++    m_hideTimer.stop();
++    m_window->hide();
++}
++
++void InputSourceIndicator::present(bool list)
++{
++    const input::InputSources &sources = *m_shell->inputSources();
++    const std::optional<base::Rect> caret = m_shell->caretRectangle();
++    // The menu bar tells it as well, so the letters show only where they
++    // belong.
++    if (!list && !caret) {
++        hide();
++        return;
++    }
++    m_list = list;
++    const ui::Theme &theme = ui::Theme::current();
++    base::Size size;
++    if (list) {
++        auto content = std::make_unique<SourceList>(sources);
++        size = ceiled(content->sizeHint());
++        m_window->setContentView(std::move(content));
++    } else {
++        auto content = std::make_unique<InputSourceBadge>();
++        content->setHeight(kBadgeHeight);
++        content->setText(sources.label(sources.current()));
++        content->setColors(theme.highlight, theme.highlightedText);
++        size = ceiled(content->sizeHint());
++        m_window->setContentView(std::move(content));
++    }
++    m_window->surface()->setCastsShadow(list);
++    m_window->setGeometry(caret ? placeAt(*caret, size) : centred(size));
++    if (list) {
++        const render::GlassParams glass =
++                theme.darkMode ? popupGlass(0.17, 0.17, 0.19, 0.6) : popupGlass(1, 1, 1, 0.6);
++        m_window->setBackgroundBlur(base::Rect(base::Point(), size), int(kListRadius), glass);
++    } else {
++        m_window->setBackgroundBlur({}, 0);
++    }
++    m_window->show();
++    m_hideTimer.start();
++}
++
++base::Rect InputSourceIndicator::placeAt(const base::Rect &caret, const base::Size &size) const
++{
++    int x = caret.x() + (caret.width() - size.width()) / 2;
++    int y = caret.y() + caret.height() + kCaretGap;
++    if (const Shell::Output *output = m_shell->outputAt(caret.topLeft())) {
++        const base::Rect &screen = output->bounds;
++        if (y + size.height() > screen.y() + screen.height())
++            y = caret.y() - kCaretGap - size.height();
++        x = std::max(screen.x(), std::min(x, screen.x() + screen.width() - size.width()));
++        y = std::max(screen.y(), std::min(y, screen.y() + screen.height() - size.height()));
++    }
++    return base::Rect(base::Point(x, y), size);
++}
++
++base::Rect InputSourceIndicator::centred(const base::Size &size) const
++{
++    const Shell::Output *output = m_shell->output({});
++    const base::Rect screen = output ? output->bounds : base::Rect();
++    return base::Rect(base::Point(screen.x() + (screen.width() - size.width()) / 2,
++                                  screen.y() + (screen.height() - size.height()) / 2),
++                      size);
++}
++
++} // namespace cutefish::shell
+diff --git a/src/shell/inputsource/input_source_indicator.h b/src/shell/inputsource/input_source_indicator.h
+new file mode 100644
+index 0000000..e2b6659
+--- /dev/null
++++ b/src/shell/inputsource/input_source_indicator.h
+@@ -0,0 +1,57 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CUTEFISH_SHELL_INPUTSOURCE_INPUT_SOURCE_INDICATOR_H_
++#define CUTEFISH_SHELL_INPUTSOURCE_INPUT_SOURCE_INDICATOR_H_
++
++#include <chrono>
++#include <memory>
++#include <vector>
++
++#include "base/geometry.h"
++#include "base/signal.h"
++#include "base/timer.h"
++#include "shell/shell.h"
++
++namespace cutefish::shell {
++
++class ShellWindow;
++
++// What a keyboard shortcut for the input sources shows where the user types:
++// the letters of the new one for a moment, or, while the keys are held, all of
++// them with the new one selected.
++class InputSourceIndicator : public Component
++{
++public:
++    static constexpr int kBadgeHeight = 20;
++    static constexpr int kRowHeight = 28;
++    static constexpr int kListPadding = 6;
++    // Between the text cursor and what shows at it.
++    static constexpr int kCaretGap = 4;
++    static constexpr std::chrono::milliseconds kHideDelay {1000};
++
++    explicit InputSourceIndicator(Shell *shell);
++    ~InputSourceIndicator() override;
++
++    ShellWindow *window() const { return m_window.get(); }
++    bool isShown() const;
++    bool showsList() const { return isShown() && m_list; }
++
++private:
++    void present(bool list);
++    void hide();
++    // Of `size` at the text cursor `caret`, inside the screen it is on.
++    base::Rect placeAt(const base::Rect &caret, const base::Size &size) const;
++    base::Rect centred(const base::Size &size) const;
++
++    Shell *m_shell;
++    std::unique_ptr<ShellWindow> m_window;
++    bool m_list = false;
++    base::Timer m_hideTimer;
++    std::vector<base::Subscription> m_subscriptions;
++};
++
++} // namespace cutefish::shell
++
++#endif // CUTEFISH_SHELL_INPUTSOURCE_INPUT_SOURCE_INDICATOR_H_
+diff --git a/src/shell/menubar/input_source_badge.cpp b/src/shell/menubar/input_source_badge.cpp
+new file mode 100644
+index 0000000..a012a28
+--- /dev/null
++++ b/src/shell/menubar/input_source_badge.cpp
+@@ -0,0 +1,105 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "shell/menubar/input_source_badge.h"
++
++#include <algorithm>
++#include <cmath>
++
++#include "ui/label.h"
++#include "ui/painter.h"
++
++namespace cutefish::shell {
++
++static constexpr double kLetterShare = 0.68;
++static constexpr double kPaddingShare = 0.28;
++static constexpr double kRadiusShare = 0.25;
++
++InputSourceBadge::InputSourceBadge()
++{
++    m_label = addChild<ui::Label>();
++    m_label->setWeight(600);
++    m_label->setSubpixelAntialiasing(false);
++    m_label->setElide(ui::Label::Elide::None);
++    m_label->setFontSize(std::round(m_height * kLetterShare));
++}
++
++void InputSourceBadge::setHeight(double height)
++{
++    m_height = height;
++    m_label->setFontSize(std::round(height * kLetterShare));
++    requestLayout();
++}
++
++void InputSourceBadge::setText(const std::string &text)
++{
++    if (text == m_label->text())
++        return;
++    m_label->setText(text);
++    requestLayout();
++}
++
++const std::string &InputSourceBadge::text() const
++{
++    return m_label->text();
++}
++
++void InputSourceBadge::setColors(ui::Color plate, ui::Color text)
++{
++    m_plate = plate;
++    m_label->setColor(text);
++    requestPaint();
++}
++
++ui::SizeF InputSourceBadge::sizeHint() const
++{
++    const double text = std::ceil(m_label->sizeHint().width);
++    return {std::max(m_height, text + 2 * std::round(m_height * kPaddingShare)), m_height};
++}
++
++void InputSourceBadge::layout()
++{
++    const ui::RectF bounds = localRect();
++    const ui::SizeF size = m_label->sizeHint();
++    m_label->setGeometry({(bounds.width - size.width) / 2, (bounds.height - size.height) / 2, size.width,
++                          size.height});
++}
++
++void InputSourceBadge::paint(ui::Painter &painter)
++{
++    painter.fillRoundedRect(localRect(), geometry().height * kRadiusShare, m_plate);
++}
++
++InputSourceItem::InputSourceItem(BarContext *bar)
++    : BarItem(bar)
++{
++    setInsets(BarContext::kHighlightGap / 2, BarContext::kHighlightGap / 2);
++    m_badge = addChild<InputSourceBadge>();
++    updateLook();
++}
++
++void InputSourceItem::setText(const std::string &text)
++{
++    m_badge->setText(text);
++    requestLayout();
++}
++
++double InputSourceItem::preferredWidth() const
++{
++    return BarContext::kItemGap + m_badge->sizeHint().width + BarContext::kSmallSpacing * 2;
++}
++
++void InputSourceItem::updateLook()
++{
++    m_badge->setColors(bar()->textColor(), bar()->lightContents() ? ui::Color {0, 0, 0, 255}
++                                                                  : ui::Color {255, 255, 255, 255});
++    barChanged();
++}
++
++void InputSourceItem::layout()
++{
++    m_badge->setGeometry(centred(m_badge->sizeHint()));
++}
++
++} // namespace cutefish::shell
+diff --git a/src/shell/menubar/input_source_badge.h b/src/shell/menubar/input_source_badge.h
+new file mode 100644
+index 0000000..4ea29c4
+--- /dev/null
++++ b/src/shell/menubar/input_source_badge.h
+@@ -0,0 +1,65 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CUTEFISH_SHELL_MENUBAR_INPUT_SOURCE_BADGE_H_
++#define CUTEFISH_SHELL_MENUBAR_INPUT_SOURCE_BADGE_H_
++
++#include <string>
++
++#include "shell/menubar/bar_item.h"
++#include "ui/view.h"
++
++namespace cutefish::ui {
++class Label;
++}
++
++namespace cutefish::shell {
++
++// The letters of a keyboard layout on a filled plate, such as "DE".
++class InputSourceBadge : public ui::View
++{
++public:
++    static constexpr double kHeight = 14;
++
++    InputSourceBadge();
++
++    // The height of the plate; the letters follow it.
++    void setHeight(double height);
++    void setText(const std::string &text);
++    const std::string &text() const;
++    void setColors(ui::Color plate, ui::Color text);
++
++    ui::SizeF sizeHint() const override;
++
++protected:
++    void layout() override;
++    void paint(ui::Painter &painter) override;
++
++private:
++    double m_height = kHeight;
++    ui::Color m_plate;
++    ui::Label *m_label;
++};
++
++// The badge of the current layout in the menu bar.
++class InputSourceItem : public BarItem
++{
++public:
++    explicit InputSourceItem(BarContext *bar);
++
++    void setText(const std::string &text);
++    const std::string &text() const { return m_badge->text(); }
++    double preferredWidth() const;
++    void updateLook();
++
++protected:
++    void layout() override;
++
++private:
++    InputSourceBadge *m_badge;
++};
++
++} // namespace cutefish::shell
++
++#endif // CUTEFISH_SHELL_MENUBAR_INPUT_SOURCE_BADGE_H_
+diff --git a/src/shell/menubar/menu_bar_window.cpp b/src/shell/menubar/menu_bar_window.cpp
+index ea0340b..aba1a53 100644
+--- a/src/shell/menubar/menu_bar_window.cpp
++++ b/src/shell/menubar/menu_bar_window.cpp
+@@ -20,10 +20,12 @@
+ #include "base/locale.h"
+ #include "core/main_loop.h"
+ #include "cutefish/powerprofiles/power_profiles.h"
++#include "input/input_sources.h"
+ #include "shell/shell_window.h"
+ #include "shell/common/task_windows.h"
+ #include "shell/menubar/clock_format.h"
+ #include "shell/menubar/device_usage.h"
++#include "shell/menubar/input_source_badge.h"
+ #include "shell/menubar/menu_bar_backdrop.h"
+ #include "shell/menubar/status_icon.h"
+ #include "shell/menubar/status_items_view.h"
+@@ -175,6 +177,10 @@ MenuBarWindow::MenuBarWindow(Shell *shell, std::unique_ptr<MenuBar> menuBar, Men
+     m_tray->setName("tray");
+     m_tray->onCountChanged = [this] { layoutRow(); };
+ 
++    m_inputSource = m_root->addChild<InputSourceItem>(this);
++    m_inputSource->setName("input-source");
++    m_inputSource->onClicked = [this](const ui::PointerEvent &) { toggleInputMenu(); };
++
+     const auto statusIcon = [this](const char *name, Panel panel, std::optional<MenuBar::Control> control) {
+         StatusIcon *icon = m_root->addChild<StatusIcon>(this);
+         icon->setName(name);
+@@ -237,8 +243,11 @@ MenuBarWindow::MenuBarWindow(Shell *shell, std::unique_ptr<MenuBar> menuBar, Men
+     if (bus && !m_primaryBar)
+         setDeviceUsage(DeviceUsage::create(&m_shell->tasks()));
+     m_subscriptions.push_back(m_window->mappedChanged.connect([this] { updateLook(); }));
++    if (input::InputSources *sources = m_shell->inputSources())
++        m_subscriptions.push_back(sources->changed.connect([this] { updateInputSource(); }));
+ 
+     updateGeometry();
++    updateInputSource();
+     updateBattery();
+     updateIndicators();
+     updateLook();
+@@ -472,6 +481,7 @@ void MenuBarWindow::updateLook()
+     }
+     for (StatusIcon *icon : {m_volume, m_bluetooth, m_network, m_battery, m_search, m_control})
+         icon->updateLook();
++    m_inputSource->updateLook();
+     m_clock->updateLook();
+     m_recording->updateLook();
+     m_agentControl->updateLook();
+@@ -632,12 +642,25 @@ void MenuBarWindow::layoutRow()
+     preferred(m_statusItems, m_statusItems->preferredWidth());
+     m_tray->setVisible(m_tray->count() > 0);
+     preferred(m_tray, m_tray->preferredWidth());
++    preferred(m_inputSource, m_inputSource->preferredWidth());
+     for (StatusIcon *icon : {m_volume, m_bluetooth, m_network, m_battery, m_search, m_control})
+         preferred(icon, icon->preferredWidth());
+     preferred(m_clock, m_clock->preferredWidth());
+     m_root->requestLayout();
+ }
+ 
++void MenuBarWindow::updateInputSource()
++{
++    // Its ticks are those of the moment it opened.
++    if (m_controlMenuIcon == m_inputSource)
++        closeControlMenu();
++    const input::InputSources *sources = m_shell->inputSources();
++    m_inputSource->setVisible(sources && sources->menuShown());
++    if (sources)
++        m_inputSource->setText(sources->label(sources->current()));
++    layoutRow();
++}
++
+ void MenuBarWindow::updateClock()
+ {
+     const auto now = std::chrono::system_clock::now();
+@@ -786,9 +809,38 @@ void MenuBarWindow::closePanels()
+         panels->closePanels();
+ }
+ 
++void MenuBarWindow::toggleInputMenu()
++{
++    toggleItemMenu(m_inputSource, [this](ui::Menu &menu) {
++        input::InputSources *sources = m_shell->inputSources();
++        for (uint32_t i = 0; i < sources->count(); ++i) {
++            const size_t row = menu.addItem(sources->name(i), [sources, i] { sources->select(i); });
++            menu.setItemChecked(row, i == sources->current());
++        }
++        menu.addSeparator();
++        menu.addItem(tr("Open Keyboard Settings…"), [shell = m_shell] { shell->openSettings({"-m", "keyboard"}); });
++    });
++}
++
+ void MenuBarWindow::toggleControlMenu(StatusIcon *icon, MenuBar::Control control)
+ {
+-    const bool wasOpen = m_controlMenu && m_controlMenu->isOpen() && m_controlMenuIcon == icon;
++    toggleItemMenu(icon, [this, control](ui::Menu &menu) {
++        if (control == MenuBar::Control::Battery) {
++            Battery &battery = m_menuBar->battery();
++            const size_t percentage = menu.addItem(tr("Show Percentage"), [&battery] {
++                battery.setShowPercentage(!battery.showPercentage());
++            });
++            menu.setItemChecked(percentage, battery.showPercentage());
++            menu.addSeparator();
++        }
++        menu.addItem(tr("Remove"),
++                     [menuBar = m_menuBar.get(), control] { menuBar->setControlShown(control, false); });
++    });
++}
++
++void MenuBarWindow::toggleItemMenu(BarItem *item, const std::function<void(ui::Menu &)> &fill)
++{
++    const bool wasOpen = m_controlMenu && m_controlMenu->isOpen() && m_controlMenuIcon == item;
+     closePopups();
+     if (wasOpen)
+         return;
+@@ -800,23 +852,16 @@ void MenuBarWindow::toggleControlMenu(StatusIcon *icon, MenuBar::Control control
+     }
+     m_controlMenu = std::make_unique<ui::Menu>();
+     ui::Menu &menu = *m_controlMenu;
+-    if (control == MenuBar::Control::Battery) {
+-        Battery &battery = m_menuBar->battery();
+-        const size_t percentage = menu.addItem(tr("Show Percentage"),
+-                                               [&battery] { battery.setShowPercentage(!battery.showPercentage()); });
+-        menu.setItemChecked(percentage, battery.showPercentage());
+-        menu.addSeparator();
+-    }
+-    menu.addItem(tr("Remove"), [menuBar = m_menuBar.get(), control] { menuBar->setControlShown(control, false); });
++    fill(menu);
+     menu.onClosed = [this] {
+-        if (StatusIcon *icon = std::exchange(m_controlMenuIcon, nullptr))
+-            icon->setContextMenuPressed(false);
++        if (BarItem *item = std::exchange(m_controlMenuIcon, nullptr))
++            item->setContextMenuPressed(false);
+     };
+ 
+-    m_controlMenuIcon = icon;
+-    icon->setContextMenuPressed(true);
++    m_controlMenuIcon = item;
++    item->setContextMenuPressed(true);
+     menu.setAvailableGeometry(availableGeometry());
+-    menu.popupAt(icon->window(), icon->mapToWindow({icon->leftInset(), icon->geometry().height + kMenuGap}));
++    menu.popupAt(item->window(), item->mapToWindow({item->leftInset(), item->geometry().height + kMenuGap}));
+ }
+ 
+ void MenuBarWindow::closeControlMenu()
+diff --git a/src/shell/menubar/menu_bar_window.h b/src/shell/menubar/menu_bar_window.h
+index ebfaf08..ba39590 100644
+--- a/src/shell/menubar/menu_bar_window.h
++++ b/src/shell/menubar/menu_bar_window.h
+@@ -25,6 +25,7 @@ class Menu;
+ namespace cutefish::shell {
+ 
+ class ClockItem;
++class InputSourceItem;
+ class DeviceUsage;
+ class VpnNotifier;
+ class ShellWindow;
+@@ -95,6 +96,7 @@ public:
+     StatusIcon *batteryIcon() const { return m_battery; }
+     StatusIcon *searchIcon() const { return m_search; }
+     StatusIcon *controlIcon() const { return m_control; }
++    InputSourceItem *inputSourceItem() const { return m_inputSource; }
+     ClockItem *clock() const { return m_clock; }
+     ui::Menu *controlMenu() const { return m_controlMenu.get(); }
+     bool lightContents() const override;
+@@ -127,7 +129,10 @@ private:
+     void updateBattery();
+     void layoutRow();
+     void armClock();
++    void updateInputSource();
++    void toggleInputMenu();
+     void toggleControlMenu(StatusIcon *icon, MenuBar::Control control);
++    void toggleItemMenu(BarItem *item, const std::function<void(ui::Menu &)> &fill);
+     void closeControlMenu();
+     MenuBarPanels *panelsFor(MenuBarPanels::Panel panel) const;
+     BarItem *itemFor(MenuBarPanels::Panel panel) const;
+@@ -153,6 +158,7 @@ private:
+     StopItem *m_agentControl = nullptr;
+     StatusItemsView *m_statusItems = nullptr;
+     SystemTrayView *m_tray = nullptr;
++    InputSourceItem *m_inputSource = nullptr;
+     StatusIcon *m_volume = nullptr;
+     StatusIcon *m_bluetooth = nullptr;
+     StatusIcon *m_network = nullptr;
+@@ -161,7 +167,7 @@ private:
+     StatusIcon *m_control = nullptr;
+     ClockItem *m_clock = nullptr;
+     std::unique_ptr<ui::Menu> m_controlMenu;
+-    StatusIcon *m_controlMenuIcon = nullptr;
++    BarItem *m_controlMenuIcon = nullptr;
+     // The rest of the primary output's: a bar whose output went is put away for
+     // the next one, as panels still closing refer to it.
+     std::vector<std::unique_ptr<MenuBarWindow>> m_otherBars;
+diff --git a/src/shell/search/search_sources.cpp b/src/shell/search/search_sources.cpp
+index 340f2ec..85b9cb2 100644
+--- a/src/shell/search/search_sources.cpp
++++ b/src/shell/search/search_sources.cpp
+@@ -137,6 +137,7 @@ constexpr SettingsPage kSettingsPages[] = {
+         {"mouse", "Mouse", "pointer speed, acceleration, natural scrolling, left-handed"},
+         {"touchpad", "Touchpad", "trackpad, tap to click, natural scrolling, secondary click, pointer speed"},
+         {"printers", "Printers & Scanners", "printer, scanner, print, scan, paper size, default printer, queue"},
++        {"inputsources", "Input Sources", "keyboard layout, language, input menu"},
+         {"about", "About", "system, version, kernel, processor, memory, storage, hardware"},
+         {"language", "Language & Region",
+          "region, locale, system language, country, formats, first day of week, measurement system, temperature"},
+diff --git a/src/shell/shell.h b/src/shell/shell.h
+index df24e38..ed72dfc 100644
+--- a/src/shell/shell.h
++++ b/src/shell/shell.h
+@@ -7,6 +7,7 @@
+ 
+ #include <functional>
+ #include <memory>
++#include <optional>
+ #include <string>
+ #include <vector>
+ 
+@@ -31,6 +32,7 @@ class DisplayManager;
+ }
+ 
+ namespace cutefish::input {
++class InputSources;
+ class Seat;
+ }
+ 
+@@ -87,6 +89,10 @@ struct ShellEnvironment {
+     // has, as text; null where there is no keyboard.
+     std::function<void(const std::string &action)> performAction;
+     std::function<std::string(const std::string &action)> actionShortcut;
++    // Null where there is no keyboard to switch.
++    input::InputSources *inputSources = nullptr;
++    // Where the user types, in global coordinates; nullopt where nobody knows.
++    std::function<std::optional<base::Rect>()> caretRectangle;
+ };
+ 
+ // Created by CompositorShell outside the greeter.
+@@ -115,6 +121,11 @@ public:
+     wm::WindowManager *windowManager() const { return m_environment.windowManager; }
+     input::Seat *seat() const { return m_environment.seat; }
+     base::dbus::Connection *bus() const { return m_environment.bus; }
++    input::InputSources *inputSources() const { return m_environment.inputSources; }
++    std::optional<base::Rect> caretRectangle() const
++    {
++        return m_environment.caretRectangle ? m_environment.caretRectangle() : std::nullopt;
++    }
+     std::string shortcutText(const std::string &key, uint32_t modifiers, bool activeWindow) const
+     {
+         return m_environment.shortcutText ? m_environment.shortcutText(key, modifiers, activeWindow) : std::string();
+diff --git a/src/wayland/protocols/input_method.cpp b/src/wayland/protocols/input_method.cpp
+index 7a2b4fa..dfa2eba 100644
+--- a/src/wayland/protocols/input_method.cpp
++++ b/src/wayland/protocols/input_method.cpp
+@@ -875,6 +875,17 @@ bool InputMethodManager::grabsKeyboard() const
+             && m_impl->current(m_impl->method) && m_impl->grabGeneration == m_impl->generation;
+ }
+ 
++std::optional<base::Rect> InputMethodManager::caretRectangle() const
++{
++    const auto *node = hasFocusedTextInput() ? m_impl->m_seat->focusedSurface()->node() : nullptr;
++    if (!node)
++        return std::nullopt;
++    const std::optional<base::Rect> &rectangle = m_impl->m_active->state().rectangle;
++    if (!rectangle || rectangle->height() <= 0)
++        return std::nullopt;
++    return rectangle->translated(node->absolutePosition());
++}
++
+ bool InputMethodManager::commitText(const std::string &text)
+ {
+     if (!hasFocusedTextInput() || !validImeText(text))
+diff --git a/src/wayland/protocols/input_method.h b/src/wayland/protocols/input_method.h
+index e19a40b..dedf12d 100644
+--- a/src/wayland/protocols/input_method.h
++++ b/src/wayland/protocols/input_method.h
+@@ -7,6 +7,7 @@
+ #include "base/geometry.h"
+ #include <functional>
+ #include <memory>
++#include <optional>
+ #include <string>
+ #include <wayland-server-core.h>
+ 
+@@ -55,6 +56,10 @@ public:
+ 
+     bool grabsKeyboard() const;
+ 
++    // The text cursor of the focused text field in output coordinates; nullopt
++    // without one, or where the application does not tell.
++    std::optional<base::Rect> caretRectangle() const;
++
+     // False, and nothing sent, without an enabled text field.
+     bool commitText(const std::string &text);
+ 
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 1887182..0ddd813 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -128,6 +128,8 @@ cutefish_add_test(accelerator_dispatch_test cutefish-accelerators cutefish-sessi
+     cutefish-scene)
+ cutefish_add_test(accelerator_switching_test cutefish-accelerators cutefish-session cutefish-wm
+     cutefish-scene)
++cutefish_add_test(input_sources_test cutefish-accelerators cutefish-session cutefish-wm
++    cutefish-scene)
+ cutefish_add_test(xdg_decoration_protocol_test cutefish-wayland-shell cutefish-wayland-input
+     cutefish-decoration PkgConfig::WaylandClient)
+ add_executable(cutefish-subsurface-demo manual/subsurface_client.cpp)
+diff --git a/tests/accelerator_dispatch_test.cpp b/tests/accelerator_dispatch_test.cpp
+index 0749561..1478e25 100644
+--- a/tests/accelerator_dispatch_test.cpp
++++ b/tests/accelerator_dispatch_test.cpp
+@@ -929,3 +929,46 @@ TEST_F(AcceleratorTest, HeldKeysMatchChromiumsZoomEntriesAsTheMenuBarAsks)
+     EXPECT_EQ("-", entryFor(command, {KEY_LEFTMETA}, KEY_SLASH));
+     EXPECT_EQ("", entryFor(command, {KEY_LEFTMETA}, KEY_EQUAL));
+ }
++
++// Meta+V is Meta+V under a layout of another script, where the key itself
++// types no Latin letter.
++TEST_F(AcceleratorTest, ALayoutWithoutLatinLettersKeepsTheShortcuts)
++{
++    const auto slot = configuration->setCustomCommand(std::nullopt, "Launcher", "launcher --toggle");
++    ASSERT_TRUE(slot);
++    ASSERT_EQ(AcceleratorConfigResult::Success,
++              configuration->addUserAccelerator(*slot, Accelerator(XKB_KEY_q, ControlDown | AltDown)));
++
++    int toggles = 0;
++    size_t commands = 0;
++    // The Hebrew layout types a slash on the Q key.
++    for (const char *layout : {"il", "ru", "us"}) {
++        SCOPED_TRACE(layout);
++        ASSERT_TRUE(seat.xkbTracker()->updateKeyboardLayout(layout));
++        chord({KEY_LEFTMETA}, KEY_V);
++        EXPECT_EQ(++toggles, delegate.clipboardHistoryToggles);
++        chord({KEY_LEFTCTRL, KEY_LEFTALT}, KEY_Q);
++        EXPECT_EQ(++commands, delegate.commands.size());
++        tap(KEY_V);
++        EXPECT_EQ(toggles, delegate.clipboardHistoryToggles);
++    }
++
++    // A layout with Latin letters keeps them where it has them.
++    ASSERT_TRUE(seat.xkbTracker()->updateKeyboardLayout("fr"));
++    chord({KEY_LEFTCTRL, KEY_LEFTALT}, KEY_Q);
++    EXPECT_EQ(commands, delegate.commands.size());
++    chord({KEY_LEFTCTRL, KEY_LEFTALT}, KEY_A);
++    EXPECT_EQ(++commands, delegate.commands.size());
++}
++
++// The keypad keeps its own keys, and AltGr types under such a layout too.
++TEST(ShortcutKeysymTest, OnlyShortcutsBorrowTheUsKey)
++{
++    input::XkbTracker tracker;
++    ASSERT_TRUE(tracker.updateKeyboardLayout("il"));
++    EXPECT_EQ(uint32_t(XKB_KEY_v), shortcutKeysym(tracker, KEY_V, MetaDown));
++    EXPECT_EQ(tracker.baseKeysym(KEY_V), shortcutKeysym(tracker, KEY_V, ShiftDown));
++    EXPECT_EQ(tracker.baseKeysym(KEY_V), shortcutKeysym(tracker, KEY_V, ControlDown | AltGrDown));
++    EXPECT_EQ(tracker.baseKeysym(KEY_KP1), shortcutKeysym(tracker, KEY_KP1, MetaDown));
++    EXPECT_EQ(uint32_t(XKB_KEY_Left), shortcutKeysym(tracker, KEY_LEFT, MetaDown));
++}
+diff --git a/tests/accelerator_switching_test.cpp b/tests/accelerator_switching_test.cpp
+index f96d6df..bdcd661 100644
+--- a/tests/accelerator_switching_test.cpp
++++ b/tests/accelerator_switching_test.cpp
+@@ -364,6 +364,20 @@ TEST_F(ApplicationWindowsTest, OnAGermanKeyboardItIsTheKeyLeftOfY)
+     EXPECT_EQ(third, afterCommandShift(KEY_EQUAL));
+ }
+ 
++TEST_F(ApplicationWindowsTest, ItIsTheSameKeyWithEveryInputSource)
++{
++    ASSERT_TRUE(seat.setKeyboardLayout("us,de,ru"));
++    wm::Window *first = open("editor");
++    wm::Window *second = open("editor");
++    for (uint32_t group = 0; group < 3; ++group) {
++        SCOPED_TRACE(group);
++        ASSERT_TRUE(seat.setKeyboardGroup(group));
++        controller->setUsePositionalLookup(usesPositionalShortcuts(*seat.xkbTracker()));
++        EXPECT_EQ(first, afterCommand(KEY_102ND));
++        EXPECT_EQ(second, afterCommand(KEY_GRAVE));
++    }
++}
++
+ TEST_F(ApplicationWindowsTest, TheKeyNextToShiftWorksWithAUsLayoutOnAnIsoKeyboard)
+ {
+     wm::Window *first = open("editor");
+diff --git a/tests/accelerator_test.cpp b/tests/accelerator_test.cpp
+index 83cf81d..be3747b 100644
+--- a/tests/accelerator_test.cpp
++++ b/tests/accelerator_test.cpp
+@@ -613,7 +613,7 @@ TEST_F(AcceleratorTest, ServiceListsActionsWithTheirDefaultsOverTheBus)
+     const auto reply = proxy.call("accelerators");
+     ASSERT_FALSE(reply.isError()) << reply.error().message;
+     const base::json::Value actions = parse(reply.value<std::string>().value_or(""))["actions"];
+-    EXPECT_EQ(55u, actions.size());
++    EXPECT_EQ(57u, actions.size());
+     bool sawMaximize = false;
+     bool sawOverview = false;
+     for (const base::json::Value &action : actions.toArray()) {
+@@ -701,3 +701,14 @@ TEST_F(AcceleratorTest, MediaKeysDispatchAndCanBeReassignedWithoutRepeating)
+     EXPECT_EQ(AcceleratorAction::MediaPlayPause, *reloaded.findAcceleratorAction(custom));
+     EXPECT_FALSE(reloaded.findAcceleratorAction(original));
+ }
++
++// A shortcut recorded under another script is stored by its Latin letter.
++TEST_F(AcceleratorTest, ServiceStoresTheLatinLetterUnderAnotherScript)
++{
++    AcceleratorService service(configuration.get(), controller.get(), seat.xkbTracker());
++    ASSERT_TRUE(seat.xkbTracker()->updateKeyboardLayout("il"));
++    ASSERT_EQ("success",
++              parse(service.addAccelerator("toggle-maximized", KEY_K, 0, ControlDown | MetaDown))
++                      ["result"].toString());
++    ASSERT_NE(nullptr, configuration->findAcceleratorAction(Accelerator(XKB_KEY_k, ControlDown | MetaDown)));
++}
+diff --git a/tests/auth_ui_test.cpp b/tests/auth_ui_test.cpp
+index f31b526..f9bea26 100644
+--- a/tests/auth_ui_test.cpp
++++ b/tests/auth_ui_test.cpp
+@@ -15,11 +15,14 @@
+ #include "fake_backend.h"
+ #include "fake_renderer.h"
+ #include "input/input_manager.h"
++#include "input/input_sources.h"
++#include "input/keyboard_settings.h"
+ #include "input/seat.h"
+ #include "input/xkb_tracker.h"
+ #include "scene/node.h"
+ #include "session/secure_container.h"
+ #include "session/session_controller.h"
++#include "shell/menubar/input_source_badge.h"
+ #include "shell/menubar/status_icon.h"
+ #include "base/settings.h"
+ #include "loop_test_util.h"
+@@ -1334,6 +1337,47 @@ TEST(AuthUiTest, StatusIconsSitInTheTopRightCornerAndTakeNoInput)
+     EXPECT_TRUE(!node->isVisible());
+ }
+ 
++TEST(AuthUiTest, TheKeyboardLayoutShowsWhereThereIsAChoiceAndAClickGoesToTheNext)
++{
++    withoutNetworkManager();
++    scene::Node root;
++    session::SecureContainer secure(&root);
++    compositor::Compositor compositor(root.addChild(std::make_unique<scene::Node>("surfaces")));
++    input::Seat seat(&compositor);
++    test::TemporaryDirectory directory;
++    input::setSystemKeyboardFilesForTesting(std::vector<std::string> {});
++    input::KeyboardSettings settings(directory.filePath("keyboard.conf"));
++    settings.setLayoutApplier([&seat](const std::string &name) { return seat.setKeyboardLayout(name); });
++    input::InputSources sources(&seat, &settings);
++    session::SessionController controller(&secure);
++    controller.setOutputs({{"one", base::Rect(0, 0, 800, 600)}});
++    FakeBackend backend;
++    auth::AuthUi ui(&controller, seat.xkbTracker(), &backend);
++    ui.setInputSources(&sources);
++    EXPECT_TRUE(controller.requestLock());
++    ui.refresh();
++    ASSERT_TRUE(ui.status());
++    const shell::InputSourceItem *item = ui.status()->inputSourceItem();
++    EXPECT_FALSE(item->isVisible());
++
++    ASSERT_TRUE(settings.setLayouts("us,de", ""));
++    ui.refresh();
++    ui.statusWindow()->updateLayout();
++    ASSERT_TRUE(item->isVisible());
++    EXPECT_EQ("US", item->text());
++    const scene::Node *node = secure.authContainer()->children().back();
++    const base::PointF onItem(node->geometry().x() + item->geometry().x + item->geometry().width / 2, 16);
++    ui.onPointerButton({}, onItem, BTN_LEFT, true);
++    ui.onPointerButton({}, onItem, BTN_LEFT, false);
++    EXPECT_EQ("DE", item->text());
++    EXPECT_EQ(1u, sources.current());
++
++    ui.setInputSources(nullptr);
++    EXPECT_FALSE(item->isVisible());
++    input::setSystemKeyboardFilesForTesting(std::nullopt);
++    seat.shutdown();
++}
++
+ TEST(AuthUiTest, StatusIconsAreLightOnADarkWallpaperAndDarkOnALightOne)
+ {
+     test::TemporaryDirectory files;
+diff --git a/tests/input_method_protocol_test.cpp b/tests/input_method_protocol_test.cpp
+index 21b27d2..f49cb95 100644
+--- a/tests/input_method_protocol_test.cpp
++++ b/tests/input_method_protocol_test.cpp
+@@ -378,6 +378,26 @@ TEST(InputMethodProtocol, EveryCommitIsAcknowledgedWithTheCurrentPreedit)
+     EXPECT_EQ(preeditsBeforeUnfocusedCommit, app.preeditEvents);
+ }
+ 
++TEST(InputMethodProtocol, TheCaretIsWhereTheFocusedFieldTells)
++{
++    ImeHarness h;
++    Endpoint app(h, h.addClient());
++    app.addText();
++    EXPECT_FALSE(h.manager.caretRectangle());
++    h.focus(app.client);
++    zwp_text_input_v3_enable(app.text);
++    zwp_text_input_v3_commit(app.text);
++    h.sync(app.client);
++    EXPECT_FALSE(h.manager.caretRectangle());
++    app.enable();
++    h.seat.focusedSurface()->node()->setPosition(base::Point(100, 50));
++    EXPECT_EQ(base::Rect(110, 70, 2, 15), h.manager.caretRectangle());
++    zwp_text_input_v3_disable(app.text);
++    zwp_text_input_v3_commit(app.text);
++    h.sync(app.client);
++    EXPECT_FALSE(h.manager.caretRectangle());
++}
++
+ TEST(InputMethodProtocol, CommitWithoutPreeditClearsIt)
+ {
+     ImeHarness h;
+diff --git a/tests/input_sources_test.cpp b/tests/input_sources_test.cpp
+new file mode 100644
+index 0000000..fc7a3f0
+--- /dev/null
++++ b/tests/input_sources_test.cpp
+@@ -0,0 +1,314 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "accelerator_test_fixture.h"
++#include "input/input_sources.h"
++#include "input/keyboard_settings.h"
++
++namespace {
++
++class InputSourcesTest : public AcceleratorTest
++{
++protected:
++    std::unique_ptr<input::KeyboardSettings> settings;
++    std::unique_ptr<input::InputSources> sources;
++    std::vector<bool> switches;
++    int cyclesEnded = 0;
++    std::vector<base::Subscription> subscriptions;
++
++    void SetUp() override
++    {
++        AcceleratorTest::SetUp();
++        input::setSystemKeyboardFilesForTesting(std::vector<std::string> {});
++        startSession();
++
++        CommandContext context;
++        context.windowManager = &manager;
++        context.windowCycle = cycle.get();
++        context.session = &session;
++        context.delegate = &delegate;
++        context.inputSources = sources.get();
++        controller = std::make_unique<AcceleratorController>(configuration.get(), context, [this] {
++            return !seat.pressedKeys().empty();
++        });
++        filter = std::make_unique<AcceleratorFilter>(controller.get(), seat.xkbTracker(), &manager, cycle.get(),
++                                                     &manager);
++        filter->setInputSources(sources.get());
++        input.setEventSink(filter.get());
++    }
++
++    void TearDown() override
++    {
++        input.setEventSink(nullptr);
++        filter.reset();
++        controller.reset();
++        subscriptions.clear();
++        sources.reset();
++        settings.reset();
++        input::setSystemKeyboardFilesForTesting(std::nullopt);
++        AcceleratorTest::TearDown();
++    }
++
++    // What the compositor does when a session starts.
++    void startSession()
++    {
++        subscriptions.clear();
++        sources.reset();
++        // Nothing is left of the one before.
++        ASSERT_TRUE(seat.setKeyboardLayout("fr"));
++        settings = std::make_unique<input::KeyboardSettings>(directory.filePath("keyboard.conf"));
++        settings->setLayoutApplier([this](const std::string &name) {
++            return seat.setKeyboardLayout(name, settings->xkbOptions());
++        });
++        sources = std::make_unique<input::InputSources>(&seat, settings.get());
++        subscriptions.push_back(sources->switched.connect([this](bool list) { switches.push_back(list); }));
++        subscriptions.push_back(sources->cycleEnded.connect([this] { ++cyclesEnded; }));
++        sources->restore();
++    }
++
++    // Chooses these, with the first in use.
++    void choose(const std::string &layouts)
++    {
++        ASSERT_TRUE(settings->setLayouts(layouts, ""));
++        sources->select(0);
++    }
++
++    std::string current() const { return sources->ids()[sources->current()]; }
++
++    void previousSource() { chord({KEY_LEFTCTRL}, KEY_SPACE); }
++};
++
++using Keys = std::vector<std::pair<uint32_t, bool>>;
++
++} // namespace
++
++TEST_F(InputSourcesTest, ControlSpaceGoesBackToTheSourceUsedBefore)
++{
++    choose("de,us,ru");
++    ASSERT_EQ("de", current());
++    sources->select(2);
++    ASSERT_EQ("ru", current());
++
++    previousSource();
++    EXPECT_EQ("de", current());
++    previousSource();
++    EXPECT_EQ("ru", current());
++    EXPECT_EQ((std::vector<bool> {false, false}), switches);
++}
++
++TEST_F(InputSourcesTest, FurtherPressesWhileControlIsHeldGoThroughTheMenu)
++{
++    choose("de,us,ru");
++    sources->select(1);
++    sources->select(0);
++
++    press(KEY_LEFTCTRL);
++    tap(KEY_SPACE);
++    EXPECT_EQ("us", current());
++    tap(KEY_SPACE);
++    EXPECT_EQ("ru", current());
++    tap(KEY_SPACE);
++    EXPECT_EQ("de", current());
++    tap(KEY_SPACE);
++    tap(KEY_SPACE);
++    EXPECT_EQ("ru", current());
++    EXPECT_EQ((std::vector<bool> {false, true, true, true, true}), switches);
++    EXPECT_EQ(0, cyclesEnded);
++    release(KEY_LEFTCTRL);
++    EXPECT_EQ(1, cyclesEnded);
++
++    // Those passed on the way were not used.
++    previousSource();
++    EXPECT_EQ("de", current());
++}
++
++TEST_F(InputSourcesTest, HoldingControlShowsTheList)
++{
++    choose("de,us");
++    press(KEY_LEFTCTRL);
++    tap(KEY_SPACE);
++    EXPECT_EQ((std::vector<bool> {false}), switches);
++    test::runFor(input::InputSources::kListDelay + std::chrono::milliseconds(100));
++    EXPECT_EQ((std::vector<bool> {false, true}), switches);
++    EXPECT_EQ("us", current());
++    release(KEY_LEFTCTRL);
++    EXPECT_EQ(1, cyclesEnded);
++}
++
++TEST_F(InputSourcesTest, ControlOptionSpaceGoesToTheNextInTheMenu)
++{
++    choose("de,us,ru");
++    for (const char *expected : {"us", "ru", "de"}) {
++        chord({KEY_LEFTCTRL, KEY_LEFTALT}, KEY_SPACE);
++        EXPECT_EQ(expected, current());
++    }
++}
++
++TEST_F(InputSourcesTest, TheKeysAreTheApplicationsWithOneSource)
++{
++    auto delegateOwner = std::make_unique<RecordingKeyboardDelegate>();
++    RecordingKeyboardDelegate *keyboardDelegate = delegateOwner.get();
++    input::Keyboard keyboard(std::move(delegateOwner), &seat);
++    manager.activation()->activate(makeWindow(base::Rect(0, 0, 300, 200)));
++
++    choose("de");
++    keyboardDelegate->keys.clear();
++    previousSource();
++    EXPECT_EQ((Keys {{KEY_LEFTCTRL, true}, {KEY_SPACE, true}, {KEY_SPACE, false}, {KEY_LEFTCTRL, false}}),
++              keyboardDelegate->keys);
++
++    choose("de,us");
++    keyboardDelegate->keys.clear();
++    previousSource();
++    EXPECT_EQ((Keys {{KEY_LEFTCTRL, true}, {KEY_LEFTCTRL, false}}), keyboardDelegate->keys);
++}
++
++TEST_F(InputSourcesTest, TheFunctionKeyByItselfGoesToTheNextSource)
++{
++    choose("de,us,ru");
++    tap(KEY_FN);
++    EXPECT_EQ("us", current());
++    EXPECT_EQ((std::vector<bool> {true}), switches);
++
++    // With another key it is that key's.
++    press(KEY_FN);
++    tap(KEY_LEFT);
++    release(KEY_FN);
++    EXPECT_EQ("us", current());
++
++    press(KEY_FN);
++    time += 600;
++    release(KEY_FN);
++    EXPECT_EQ("us", current());
++
++    settings->setFunctionKeySwitches(false);
++    tap(KEY_FN);
++    EXPECT_EQ("us", current());
++    EXPECT_EQ(1u, switches.size());
++}
++
++TEST_F(InputSourcesTest, ThePasswordOfALockedScreenMayNeedAnotherSource)
++{
++    choose("ru,us");
++    ASSERT_TRUE(session.requestLock());
++    session.notifyFramePresented();
++    previousSource();
++    EXPECT_EQ("us", current());
++    chord({KEY_LEFTCTRL, KEY_LEFTALT}, KEY_SPACE);
++    EXPECT_EQ("ru", current());
++    tap(KEY_FN);
++    EXPECT_EQ("us", current());
++    chord({KEY_LEFTMETA}, KEY_V);
++    EXPECT_EQ(0, delegate.clipboardHistoryToggles);
++}
++
++TEST_F(InputSourcesTest, WindowsKeepTheirSourceOnlyWhereTheUserAsksForIt)
++{
++    choose("de,us");
++    sources->setActiveWindow(1);
++    sources->select(1);
++    sources->setActiveWindow(2);
++    sources->select(0);
++    sources->setActiveWindow(1);
++    EXPECT_EQ("de", current());
++
++    settings->setLayoutPerWindow(true);
++    sources->select(1);
++    sources->setActiveWindow(2);
++    // One that is new to it goes on with the current source.
++    EXPECT_EQ("us", current());
++    sources->select(0);
++    sources->setActiveWindow(1);
++    EXPECT_EQ("us", current());
++    sources->setActiveWindow(2);
++    EXPECT_EQ("de", current());
++
++    sources->forgetWindow(1);
++    sources->setActiveWindow(1);
++    EXPECT_EQ("de", current());
++    // Moving between windows is no switch to show.
++    EXPECT_TRUE(switches.empty());
++}
++
++TEST_F(InputSourcesTest, TheNextSessionStartsWithTheSourceInUse)
++{
++    choose("de,us");
++    previousSource();
++    ASSERT_EQ("us", current());
++    startSession();
++    EXPECT_EQ("us", current());
++
++    sources->setRemembered(false);
++    sources->select(0);
++    startSession();
++    EXPECT_EQ("us", current());
++
++    choose("us");
++    EXPECT_TRUE(settings->activeLayout().empty());
++}
++
++TEST_F(InputSourcesTest, ARemovedSourceIsNotGoneBackTo)
++{
++    choose("de,us,ru");
++    sources->select(2);
++    sources->select(1);
++    ASSERT_TRUE(settings->setLayouts("de,us", ""));
++    EXPECT_EQ("us", current());
++    previousSource();
++    EXPECT_EQ("de", current());
++}
++
++TEST_F(InputSourcesTest, TheLoginScreenGetsOneSourceAPasswordCanBeTypedWith)
++{
++    EXPECT_EQ("", sources->loginLayout());
++    choose("ru,de-nodeadkeys,us");
++    EXPECT_EQ("de-nodeadkeys", sources->loginLayout());
++    choose("ru");
++    EXPECT_EQ("ru", sources->loginLayout());
++    choose("ru,il");
++    EXPECT_EQ("ru", sources->loginLayout());
++}
++
++TEST_F(InputSourcesTest, SourcesHaveNamesAndLetters)
++{
++    choose("de-nodeadkeys,us");
++    EXPECT_EQ("DE", sources->label(0));
++    EXPECT_EQ("US", sources->label(1));
++    EXPECT_EQ("", sources->label(2));
++    EXPECT_FALSE(sources->name(0).empty());
++    EXPECT_NE(sources->name(0), sources->name(1));
++}
++
++// The keys a shortcut is on are those of the current layout, and those of a
++// layout without Latin letters are the US ones.
++TEST_F(InputSourcesTest, ShortcutsFollowTheCurrentSource)
++{
++    choose("us,de,ru");
++    const auto slot = configuration->setCustomCommand(std::nullopt, "Launcher", "launcher");
++    ASSERT_TRUE(slot);
++    ASSERT_EQ(AcceleratorConfigResult::Success,
++              configuration->addUserAccelerator(*slot, Accelerator(XKB_KEY_z, ControlDown | AltDown)));
++    size_t commands = 0;
++    for (const auto &[index, code] : {std::pair {0, KEY_Z}, std::pair {1, KEY_Y}, std::pair {2, KEY_Z}}) {
++        SCOPED_TRACE(index);
++        sources->select(uint32_t(index));
++        chord({KEY_LEFTCTRL, KEY_LEFTALT}, uint32_t(code));
++        EXPECT_EQ(++commands, delegate.commands.size());
++        chord({KEY_LEFTCTRL, KEY_LEFTALT}, uint32_t(code == KEY_Z ? KEY_Y : KEY_Z));
++        EXPECT_EQ(commands, delegate.commands.size());
++    }
++}
++
++TEST_F(InputSourcesTest, DeadKeysAndTheIsoKeyWorkBesideAnotherSource)
++{
++    choose("us,de");
++    sources->select(1);
++    const input::XkbTracker &xkb = *seat.clientXkbTracker();
++    EXPECT_EQ(uint32_t(XKB_KEY_dead_acute), xkb.baseKeysym(KEY_EQUAL));
++    EXPECT_EQ(uint32_t(XKB_KEY_dead_circumflex), xkb.baseKeysym(KEY_GRAVE));
++    EXPECT_EQ(uint32_t(XKB_KEY_less), xkb.baseKeysym(KEY_102ND));
++    EXPECT_EQ(uint32_t(XKB_KEY_udiaeresis), xkb.baseKeysym(KEY_LEFTBRACE));
++    sources->select(0);
++    EXPECT_EQ(uint32_t(XKB_KEY_grave), xkb.baseKeysym(KEY_GRAVE));
++}
+diff --git a/tests/input_test.cpp b/tests/input_test.cpp
+index 9d9eea6..311d8b7 100644
+--- a/tests/input_test.cpp
++++ b/tests/input_test.cpp
+@@ -1412,3 +1412,56 @@ TEST_F(InputTest, FocusMovedWhileAKeyIsConsumedKeepsTheNewSurfaceConsistent)
+     EXPECT_EQ(KEY_B, raw->keys[0].code);
+     EXPECT_TRUE(raw->keys[0].pressed);
+ }
++
++TEST_F(InputTest, SelectingAGroupSendsModifiersWithoutReplacingTheKeymap)
++{
++    auto surface = compositor.createSurface();
++    map(surface.get(), base::Point(0, 0), base::Size(100, 100));
++    auto delegate = std::make_unique<FakeKeyboardDelegate>();
++    FakeKeyboardDelegate *raw = delegate.get();
++    Keyboard keyboard(std::move(delegate), &seat);
++    seat.setFocusedSurface(surface.get());
++    ASSERT_TRUE(seat.setKeyboardLayout("us,ru", "grp:alt_shift_toggle"));
++    raw->calls.clear();
++    ASSERT_TRUE(seat.setKeyboardGroup(1));
++    EXPECT_EQ(std::vector<std::string>({"modifiers"}), raw->calls);
++    EXPECT_EQ(1u, raw->modifiers.back().group);
++    EXPECT_FALSE(seat.setKeyboardGroup(2));
++    EXPECT_EQ(1u, seat.xkbTracker()->modifiers().group);
++    seat.onKey(at(1), KEY_LEFTALT, true);
++    seat.onKey(at(2), KEY_LEFTSHIFT, true);
++    seat.onKey(at(3), KEY_LEFTSHIFT, false);
++    seat.onKey(at(4), KEY_LEFTALT, false);
++    EXPECT_EQ(0u, seat.xkbTracker()->modifiers().group);
++    EXPECT_EQ(0u, seat.clientXkbTracker()->modifiers().group);
++}
++
++TEST_F(InputTest, LayoutShortcutUsesPhysicalAltEvenWhenCommandSwapsAltAndMeta)
++{
++    seat.setShortcutConvention(ShortcutConvention::Command);
++    ASSERT_TRUE(seat.setKeyboardLayout("us,ru", "grp:alt_shift_toggle"));
++    InputManager manager(&seat);
++    const auto chord = [&](uint32_t modifier) {
++        manager.onKey(at(1), modifier, true);
++        manager.onKey(at(2), KEY_LEFTSHIFT, true);
++        manager.onKey(at(3), KEY_LEFTSHIFT, false);
++        manager.onKey(at(4), modifier, false);
++    };
++    chord(KEY_LEFTALT);
++    EXPECT_EQ(1u, seat.xkbTracker()->modifiers().group);
++    EXPECT_EQ(1u, seat.clientXkbTracker()->modifiers().group);
++    chord(KEY_LEFTMETA);
++    EXPECT_EQ(1u, seat.xkbTracker()->modifiers().group);
++    EXPECT_EQ(1u, seat.clientXkbTracker()->modifiers().group);
++}
++
++TEST_F(InputTest, EditingLayoutsKeepsTheActiveGroupById)
++{
++    ASSERT_TRUE(seat.setKeyboardLayout("us,ru"));
++    ASSERT_TRUE(seat.setKeyboardGroup(1));
++    ASSERT_TRUE(seat.setKeyboardLayout("us,de,ru", "grp:lctrl_lshift_toggle"));
++    EXPECT_EQ(2u, seat.clientXkbTracker()->modifiers().group);
++    EXPECT_EQ("ru", seat.xkbTracker()->activeLayout());
++    ASSERT_TRUE(seat.setKeyboardLayout("us,de"));
++    EXPECT_EQ("us", seat.xkbTracker()->activeLayout());
++}
+diff --git a/tests/keyboard_settings_test.cpp b/tests/keyboard_settings_test.cpp
+index 486ea19..2c3f392 100644
+--- a/tests/keyboard_settings_test.cpp
++++ b/tests/keyboard_settings_test.cpp
+@@ -202,6 +202,9 @@ TEST(KeyboardSettings, DBusPropertiesAndMethods)
+     EXPECT_EQ(proxy.property<int32_t>("repeatDelay"), 250);
+     EXPECT_EQ(proxy.property<int32_t>("repeatInterval"), 25);
+     EXPECT_EQ(proxy.property<std::string>("layout"), "fr");
++    EXPECT_EQ(proxy.call("setLayouts", std::string("us,ru"), std::string("grp:lctrl_lshift_toggle")).value<bool>(), true);
++    EXPECT_EQ(proxy.property<std::string>("layout"), "us,ru");
++    EXPECT_EQ(proxy.property<std::string>("layoutSwitch"), "grp:lctrl_lshift_toggle");
+     EXPECT_EQ(proxy.property<std::string>("shortcutConvention"), "pc");
+ }
+ 
+@@ -254,7 +257,7 @@ TEST(KeyboardSettings, ReadsSystemKeyboardLayoutFromDefaultKeyboard)
+             "XKBVARIANT=\"oss,\"\n"));
+     {
+         SystemKeyboardFilesGuard guard({defaultKeyboard, vconsole});
+-        EXPECT_EQ(readSystemKeyboardLayout(), "fr-oss");
++        EXPECT_EQ(readSystemKeyboardLayout(), "fr-oss,us");
+     }
+ 
+     ASSERT_TRUE(cutefish::base::file::writeAtomically(
+@@ -263,7 +266,7 @@ TEST(KeyboardSettings, ReadsSystemKeyboardLayoutFromDefaultKeyboard)
+             "XKBVARIANT=',intl'\n"));
+     {
+         SystemKeyboardFilesGuard guard({defaultKeyboard, vconsole});
+-        EXPECT_EQ(readSystemKeyboardLayout(), "fr");
++        EXPECT_EQ(readSystemKeyboardLayout(), "fr,us-intl");
+     }
+ 
+     ASSERT_TRUE(cutefish::base::file::writeAtomically(
+@@ -362,3 +365,118 @@ TEST(KeyboardSettings, NumLockDefaultsToOffAndPersists)
+     KeyboardSettings cleared(file);
+     EXPECT_FALSE(cleared.numLock());
+ }
++
++TEST(KeyboardSettings, TheSingleLayoutOfAnEarlierVersionStaysWhateverTheSystemHas)
++{
++    TemporaryDirectory directory;
++    const auto keyboard = directory.filePath("keyboard");
++    const auto file = directory.filePath("compositor.conf");
++    ASSERT_TRUE(cutefish::base::file::writeAtomically(keyboard,
++            "XKBLAYOUT=\"us,ru\" # two groups\nXKBVARIANT=,phonetic\n"
++            "XKBOPTIONS='grp:alt_shift_toggle,ctrl:nocaps'\n"));
++    SystemKeyboardFilesGuard guard({keyboard});
++    {
++        Settings stored(file);
++        stored.setValue("Keyboard/layout", "us");
++    }
++    KeyboardSettings settings(file);
++    std::string applied;
++    settings.setLayoutApplier([&](const std::string &name) {
++        applied = name;
++        return true;
++    });
++    EXPECT_EQ(applied, "us");
++    EXPECT_EQ(settings.xkbOptions(), "grp:alt_shift_toggle,ctrl:nocaps");
++    EXPECT_EQ(Settings(file).stringValue("Keyboard/layout"), "us");
++
++    // Adding one to it keeps it.
++    ASSERT_TRUE(settings.setLayouts("us,de", settings.layoutSwitch()));
++    KeyboardSettings restored(file);
++    EXPECT_EQ(restored.layout(), "us,de");
++    EXPECT_FALSE(Settings(file).contains("Keyboard/layout"));
++
++    // Without a choice of the user's, the system's.
++    KeyboardSettings fresh(directory.filePath("fresh.conf"));
++    EXPECT_EQ(fresh.layout(), "us,ru-phonetic");
++}
++
++TEST(KeyboardSettings, TheInputMenuShowsWithASecondLayoutUnlessTurnedOff)
++{
++    TemporaryDirectory directory;
++    SystemKeyboardFilesGuard guard({});
++    const auto file = directory.filePath("compositor.conf");
++    KeyboardSettings settings(file);
++    settings.setLayoutApplier([](const std::string &) { return true; });
++    ASSERT_TRUE(settings.setLayouts("de", ""));
++    EXPECT_FALSE(settings.inputMenuShown());
++    ASSERT_TRUE(settings.setLayouts("de,us", ""));
++    EXPECT_TRUE(settings.inputMenuShown());
++
++    int changes = 0;
++    const auto counter = settings.inputMenuShownChanged.connect([&changes] { ++changes; });
++    settings.setInputMenuShown(false);
++    EXPECT_EQ(changes, 1);
++    ASSERT_TRUE(settings.setLayouts("de,us,fr", ""));
++    EXPECT_FALSE(settings.inputMenuShown());
++    EXPECT_FALSE(KeyboardSettings(file).inputMenuShown());
++
++    ASSERT_TRUE(settings.setLayouts("de", ""));
++    ASSERT_TRUE(settings.setLayouts("de,us", ""));
++    EXPECT_TRUE(settings.inputMenuShown());
++
++    // It can be asked for with one, too.
++    ASSERT_TRUE(settings.setLayouts("de", ""));
++    settings.setInputMenuShown(true);
++    EXPECT_TRUE(KeyboardSettings(file).inputMenuShown());
++}
++
++TEST(KeyboardSettings, LayoutPerWindowAndTheFunctionKeyPersist)
++{
++    TemporaryDirectory directory;
++    const auto file = directory.filePath("compositor.conf");
++    {
++        KeyboardSettings settings(file);
++        EXPECT_FALSE(settings.layoutPerWindow());
++        EXPECT_TRUE(settings.functionKeySwitches());
++        EXPECT_FALSE(settings.hasFunctionKey());
++        settings.setLayoutPerWindow(true);
++        settings.setFunctionKeySwitches(false);
++        settings.setActiveLayout("de");
++    }
++    KeyboardSettings restored(file);
++    EXPECT_TRUE(restored.layoutPerWindow());
++    EXPECT_FALSE(restored.functionKeySwitches());
++    EXPECT_EQ(restored.activeLayout(), "de");
++}
++
++TEST(KeyboardSettings, PersonalGroupsAndSwitchOverrideSystemAndResetTogether)
++{
++    TemporaryDirectory directory;
++    const auto keyboard = directory.filePath("keyboard");
++    const auto file = directory.filePath("compositor.conf");
++    ASSERT_TRUE(cutefish::base::file::writeAtomically(keyboard,
++            "XKBLAYOUT=us,ru\nXKBOPTIONS=ctrl:nocaps,grp:lctrl_lshift_toggle\n"));
++    SystemKeyboardFilesGuard guard({keyboard});
++    {
++        KeyboardSettings settings(file);
++        settings.setLayoutApplier([](const std::string &name) { return name != "broken"; });
++        EXPECT_FALSE(settings.setLayouts("", ""));
++        EXPECT_FALSE(settings.setLayouts("de,de", ""));
++        EXPECT_FALSE(settings.setLayouts("us,ru,de,fr,es", ""));
++        EXPECT_FALSE(settings.setLayouts("us", "ctrl:swapcaps"));
++        EXPECT_FALSE(settings.setLayouts("broken", "grp:alt_shift_toggle"));
++        EXPECT_EQ(settings.layoutSwitch(), "grp:lctrl_lshift_toggle");
++        ASSERT_TRUE(settings.setLayouts("us,ru,de-neo", "grp:alt_shift_toggle"));
++        EXPECT_EQ(settings.xkbOptions(), "ctrl:nocaps,grp:alt_shift_toggle");
++    }
++    KeyboardSettings restored(file);
++    EXPECT_EQ(restored.layout(), "us,ru,de-neo");
++    EXPECT_EQ(restored.layoutSwitch(), "grp:alt_shift_toggle");
++    restored.setLayoutApplier([](const auto &) { return true; });
++    ASSERT_TRUE(restored.setLayouts("ru", ""));
++    EXPECT_EQ(restored.xkbOptions(), "ctrl:nocaps");
++    EXPECT_EQ(KeyboardSettings(file).layout(), "ru");
++    ASSERT_TRUE(restored.setLayout(""));
++    EXPECT_EQ(restored.layout(), "us,ru");
++    EXPECT_EQ(restored.layoutSwitch(), "grp:lctrl_lshift_toggle");
++}
+diff --git a/tests/shell/CMakeLists.txt b/tests/shell/CMakeLists.txt
+index 020c780..16531e5 100644
+--- a/tests/shell/CMakeLists.txt
++++ b/tests/shell/CMakeLists.txt
+@@ -17,6 +17,7 @@ cutefish_add_shell_test(clipboard_history_test cutefish-shell-clipboard)
+ cutefish_add_shell_test(wm_task_windows_test cutefish-shell-common)
+ cutefish_add_shell_test(shell_components_test cutefish-shell-osd cutefish-shell-dock-view)
+ target_compile_definitions(shell_components_test PRIVATE CUTEFISH_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
++cutefish_add_shell_test(input_source_indicator_test cutefish-shell-input-source)
+ cutefish_add_shell_test(shell_style_test cutefish-shell)
+ cutefish_add_shell_test(glass_presence_test cutefish-shell)
+ cutefish_add_shell_test(shell_style_components_test cutefish-shell-osd cutefish-shell-dock-view)
+diff --git a/tests/shell/input_source_indicator_test.cpp b/tests/shell/input_source_indicator_test.cpp
+new file mode 100644
+index 0000000..e50fbeb
+--- /dev/null
++++ b/tests/shell/input_source_indicator_test.cpp
+@@ -0,0 +1,136 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include <memory>
++#include <optional>
++#include <string>
++
++#include <gtest/gtest.h>
++
++#include "compositor/compositor.h"
++#include "fake_renderer.h"
++#include "input/input_sources.h"
++#include "input/keyboard_settings.h"
++#include "input/seat.h"
++#include "loop_test_util.h"
++#include "scene/node.h"
++#include "scene/scene.h"
++#include "shell/inputsource/input_source_indicator.h"
++#include "shell/shell.h"
++#include "shell/shell_window.h"
++#include "shell_test_util.h"
++#include "temporary_directory.h"
++#include "wm/window.h"
++#include "wm/window_manager.h"
++
++using namespace cutefish;
++using shell::InputSourceIndicator;
++
++namespace {
++
++const base::Rect kOutput(0, 0, 1440, 960);
++
++class InputSourceIndicatorTest : public testing::Test
++{
++protected:
++    scene::Scene scene;
++    scene::Node *surfaceContainer = scene.root()->addChild(std::make_unique<scene::Node>("surfaces"));
++    compositor::Compositor compositor {surfaceContainer};
++    testsupport::FakeRenderer renderer;
++    input::Seat seat {&compositor};
++    wm::WindowManager manager {&compositor, &seat};
++    test::TemporaryDirectory directory;
++    std::unique_ptr<input::KeyboardSettings> settings;
++    std::unique_ptr<input::InputSources> sources;
++    std::unique_ptr<shell::Shell> shell;
++    InputSourceIndicator *indicator = nullptr;
++    std::optional<base::Rect> caret;
++
++    void SetUp() override
++    {
++        scene.setSize(kOutput.size());
++        manager.setOutputBounds(kOutput);
++        input::setSystemKeyboardFilesForTesting(std::vector<std::string> {});
++        settings = std::make_unique<input::KeyboardSettings>(directory.filePath("keyboard.conf"));
++        settings->setLayoutApplier([this](const std::string &name) { return seat.setKeyboardLayout(name); });
++        sources = std::make_unique<input::InputSources>(&seat, settings.get());
++        ASSERT_TRUE(settings->setLayouts("de,us,ru", ""));
++        shell::ShellEnvironment environment {&compositor, &manager, &seat};
++        environment.servicesSettings = directory.filePath("services.conf");
++        environment.inputSources = sources.get();
++        environment.caretRectangle = [this] { return caret; };
++        shell = std::make_unique<shell::Shell>(environment);
++        indicator = shell->addComponent(std::make_unique<InputSourceIndicator>(shell.get()));
++    }
++
++    void TearDown() override
++    {
++        shell.reset();
++        sources.reset();
++        settings.reset();
++        input::setSystemKeyboardFilesForTesting(std::nullopt);
++        seat.shutdown();
++    }
++
++    base::Rect shown()
++    {
++        compositor.updateTextures(renderer);
++        return indicator->window()->geometry();
++    }
++};
++
++} // namespace
++
++TEST_F(InputSourceIndicatorTest, TheLettersShowUnderTheTextCursorForAMoment)
++{
++    caret = base::Rect(400, 300, 2, 18);
++    sources->cycleNext();
++    sources->endCycle();
++    ASSERT_TRUE(indicator->isShown());
++    EXPECT_FALSE(indicator->showsList());
++    const base::Rect rect = shown();
++    EXPECT_EQ(InputSourceIndicator::kBadgeHeight, rect.height());
++    EXPECT_EQ(300 + 18 + InputSourceIndicator::kCaretGap, rect.y());
++    EXPECT_NEAR(401, rect.x() + rect.width() / 2.0, 1);
++    ASSERT_NE(nullptr, indicator->window()->wmWindow());
++    EXPECT_EQ(wm::FocusPolicy::NoFocus, indicator->window()->wmWindow()->focusPolicy());
++
++    test::runFor(InputSourceIndicator::kHideDelay + std::chrono::milliseconds(200));
++    EXPECT_FALSE(indicator->isShown());
++}
++
++TEST_F(InputSourceIndicatorTest, ItStaysOnTheScreen)
++{
++    caret = base::Rect(1439, 940, 1, 18);
++    sources->cycleNext();
++    const base::Rect rect = shown();
++    EXPECT_TRUE(kOutput.contains(rect));
++    EXPECT_EQ(940 - InputSourceIndicator::kCaretGap, rect.y() + rect.height());
++}
++
++TEST_F(InputSourceIndicatorTest, WithoutATextCursorOnlyTheListShows)
++{
++    sources->cycleNext();
++    EXPECT_FALSE(indicator->isShown());
++    sources->cycleNext();
++    ASSERT_TRUE(indicator->showsList());
++    const base::Rect rect = shown();
++    EXPECT_EQ(3 * InputSourceIndicator::kRowHeight + 2 * InputSourceIndicator::kListPadding, rect.height());
++    EXPECT_NEAR(kOutput.width() / 2.0, rect.x() + rect.width() / 2.0, 1);
++    EXPECT_NEAR(kOutput.height() / 2.0, rect.y() + rect.height() / 2.0, 1);
++
++    // As long as the keys are held.
++    test::runFor(InputSourceIndicator::kHideDelay + std::chrono::milliseconds(200));
++    EXPECT_TRUE(indicator->showsList());
++    sources->endCycle();
++    EXPECT_FALSE(indicator->isShown());
++}
++
++TEST_F(InputSourceIndicatorTest, TheFunctionKeysListGoesByItself)
++{
++    sources->functionKeyPressed();
++    EXPECT_TRUE(indicator->showsList());
++    test::runFor(InputSourceIndicator::kHideDelay + std::chrono::milliseconds(200));
++    EXPECT_FALSE(indicator->isShown());
++}
+diff --git a/tests/shell/menubar_view_test.cpp b/tests/shell/menubar_view_test.cpp
+index c6704a1..7318919 100644
+--- a/tests/shell/menubar_view_test.cpp
++++ b/tests/shell/menubar_view_test.cpp
+@@ -18,6 +18,8 @@
+ #include "dbus_test_client.h"
+ #include "fake_renderer.h"
+ #include "input/input_manager.h"
++#include "input/input_sources.h"
++#include "input/keyboard_settings.h"
+ #include "input/seat.h"
+ #include "loop_test_util.h"
+ #include "scene/node.h"
+@@ -30,6 +32,7 @@
+ #include "shell/menubar/battery.h"
+ #include "shell/menubar/menu_popup.h"
+ #include "shell/menubar/device_usage.h"
++#include "shell/menubar/input_source_badge.h"
+ #include "shell/menubar/menu_bar.h"
+ #include "shell/menubar/menu_bar_backdrop.h"
+ #include "shell/wallpaper/wallpaper.h"
+@@ -132,6 +135,8 @@ protected:
+     input::InputManager input {&seat};
+     wm::WindowManager manager {&compositor, &seat};
+     test::TemporaryDirectory directory;
++    std::unique_ptr<input::KeyboardSettings> keyboardSettings;
++    std::unique_ptr<input::InputSources> inputSources;
+     std::unique_ptr<shell::Shell> shell;
+     shell::MenuBarWindow *bar = nullptr;
+     int time = 1000;
+@@ -145,6 +150,11 @@ protected:
+         input.setEventSink(&manager);
+         shell::ShellEnvironment environment {&compositor, &manager, &seat};
+         environment.servicesSettings = directory.filePath("services.conf");
++        input::setSystemKeyboardFilesForTesting(std::vector<std::string> {});
++        keyboardSettings = std::make_unique<input::KeyboardSettings>(directory.filePath("keyboard.conf"));
++        keyboardSettings->setLayoutApplier([this](const std::string &name) { return seat.setKeyboardLayout(name); });
++        inputSources = std::make_unique<input::InputSources>(&seat, keyboardSettings.get());
++        environment.inputSources = inputSources.get();
+         shell = std::make_unique<shell::Shell>(environment);
+         auto apps = std::make_unique<test::FakeApplications>();
+         apps->scan();
+@@ -160,6 +170,9 @@ protected:
+     void TearDown() override
+     {
+         shell.reset();
++        inputSources.reset();
++        keyboardSettings.reset();
++        input::setSystemKeyboardFilesForTesting(std::nullopt);
+         seat.shutdown();
+     }
+ 
+@@ -1094,3 +1107,38 @@ TEST_F(MenuBarOutputsTest, ALevelPopupHangsFromTheActiveBar)
+     EXPECT_FALSE(middle->volumeIcon()->isChecked());
+     bar->setIndicators(nullptr);
+ }
++
++TEST_F(MenuBarViewTest, TheInputMenuListsTheSourcesAndSelectsOne)
++{
++    const shell::InputSourceItem *item = bar->inputSourceItem();
++    EXPECT_FALSE(item->isVisible());
++    ASSERT_TRUE(keyboardSettings->setLayouts("de,us", ""));
++    inputSources->select(0);
++    frame();
++    ASSERT_TRUE(item->isVisible());
++    EXPECT_EQ("DE", item->text());
++    const ui::RectF rect = onScreen(item);
++    EXPECT_LT(rect.x, onScreen(bar->controlIcon()).x);
++
++    click(rect.x + rect.width / 2, 16);
++    ASSERT_NE(nullptr, bar->controlMenu());
++    ASSERT_TRUE(bar->controlMenu()->isOpen());
++    key(KEY_DOWN);
++    key(KEY_DOWN);
++    key(KEY_ENTER);
++    EXPECT_FALSE(bar->controlMenu()->isOpen());
++    EXPECT_EQ("US", item->text());
++    EXPECT_EQ(1u, seat.clientXkbTracker()->modifiers().group);
++
++    inputSources->cyclePrevious();
++    inputSources->endCycle();
++    EXPECT_EQ("DE", item->text());
++
++    keyboardSettings->setInputMenuShown(false);
++    EXPECT_FALSE(item->isVisible());
++    keyboardSettings->setInputMenuShown(true);
++    EXPECT_TRUE(item->isVisible());
++    keyboardSettings->setInputMenuShown(false);
++    ASSERT_TRUE(keyboardSettings->setLayouts("us", ""));
++    EXPECT_FALSE(item->isVisible());
++}
+diff --git a/tests/xkb_tracker_test.cpp b/tests/xkb_tracker_test.cpp
+index 43b67e0..8c39f97 100644
+--- a/tests/xkb_tracker_test.cpp
++++ b/tests/xkb_tracker_test.cpp
+@@ -256,3 +256,36 @@ TEST(XkbTrackerTest, TheShiftedKeysymDoesNotDependOnWhatIsHeld)
+     EXPECT_EQ(uint32_t(XKB_KEY_plus), tracker.baseKeysym(KEY_RIGHTBRACE));
+     EXPECT_EQ(uint32_t(XKB_KEY_asterisk), tracker.shiftedKeysym(KEY_RIGHTBRACE));
+ }
++
++TEST(XkbTrackerTest, LayoutOptionsAndManualSelectionShareTheSameState)
++{
++    XkbTracker tracker;
++    ASSERT_TRUE(tracker.updateKeyboardLayout("us,ru", "grp:alt_shift_toggle,ctrl:nocaps"));
++    ASSERT_EQ(2u, tracker.layoutCount());
++    EXPECT_FALSE(tracker.layoutDescription(1).empty());
++    EXPECT_EQ(XKB_KEY_a, tracker.latinKeysym(KEY_A));
++    tracker.updateKey(KEY_LEFTALT, true);
++    tracker.updateKey(KEY_LEFTSHIFT, true);
++    tracker.updateKey(KEY_LEFTSHIFT, false);
++    tracker.updateKey(KEY_LEFTALT, false);
++    EXPECT_EQ(1u, tracker.modifiers().group);
++    EXPECT_EQ(XKB_KEY_Cyrillic_ef, tracker.keysym(KEY_A));
++    EXPECT_EQ(XKB_KEY_a, tracker.latinKeysym(KEY_A));
++    EXPECT_FALSE(tracker.setLayoutGroup(2));
++    EXPECT_EQ(1u, tracker.modifiers().group);
++    tracker.updateKey(KEY_CAPSLOCK, true);
++    ASSERT_TRUE(tracker.setLayoutGroup(0));
++    EXPECT_TRUE(tracker.modifierPressed(XKB_MOD_NAME_CTRL));
++    tracker.updateKey(KEY_CAPSLOCK, false);
++    EXPECT_EQ(0u, tracker.modifiers().group);
++    EXPECT_EQ(XKB_KEY_a, tracker.keysym(KEY_A));
++}
++
++TEST(XkbTrackerTest, VariantsStayWithTheirGroups)
++{
++    XkbTracker tracker;
++    ASSERT_TRUE(tracker.updateKeyboardLayout("us,us-dvorak"));
++    EXPECT_EQ(XKB_KEY_q, tracker.keysym(KEY_Q));
++    ASSERT_TRUE(tracker.setLayoutGroup(1));
++    EXPECT_EQ(XKB_KEY_apostrophe, tracker.keysym(KEY_Q));
++}

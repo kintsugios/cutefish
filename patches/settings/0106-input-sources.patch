@@ -1,0 +1,2149 @@
+Input sources in Settings > Keyboard, as on macOS
+
+A page with the list of input sources: add with a search, by language and with a
+picture of the keyboard, remove, reorder, show the input menu in the menu bar,
+switch to a document's input source. The Keyboard page chooses what the fn key
+does, and Shortcuts lists the two shortcuts. Needs 0114 of the compositor.
+
+The list of several layouts is by Balyaev-D-A, taken from
+https://github.com/cutefishos/settings/pull/125, which upstream has not merged.
+Ours is on top of it.
+
+Made from the branch feat-input-sources of our fork, with nothing added here.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9509017..e1ae89d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -50,6 +50,7 @@ set(SETTINGS_CORE_PAGE_SOURCES
+     icontheme/iconthemes.cpp
+     input/compositorservice.cpp
+     keyboard/keyboard.cpp
++    keyboard/keylabels.cpp
+     language/language.cpp
+     language/region.cpp
+     network/common/networklist.cpp
+diff --git a/po/cutefish-settings.pot b/po/cutefish-settings.pot
+index 4908c2e..d1a1fd7 100644
+--- a/po/cutefish-settings.pot
++++ b/po/cutefish-settings.pot
+@@ -1338,10 +1338,6 @@ msgstr ""
+ msgid "Shortcut key"
+ msgstr ""
+ 
+-#: src/pages/keyboard/keyboardpage.cpp src/pages/keyboard/layoutpage.cpp
+-msgid "Layout"
+-msgstr ""
+-
+ #: src/pages/keyboard/keyboardpage.cpp src/pages/shortcuts/shortcutspage.cpp
+ #: src/window/pagelist.cpp
+ msgid "Keyboard Shortcuts"
+@@ -1367,6 +1363,67 @@ msgstr ""
+ msgid "Ctrl is the shortcut key and Alt switches windows. The shortcuts can be changed in Keyboard Shortcuts."
+ msgstr ""
+ 
++#: src/pages/keyboard/keyboardpage.cpp
++msgid "Text input"
++msgstr ""
++
++#: src/pages/keyboard/inputsourcespage.cpp src/pages/keyboard/keyboardpage.cpp
++#: src/pages/shortcuts/shortcutsmodel.cpp src/window/pagelist.cpp
++msgid "Input Sources"
++msgstr ""
++
++#: src/pages/keyboard/keyboardpage.cpp
++msgid "Press fn key to"
++msgstr ""
++
++#: src/pages/keyboard/keyboardpage.cpp
++msgid "Change Input Source"
++msgstr ""
++
++#: src/pages/keyboard/keyboardpage.cpp
++msgid "Do Nothing"
++msgstr ""
++
++#: src/pages/keyboard/keyboard.cpp
++msgid "Others"
++msgstr ""
++
++#: src/pages/keyboard/inputsourcespage.cpp
++msgid "Show Input menu in menu bar"
++msgstr ""
++
++#: src/pages/keyboard/inputsourcespage.cpp
++msgid "Automatically switch to a document's input source"
++msgstr ""
++
++#: src/pages/keyboard/inputsourcespage.cpp
++msgid "Update the Cutefish compositor to manage keyboard layouts."
++msgstr ""
++
++#: src/pages/keyboard/inputsourcespage.cpp
++msgid "Could not apply keyboard settings."
++msgstr ""
++
++#: src/pages/keyboard/inputsourcespage.cpp
++msgid "Remove a layout to add another. Up to four layouts are supported."
++msgstr ""
++
++#: src/pages/keyboard/layoutpage.cpp src/window/pagelist.cpp
++msgid "Add Input Source"
++msgstr ""
++
++#: src/pages/shortcuts/shortcutsmodel.cpp
++msgid "Select the previous input source"
++msgstr ""
++
++#: src/pages/shortcuts/shortcutsmodel.cpp
++msgid "Select the next source in the Input menu"
++msgstr ""
++
++#: src/window/pagelist.cpp
++msgid "keyboard layout, language, input menu"
++msgstr ""
++
+ #: src/pages/keyboard/layoutpage.cpp
+ msgid "Search layouts"
+ msgstr ""
+@@ -2831,10 +2888,6 @@ msgstr ""
+ msgid "cursor theme, cursor size, pointer"
+ msgstr ""
+ 
+-#: src/window/pagelist.cpp
+-msgid "Keyboard Layout"
+-msgstr ""
+-
+ #: src/window/pagelist.cpp
+ msgid "input source"
+ msgstr ""
+diff --git a/po/de.po b/po/de.po
+index d7ecc18..2627f04 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1337,10 +1337,6 @@ msgstr "Anwendungen, die vor der Eingabemethode gestartet wurden, müssen eventu
+ msgid "Shortcut key"
+ msgstr "Kurzbefehltaste"
+ 
+-#: src/pages/keyboard/keyboardpage.cpp src/pages/keyboard/layoutpage.cpp
+-msgid "Layout"
+-msgstr "Belegung"
+-
+ #: src/pages/keyboard/keyboardpage.cpp src/pages/shortcuts/shortcutspage.cpp
+ #: src/window/pagelist.cpp
+ msgid "Keyboard Shortcuts"
+@@ -1366,6 +1362,67 @@ msgstr "Die Taste neben der Leertaste dient als Befehlstaste und die daneben als
+ msgid "Ctrl is the shortcut key and Alt switches windows. The shortcuts can be changed in Keyboard Shortcuts."
+ msgstr "Strg ist die Kurzbefehltaste und Alt wechselt Fenster. Die Kurzbefehle lassen sich unter „Tastaturkurzbefehle“ ändern."
+ 
++#: src/pages/keyboard/keyboardpage.cpp
++msgid "Text input"
++msgstr "Texteingabe"
++
++#: src/pages/keyboard/inputsourcespage.cpp src/pages/keyboard/keyboardpage.cpp
++#: src/pages/shortcuts/shortcutsmodel.cpp src/window/pagelist.cpp
++msgid "Input Sources"
++msgstr "Eingabequellen"
++
++#: src/pages/keyboard/keyboardpage.cpp
++msgid "Press fn key to"
++msgstr "fn-Taste drücken für"
++
++#: src/pages/keyboard/keyboardpage.cpp
++msgid "Change Input Source"
++msgstr "Eingabequelle wechseln"
++
++#: src/pages/keyboard/keyboardpage.cpp
++msgid "Do Nothing"
++msgstr "Keine Aktion"
++
++#: src/pages/keyboard/keyboard.cpp
++msgid "Others"
++msgstr "Andere"
++
++#: src/pages/keyboard/inputsourcespage.cpp
++msgid "Show Input menu in menu bar"
++msgstr "Eingabemenü in der Menüleiste anzeigen"
++
++#: src/pages/keyboard/inputsourcespage.cpp
++msgid "Automatically switch to a document's input source"
++msgstr "Automatisch zur Eingabequelle eines Dokuments wechseln"
++
++#: src/pages/keyboard/inputsourcespage.cpp
++msgid "Update the Cutefish compositor to manage keyboard layouts."
++msgstr "Aktualisieren Sie den Cutefish-Compositor, um Tastaturbelegungen zu verwalten."
++
++#: src/pages/keyboard/inputsourcespage.cpp
++msgid "Could not apply keyboard settings."
++msgstr "Die Tastatureinstellungen konnten nicht angewendet werden."
++
++#: src/pages/keyboard/inputsourcespage.cpp
++msgid "Remove a layout to add another. Up to four layouts are supported."
++msgstr "Entfernen Sie eine Belegung, um eine andere hinzuzufügen. Bis zu vier Belegungen sind möglich."
++
++#: src/pages/keyboard/layoutpage.cpp src/window/pagelist.cpp
++msgid "Add Input Source"
++msgstr "Eingabequelle hinzufügen"
++
++#: src/pages/shortcuts/shortcutsmodel.cpp
++msgid "Select the previous input source"
++msgstr "Vorherige Eingabequelle auswählen"
++
++#: src/pages/shortcuts/shortcutsmodel.cpp
++msgid "Select the next source in the Input menu"
++msgstr "Nächste Quelle im Eingabemenü auswählen"
++
++#: src/window/pagelist.cpp
++msgid "keyboard layout, language, input menu"
++msgstr "tastaturlayout, tastaturbelegung, sprache, eingabemenü"
++
+ #: src/pages/keyboard/layoutpage.cpp
+ msgid "Search layouts"
+ msgstr "Belegungen suchen"
+@@ -2830,10 +2887,6 @@ msgstr "symbole, icons"
+ msgid "cursor theme, cursor size, pointer"
+ msgstr "zeigerthema, zeigergröße, zeiger, mauszeiger, cursor"
+ 
+-#: src/window/pagelist.cpp
+-msgid "Keyboard Layout"
+-msgstr "Tastaturbelegung"
+-
+ #: src/window/pagelist.cpp
+ msgid "input source"
+ msgstr "eingabequelle, tastaturlayout, layout"
+diff --git a/po/ru.po b/po/ru.po
+index e61aa16..598389b 100644
+--- a/po/ru.po
++++ b/po/ru.po
+@@ -2865,6 +2865,16 @@ msgstr "Настройки"
+ msgid "No results"
+ msgstr "Нет результатов"
+ 
++msgid "Update the Cutefish compositor to manage keyboard layouts."
++msgstr "Для управления раскладками обновите композитор Cutefish."
++
++msgid "Could not apply keyboard settings."
++msgstr "Не удалось применить настройки клавиатуры."
++
++msgid "Remove a layout to add another. Up to four layouts are supported."
++msgstr "Можно выбрать до четырёх раскладок. Чтобы добавить другую, удалите одну из выбранных."
++
++
+ #~ msgctxt "key"
+ #~ msgid "Esc"
+ #~ msgstr "Esc"
+diff --git a/src/pages/keyboard/inputsourcelist.cpp b/src/pages/keyboard/inputsourcelist.cpp
+new file mode 100644
+index 0000000..cfd2c56
+--- /dev/null
++++ b/src/pages/keyboard/inputsourcelist.cpp
+@@ -0,0 +1,173 @@
++// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "pages/keyboard/inputsourcelist.h"
++
++#include <algorithm>
++#include <cmath>
++#include <utility>
++
++#include "ui/cell_layout.h"
++#include "ui/keys.h"
++#include "ui/label.h"
++#include "ui/painter.h"
++#include "ui/theme.h"
++#include "widgets/metrics.h"
++
++using namespace cutefish::ui;
++
++namespace settings {
++
++static constexpr double kRowHeight = metrics::rowHeight;
++// How far the pointer moves before a press becomes a drag.
++static constexpr double kStartDragDistance = 6;
++
++InputSourceList::InputSourceList()
++{
++    setTouchBehavior(TouchBehavior::Drag);
++    setLayoutHints({.fillWidth = true});
++}
++
++void InputSourceList::setSources(std::vector<Source> sources)
++{
++    if (sources == m_sources)
++        return;
++    const std::string current = selected();
++    m_sources = std::move(sources);
++    m_pressed = false;
++    m_dragging = false;
++    while (m_labels.size() > m_sources.size()) {
++        takeChild(m_labels.back());
++        m_labels.pop_back();
++    }
++    while (m_labels.size() < m_sources.size())
++        m_labels.push_back(addChild<Label>());
++    for (size_t i = 0; i < m_sources.size(); ++i) {
++        m_labels[i]->setText(m_sources[i].name);
++        m_labels[i]->setName("inputsource:" + m_sources[i].id);
++    }
++    m_current = 0;
++    select(current);
++    requestLayout();
++    requestPaint();
++}
++
++std::string InputSourceList::selected() const
++{
++    return m_current < m_sources.size() ? m_sources[m_current].id : std::string();
++}
++
++void InputSourceList::select(const std::string& id)
++{
++    for (size_t i = 0; i < m_sources.size(); ++i) {
++        if (m_sources[i].id == id)
++            setCurrent(i);
++    }
++}
++
++void InputSourceList::setCurrent(size_t index)
++{
++    if (index == m_current || index >= m_sources.size())
++        return;
++    m_current = index;
++    requestLayout();
++    requestPaint();
++    if (onSelectionChanged)
++        onSelectionChanged();
++}
++
++size_t InputSourceList::rowAt(double y) const
++{
++    return size_t(std::clamp(std::floor(y / kRowHeight), 0.0, double(m_sources.size()) - 1));
++}
++
++SizeF InputSourceList::sizeHint() const
++{
++    return {0, kRowHeight * double(m_sources.size())};
++}
++
++void InputSourceList::layout()
++{
++    const Theme& theme = Theme::current();
++    for (size_t i = 0; i < m_labels.size(); ++i) {
++        const double height = m_labels[i]->sizeHint().height;
++        m_labels[i]->setColor(!isEnabled()     ? theme.disabledText
++                              : i == m_current ? theme.highlightedText
++                                               : theme.text);
++        m_labels[i]->setGeometry({metrics::cardHorizontalPadding,
++                                  double(i) * kRowHeight + rounding::centeredStart(kRowHeight, height),
++                                  std::max(0.0, geometry().width - 2 * metrics::cardHorizontalPadding), height});
++    }
++}
++
++void InputSourceList::paint(Painter& painter)
++{
++    const Theme& theme = Theme::current();
++    if (isEnabled() && m_current < m_sources.size())
++        painter.drawRoundedRect({metrics::xs, double(m_current) * kRowHeight + metrics::xxs,
++                                 geometry().width - 2 * metrics::xs, kRowHeight - 2 * metrics::xxs},
++                                {theme.smallRadius, 0, themeCorners()}, theme.highlight);
++    if (!m_dragging || m_target == m_current)
++        return;
++    const size_t slot = m_target > m_current ? m_target + 1 : m_target;
++    const double y = std::clamp(double(slot) * kRowHeight, 2.0, geometry().height - 2);
++    painter.fillRoundedRect({metrics::cardHorizontalPadding, y - 1,
++                             geometry().width - 2 * metrics::cardHorizontalPadding, 2},
++                            1, theme.text);
++}
++
++void InputSourceList::pointerPress(const PointerEvent& event)
++{
++    if (event.button != MouseButton::Left || m_sources.empty())
++        return;
++    setFocus(FocusReason::Mouse);
++    m_pressed = true;
++    m_pressY = event.position.y;
++    setCurrent(rowAt(event.position.y));
++    m_target = m_current;
++}
++
++void InputSourceList::pointerMove(const PointerEvent& event)
++{
++    if (!m_pressed)
++        return;
++    if (std::abs(event.position.y - m_pressY) >= kStartDragDistance)
++        m_dragging = true;
++    if (!m_dragging)
++        return;
++    m_target = rowAt(event.position.y);
++    requestPaint();
++}
++
++void InputSourceList::pointerRelease(const PointerEvent& event)
++{
++    if (event.button != MouseButton::Left || !m_pressed)
++        return;
++    m_pressed = false;
++    requestPaint();
++    // Left sideways, it stays where it was.
++    const bool inside = event.position.x >= 0 && event.position.x <= geometry().width;
++    if (std::exchange(m_dragging, false) && inside && m_target != m_current && onMoveRequested)
++        onMoveRequested(m_current, m_target);
++}
++
++bool InputSourceList::keyPress(const KeyEvent& event)
++{
++    if (event.modifiers != NoModifier)
++        return false;
++    if (event.key == key::Up && m_current > 0) {
++        setCurrent(m_current - 1);
++        return true;
++    }
++    if (event.key == key::Down && m_current + 1 < m_sources.size()) {
++        setCurrent(m_current + 1);
++        return true;
++    }
++    if ((event.key == key::BackSpace || event.key == key::Delete) && onRemoveRequested) {
++        onRemoveRequested();
++        return true;
++    }
++    return false;
++}
++
++} // namespace settings
+diff --git a/src/pages/keyboard/inputsourcelist.h b/src/pages/keyboard/inputsourcelist.h
+new file mode 100644
+index 0000000..6ca457a
+--- /dev/null
++++ b/src/pages/keyboard/inputsourcelist.h
+@@ -0,0 +1,70 @@
++// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <functional>
++#include <string>
++#include <vector>
++
++#include "ui/view.h"
++
++namespace cutefish::ui {
++class Label;
++}
++
++namespace settings {
++
++// The keyboard layouts in the order of the Input menu: a press selects one,
++// dragging it moves it, a line showing where it lands.
++class InputSourceList : public cutefish::ui::View
++{
++public:
++    struct Source
++    {
++        std::string id;
++        std::string name;
++
++        bool operator==(const Source&) const = default;
++    };
++
++    InputSourceList();
++
++    // Keeps the selection by id, else selects the first.
++    void setSources(std::vector<Source> sources);
++    const std::vector<Source>& sources() const { return m_sources; }
++    // Empty without a source.
++    std::string selected() const;
++    void select(const std::string& id);
++
++    std::function<void()> onSelectionChanged;
++    std::function<void(size_t from, size_t to)> onMoveRequested;
++    std::function<void()> onRemoveRequested;
++
++    cutefish::ui::SizeF sizeHint() const override;
++    bool acceptsPointer() const override { return true; }
++    bool acceptsFocus() const override { return true; }
++
++protected:
++    void layout() override;
++    void paint(cutefish::ui::Painter& painter) override;
++    void enabledChanged() override { requestLayout(); }
++    void pointerPress(const cutefish::ui::PointerEvent& event) override;
++    void pointerMove(const cutefish::ui::PointerEvent& event) override;
++    void pointerRelease(const cutefish::ui::PointerEvent& event) override;
++    bool keyPress(const cutefish::ui::KeyEvent& event) override;
++
++private:
++    void setCurrent(size_t index);
++    size_t rowAt(double y) const;
++
++    std::vector<Source> m_sources;
++    std::vector<cutefish::ui::Label*> m_labels;
++    size_t m_current = 0;
++    bool m_pressed = false;
++    bool m_dragging = false;
++    double m_pressY = 0;
++    size_t m_target = 0;
++};
++
++} // namespace settings
+diff --git a/src/pages/keyboard/inputsourcespage.cpp b/src/pages/keyboard/inputsourcespage.cpp
+new file mode 100644
+index 0000000..0e6c9a4
+--- /dev/null
++++ b/src/pages/keyboard/inputsourcespage.cpp
+@@ -0,0 +1,197 @@
++// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <functional>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "base/i18n.h"
++#include "pages/keyboard/inputsourcelist.h"
++#include "pages/keyboard/keyboard.h"
++#include "ui/cell_layout.h"
++#include "ui/color_provider.h"
++#include "ui/keys.h"
++#include "ui/painter.h"
++#include "ui/switch.h"
++#include "ui/theme.h"
++#include "widgets/card.h"
++#include "widgets/colors.h"
++#include "widgets/listrow.h"
++#include "widgets/metrics.h"
++#include "widgets/sections.h"
++#include "window/page.h"
++#include "window/pagelist.h"
++#include "window/settingswindow.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using cutefish::i18n::tr;
++
++namespace settings {
++
++namespace {
++
++// The plus or minus under a list, which adds to it or removes what is selected.
++class ListButton : public View
++{
++public:
++    explicit ListButton(bool plus)
++        : m_plus(plus)
++    {
++    }
++
++    SizeF sizeHint() const override { return {32, 28}; }
++    bool acceptsPointer() const override { return true; }
++    bool acceptsFocus() const override { return true; }
++
++    std::function<void()> onClicked;
++
++protected:
++    void enabledChanged() override { requestPaint(); }
++
++    void paint(Painter& painter) override
++    {
++        const Theme& theme = Theme::current();
++        if (m_pressed || hasVisibleFocus())
++            painter.drawRoundedRect(localRect(), {theme.smallRadius, 0, themeCorners()},
++                                    color(SettingsColor::RowHighlight));
++        const Color ink = isEnabled() ? theme.text : theme.disabledText;
++        const double x = geometry().width / 2;
++        const double y = geometry().height / 2;
++        painter.drawLine({x - 5, y}, {x + 5, y}, ink, 1.5);
++        if (m_plus)
++            painter.drawLine({x, y - 5}, {x, y + 5}, ink, 1.5);
++    }
++
++    void pointerPress(const PointerEvent& event) override
++    {
++        if (event.button != MouseButton::Left)
++            return;
++        m_pressed = true;
++        requestPaint();
++    }
++
++    void pointerRelease(const PointerEvent& event) override
++    {
++        if (event.button != MouseButton::Left || !m_pressed)
++            return;
++        m_pressed = false;
++        requestPaint();
++        if (localRect().contains(event.position) && onClicked)
++            onClicked();
++    }
++
++    bool keyPress(const KeyEvent& event) override
++    {
++        if (event.modifiers != NoModifier || (event.key != key::Space && event.key != key::Return))
++            return false;
++        if (onClicked)
++            onClicked();
++        return true;
++    }
++
++private:
++    const bool m_plus;
++    bool m_pressed = false;
++};
++
++class InputSourcesPage : public Page
++{
++public:
++    explicit InputSourcesPage(SettingsWindow& window)
++        : Page(window, tr("Input Sources"))
++    {
++        m_unavailable = content()->addChild<NoteCard>(
++            tr("Update the Cutefish compositor to manage keyboard layouts."));
++
++        m_options = content()->addChild<Card>(Card::Style::List);
++        m_menu = m_options->addChild<SwitchRow>(tr("Show Input menu in menu bar"));
++        m_menu->control()->setName("inputsources:menu");
++        m_menu->onToggled = [this](bool checked) { m_keyboard.setInputMenuShown(checked); };
++        m_perWindow = m_options->addChild<SwitchRow>(tr("Automatically switch to a document's input source"));
++        m_perWindow->control()->setName("inputsources:perWindow");
++        m_perWindow->onToggled = [this](bool checked) { m_keyboard.setLayoutPerWindow(checked); };
++
++        m_section = content()->addChild<ColumnLayout>();
++        m_section->setSpacing(metrics::sectionLabelSpacing);
++        m_section->setLayoutHints({.fillWidth = true});
++        Card* card = m_section->addChild<Card>(Card::Style::List);
++        m_list = card->addChild<InputSourceList>();
++        m_list->setName("inputsources:list");
++        m_list->onMoveRequested = [this](size_t from, size_t to) {
++            m_keyboard.moveLayout(from, to);
++            refresh();
++        };
++        m_list->onRemoveRequested = [this] { remove(); };
++        RowLayout* buttons = card->addChild<RowLayout>();
++        buttons->setSpacing(0);
++        buttons->setPadding({metrics::xs, metrics::xs, metrics::xs, metrics::xs});
++        buttons->setLayoutHints({.fillWidth = true});
++        m_add = buttons->addChild<ListButton>(true);
++        m_add->setName("inputsources:add");
++        m_add->onClicked = [&window] { window.pushPage("keyboardlayout"); };
++        m_remove = buttons->addChild<ListButton>(false);
++        m_remove->setName("inputsources:remove");
++        m_remove->onClicked = [this] { remove(); };
++        buttons->addChild<View>()->setLayoutHints({.fillWidth = true});
++        m_note = m_section->addChild<Footnote>();
++
++        m_changed = m_keyboard.changed().connect([this] { refresh(); });
++        refresh();
++    }
++
++private:
++    void remove()
++    {
++        m_keyboard.removeLayout(m_list->selected());
++        refresh();
++    }
++
++    void refresh()
++    {
++        const bool available = m_keyboard.supportsLayouts();
++        m_unavailable->setVisible(!available);
++        m_options->setVisible(available);
++        m_section->setVisible(available);
++        if (!available)
++            return;
++        std::vector<InputSourceList::Source> sources;
++        for (const std::string& id : m_keyboard.layouts())
++            sources.push_back({id, Keyboard::layoutName(id)});
++        const size_t count = sources.size();
++        m_list->setSources(std::move(sources));
++        m_menu->setChecked(m_keyboard.inputMenuShown());
++        m_perWindow->setVisible(count > 1);
++        m_perWindow->setChecked(m_keyboard.layoutPerWindow());
++        m_add->setEnabled(count < Keyboard::maxLayouts);
++        m_remove->setEnabled(count > 1);
++        std::string note;
++        if (m_keyboard.layoutError())
++            note = tr("Could not apply keyboard settings.");
++        else if (count >= Keyboard::maxLayouts)
++            note = tr("Remove a layout to add another. Up to four layouts are supported.");
++        m_note->setText(note);
++        m_note->setVisible(!note.empty());
++    }
++
++    Keyboard m_keyboard;
++    base::Subscription m_changed;
++    NoteCard* m_unavailable;
++    Card* m_options;
++    SwitchRow* m_menu;
++    SwitchRow* m_perWindow;
++    ColumnLayout* m_section;
++    InputSourceList* m_list;
++    ListButton* m_add;
++    ListButton* m_remove;
++    Footnote* m_note;
++};
++
++} // namespace
++
++static const PageRegistration registration("inputsources", [](SettingsWindow& window) -> std::unique_ptr<Page> {
++    return std::make_unique<InputSourcesPage>(window);
++});
++
++} // namespace settings
+diff --git a/src/pages/keyboard/keyboard.cpp b/src/pages/keyboard/keyboard.cpp
+index 35773d5..1841563 100644
+--- a/src/pages/keyboard/keyboard.cpp
++++ b/src/pages/keyboard/keyboard.cpp
+@@ -6,12 +6,19 @@
+ #include <algorithm>
+ #include <cstdio>
+ #include <libintl.h>
++#include <map>
+ #include <memory>
+ 
+ #include <expat.h>
++#include <unicode/locid.h>
+ #include <unicode/ucol.h>
++#include <unicode/unistr.h>
+ 
+ #include "base/file.h"
++#include "base/i18n.h"
++#include "base/strings.h"
++
++using cutefish::i18n::tr;
+ 
+ namespace settings {
+ 
+@@ -31,6 +38,10 @@ struct RulesReader
+     std::string layout;
+     std::string name;
+     std::string description;
++    std::string language;
++    std::vector<std::string> languages;
++    // Those of the layout, for its variants.
++    std::vector<std::string> layoutLanguages;
+ 
+     void start(std::string_view element)
+     {
+@@ -43,12 +54,16 @@ struct RulesReader
+         } else if (element == "configItem") {
+             name.clear();
+             description.clear();
++            languages.clear();
+         } else if (element == "name") {
+             name.clear();
+             reading = &name;
+         } else if (element == "description") {
+             description.clear();
+             reading = &description;
++        } else if (element == "iso639Id") {
++            language.clear();
++            reading = &language;
+         }
+     }
+ 
+@@ -61,18 +76,40 @@ struct RulesReader
+             inLayoutList = false;
+         } else if (element == "variant") {
+             inVariant = false;
++        } else if (element == "iso639Id") {
++            languages.push_back(language);
+         } else if (element == "configItem" && !name.empty()) {
+-            if (!inVariant)
++            if (!inVariant) {
+                 layout = name;
++                layoutLanguages = languages;
++            }
+             // A placeholder for a layout file the user writes by hand.
+             if (layout == "custom")
+                 return;
+             layouts.push_back({inVariant ? layout + "-" + name : layout,
+-                               dgettext("xkeyboard-config", description.c_str())});
++                               dgettext("xkeyboard-config", description.c_str()),
++                               languages.empty() ? layoutLanguages : languages});
+         }
+     }
+ };
+ 
++// By name in the user's language, ignoring case.
++template<typename T>
++void sortByName(std::vector<T>& entries)
++{
++    UErrorCode status = U_ZERO_ERROR;
++    std::unique_ptr<UCollator, decltype(&ucol_close)> collator(ucol_open(nullptr, &status), ucol_close);
++    if (U_FAILURE(status))
++        return;
++    ucol_setStrength(collator.get(), UCOL_SECONDARY);
++    std::stable_sort(entries.begin(), entries.end(), [&collator](const T& a, const T& b) {
++        UErrorCode error = U_ZERO_ERROR;
++        return ucol_strcollUTF8(collator.get(), a.name.data(), int32_t(a.name.size()), b.name.data(),
++                                int32_t(b.name.size()), &error)
++                == UCOL_LESS;
++    });
++}
++
+ } // namespace
+ 
+ std::vector<KeyboardLayout> readKeyboardLayouts(const std::string& path)
+@@ -100,19 +137,7 @@ std::vector<KeyboardLayout> readKeyboardLayouts(const std::string& path)
+         fprintf(stderr, "Cannot parse %s: %s\n", path.c_str(), XML_ErrorString(XML_GetErrorCode(parser.get())));
+     }
+ 
+-    // By name in the user's language, ignoring case.
+-    UErrorCode status = U_ZERO_ERROR;
+-    std::unique_ptr<UCollator, decltype(&ucol_close)> collator(ucol_open(nullptr, &status), ucol_close);
+-    if (U_SUCCESS(status)) {
+-        ucol_setStrength(collator.get(), UCOL_SECONDARY);
+-        std::stable_sort(reader.layouts.begin(), reader.layouts.end(),
+-                         [&collator](const KeyboardLayout& a, const KeyboardLayout& b) {
+-                             UErrorCode error = U_ZERO_ERROR;
+-                             return ucol_strcollUTF8(collator.get(), a.name.data(), int32_t(a.name.size()),
+-                                                     b.name.data(), int32_t(b.name.size()), &error)
+-                                     == UCOL_LESS;
+-                         });
+-    }
++    sortByName(reader.layouts);
+     return reader.layouts;
+ }
+ 
+@@ -122,9 +147,49 @@ const std::vector<KeyboardLayout>& keyboardLayouts()
+     return layouts;
+ }
+ 
++std::vector<LayoutLanguage> layoutLanguages(const std::vector<KeyboardLayout>& layouts, const std::string& first)
++{
++    std::map<std::string, LayoutLanguage> byId;
++    LayoutLanguage others;
++    for (const KeyboardLayout& layout : layouts) {
++        if (layout.languages.empty())
++            others.layouts.push_back(&layout);
++        for (const std::string& id : layout.languages) {
++            LayoutLanguage& language = byId[id];
++            if (language.name.empty()) {
++                language.id = id;
++                icu::UnicodeString name;
++                icu::Locale(id.c_str()).getDisplayLanguage(name).toUTF8String(language.name);
++            }
++            language.layouts.push_back(&layout);
++        }
++    }
++    std::vector<LayoutLanguage> languages;
++    for (auto& [id, language] : byId)
++        languages.push_back(std::move(language));
++    sortByName(languages);
++    const std::string code = icu::Locale(first.c_str()).getISO3Language();
++    std::stable_partition(languages.begin(), languages.end(),
++                          [&code](const LayoutLanguage& language) { return language.id == code; });
++    if (!others.layouts.empty()) {
++        others.name = tr("Others");
++        languages.push_back(std::move(others));
++    }
++    return languages;
++}
++
++std::string interfaceLanguage()
++{
++    return icu::Locale::getDefault().getLanguage();
++}
++
+ Keyboard::Keyboard()
+     : m_service("org.cutefish.Keyboard1")
+ {
++    m_reloaded = m_service.changed.connect([this] {
++        if (!isAvailable() || m_service.stringValue("layout") == m_pending)
++            m_pending.reset();
++    });
+ }
+ 
+ bool Keyboard::repeatEnabled() const
+@@ -159,26 +224,105 @@ void Keyboard::setRepeatInterval(int milliseconds)
+ 
+ std::string Keyboard::layout() const
+ {
+-    return m_service.stringValue("layout");
++    return m_pending ? *m_pending : m_service.stringValue("layout");
++}
++
++std::vector<std::string> Keyboard::layouts() const
++{
++    return cutefish::base::strings::split(layout(), ',', cutefish::base::strings::SplitBehavior::SkipEmptyParts);
+ }
+ 
+-std::string Keyboard::layoutName() const
++std::string Keyboard::layoutName(const std::string& id)
+ {
+-    const std::string id = layout();
+-    for (const KeyboardLayout& entry : keyboardLayouts()) {
++    for (const auto& entry : keyboardLayouts()) {
+         if (entry.id == id)
+             return entry.name;
+     }
+     return id;
+ }
+ 
+-void Keyboard::selectLayout(const std::string& id)
++bool Keyboard::supportsLayouts() const
++{
++    return m_service.stringValue("layoutSwitch", "unavailable") != "unavailable";
++}
++
++void Keyboard::addLayout(const std::string& id)
++{
++    std::vector<std::string> ids = layouts();
++    if (ids.size() >= maxLayouts || std::find(ids.begin(), ids.end(), id) != ids.end())
++        return;
++    ids.push_back(id);
++    applyLayouts(ids);
++}
++
++void Keyboard::removeLayout(const std::string& id)
+ {
+-    m_service.callWithReply("setLayout", [this, id](const cutefish::base::dbus::Reply& reply) {
+-        if (!reply.isError() && !reply.value<bool>().value_or(false))
+-            fprintf(stderr, "Cannot select keyboard layout %s\n", id.c_str());
++    std::vector<std::string> ids = layouts();
++    if (ids.size() > 1 && std::erase(ids, id) > 0)
++        applyLayouts(ids);
++}
++
++void Keyboard::moveLayout(size_t from, size_t to)
++{
++    std::vector<std::string> ids = layouts();
++    if (from == to || from >= ids.size() || to >= ids.size())
++        return;
++    const std::string id = ids[from];
++    ids.erase(ids.begin() + ptrdiff_t(from));
++    ids.insert(ids.begin() + ptrdiff_t(to), id);
++    applyLayouts(ids);
++}
++
++void Keyboard::applyLayouts(const std::vector<std::string>& ids)
++{
++    if (!supportsLayouts())
++        return;
++    // A second click can arrive before GetAll has returned the first change.
++    m_pending = cutefish::base::strings::join(ids, ",");
++    // The XKB shortcut a system may have set up for switching stays.
++    m_service.callWithReply("setLayouts", [this, revision = ++m_revision](const cutefish::base::dbus::Reply& reply) {
++        if (revision != m_revision)
++            return;
++        m_layoutError = reply.isError() || !reply.value<bool>().value_or(false);
++        if (m_layoutError)
++            m_pending.reset();
+         m_service.changed.emit();
+-    }, id);
++    }, *m_pending, m_service.stringValue("layoutSwitch"));
++}
++
++bool Keyboard::inputMenuShown() const
++{
++    return m_service.boolValue("inputMenuShown", false);
++}
++
++void Keyboard::setInputMenuShown(bool shown)
++{
++    m_service.call("setInputMenuShown", shown);
++}
++
++bool Keyboard::layoutPerWindow() const
++{
++    return m_service.boolValue("layoutPerWindow", false);
++}
++
++void Keyboard::setLayoutPerWindow(bool enabled)
++{
++    m_service.call("setLayoutPerWindow", enabled);
++}
++
++bool Keyboard::functionKeySwitches() const
++{
++    return m_service.boolValue("functionKeySwitches", true);
++}
++
++void Keyboard::setFunctionKeySwitches(bool enabled)
++{
++    m_service.call("setFunctionKeySwitches", enabled);
++}
++
++bool Keyboard::hasFunctionKey() const
++{
++    return m_service.boolValue("hasFunctionKey", false);
+ }
+ 
+ std::string Keyboard::shortcutConvention() const
+diff --git a/src/pages/keyboard/keyboard.h b/src/pages/keyboard/keyboard.h
+index 46f1f75..a8d95b8 100644
+--- a/src/pages/keyboard/keyboard.h
++++ b/src/pages/keyboard/keyboard.h
+@@ -3,6 +3,7 @@
+ 
+ #pragma once
+ 
++#include <optional>
+ #include <string>
+ #include <vector>
+ 
+@@ -16,6 +17,18 @@ struct KeyboardLayout
+     // "layout" or "layout-variant", as xkeyboard-config names them.
+     std::string id;
+     std::string name;
++    // The ISO 639 codes of what it types, a variant's from its layout where it
++    // has none of its own.
++    std::vector<std::string> languages;
++};
++
++// The layouts of one language, by which a list of them is easier to search.
++struct LayoutLanguage
++{
++    // An ISO 639 code; empty for the layouts that name no language.
++    std::string id;
++    std::string name;
++    std::vector<const KeyboardLayout*> layouts;
+ };
+ 
+ // Every layout and variant in the xkb rules file, sorted by name. Read on
+@@ -23,6 +36,11 @@ struct KeyboardLayout
+ const std::vector<KeyboardLayout>& keyboardLayouts();
+ // Reads a rules file such as /usr/share/X11/xkb/rules/evdev.xml.
+ std::vector<KeyboardLayout> readKeyboardLayouts(const std::string& path);
++// By name, the language `first` (as "de" or "deu") before the others and the
++// layouts without one after them.
++std::vector<LayoutLanguage> layoutLanguages(const std::vector<KeyboardLayout>& layouts, const std::string& first);
++// The language of the interface, as layoutLanguages() takes it.
++std::string interfaceLanguage();
+ 
+ // Client of the compositor's org.cutefish.Keyboard1 service.
+ class Keyboard
+@@ -40,8 +58,27 @@ public:
+     void setRepeatInterval(int milliseconds);
+ 
+     std::string layout() const;
+-    std::string layoutName() const;
+-    void selectLayout(const std::string& id);
++    static constexpr size_t maxLayouts = 4;
++    std::vector<std::string> layouts() const;
++    static std::string layoutName(const std::string& id);
++    bool supportsLayouts() const;
++    // Nothing happens where there are as many as fit, or a last one to remove.
++    void addLayout(const std::string& id);
++    void removeLayout(const std::string& id);
++    void moveLayout(size_t from, size_t to);
++    bool layoutError() const { return m_layoutError; }
++
++    // The menu of the layouts in the menu bar.
++    bool inputMenuShown() const;
++    void setInputMenuShown(bool shown);
++    // Every window keeps the layout last used in it.
++    bool layoutPerWindow() const;
++    void setLayoutPerWindow(bool enabled);
++    // Whether the Fn or Globe key pressed by itself goes to the next layout,
++    // and whether a keyboard has one.
++    bool functionKeySwitches() const;
++    void setFunctionKeySwitches(bool enabled);
++    bool hasFunctionKey() const;
+ 
+     // "pc", or "command" for the key next to the space bar working as Command.
+     std::string shortcutConvention() const;
+@@ -50,7 +87,14 @@ public:
+     cutefish::base::Signal<>& changed() { return m_service.changed; }
+ 
+ private:
++    void applyLayouts(const std::vector<std::string>& ids);
++
+     CompositorService m_service;
++    // Asked for, and not yet what the service has.
++    std::optional<std::string> m_pending;
++    uint64_t m_revision = 0;
++    cutefish::base::Subscription m_reloaded;
++    bool m_layoutError = false;
+ };
+ 
+ } // namespace settings
+diff --git a/src/pages/keyboard/keyboardpage.cpp b/src/pages/keyboard/keyboardpage.cpp
+index bd3c0bb..66e5bef 100644
+--- a/src/pages/keyboard/keyboardpage.cpp
++++ b/src/pages/keyboard/keyboardpage.cpp
+@@ -18,6 +18,7 @@
+ #include "pages/keyboard/keyboard.h"
+ #include "widgets/card.h"
+ #include "widgets/listrow.h"
++#include "widgets/rowcombobox.h"
+ #include "widgets/sections.h"
+ #include "widgets/sliderrow.h"
+ #include "window/page.h"
+@@ -139,6 +140,12 @@ public:
+     explicit KeyboardPage(SettingsWindow& window)
+         : Page(window, tr("Keyboard"))
+     {
++        m_textInput = content()->addChild<Section>(tr("Text input"));
++        Card* textInput = m_textInput->addChild<Card>(Card::Style::List);
++        m_sources = textInput->addChild<NavigationItem>(tr("Input Sources"));
++        m_sources->setName("keyboard:inputSources");
++        m_sources->onClicked = [&window] { window.pushPage("inputsources"); };
++
+         Section* inputMethods = content()->addChild<Section>(tr("Input method"));
+         m_noInputMethods = inputMethods->addChild<NoteCard>(
+                 tr("Input methods can only be selected in a Cutefish Wayland session."));
+@@ -158,8 +165,6 @@ public:
+         m_conventionNote = m_shortcutKey->addChild<Footnote>();
+ 
+         Card* navigation = content()->addChild<Card>(Card::Style::List);
+-        m_layout = navigation->addChild<NavigationItem>(tr("Layout"));
+-        m_layout->onClicked = [&window] { window.pushPage("keyboardlayout"); };
+         NavigationItem* shortcuts = navigation->addChild<NavigationItem>(tr("Keyboard Shortcuts"));
+         shortcuts->onClicked = [&window] { window.pushPage("shortcuts"); };
+ 
+@@ -177,6 +182,11 @@ public:
+         m_rate->onMoved = [this](double value) {
+             m_keyboard.setRepeatInterval(kRepeatIntervals[size_t(std::round(value))]);
+         };
++        m_functionKey = m_repeatCard->addChild<ComboRow>(tr("Press fn key to"));
++        m_functionKey->control()->setName("keyboard:functionKey");
++        m_functionKey->control()->setItems(
++                std::vector<std::string>{tr("Change Input Source"), tr("Do Nothing")});
++        m_functionKey->control()->onActivated = [this](int index) { m_keyboard.setFunctionKeySwitches(index == 0); };
+ 
+         m_inputMethodChanged = m_inputMethod.changed().connect([this] { updateInputMethods(); });
+         m_keyboardChanged = m_keyboard.changed().connect([this] { updateKeyboard(); });
+@@ -229,8 +239,11 @@ private:
+                              "shortcuts can be changed in Keyboard Shortcuts.")
+                         : tr("Ctrl is the shortcut key and Alt switches windows. The shortcuts can be changed in "
+                              "Keyboard Shortcuts."));
+-        m_layout->setVisible(available);
+-        m_layout->setValue(m_keyboard.layoutName());
++        std::string sources;
++        for (const std::string& id : m_keyboard.layouts())
++            sources += (sources.empty() ? "" : ", ") + Keyboard::layoutName(id);
++        m_textInput->setVisible(available);
++        m_sources->setValue(sources);
+         m_repeatCard->setVisible(available);
+         const bool repeat = m_keyboard.repeatEnabled();
+         m_repeat->setChecked(repeat);
+@@ -238,6 +251,8 @@ private:
+         m_delay->setValue(nearestStop(kRepeatDelays, m_keyboard.repeatDelay()));
+         m_rate->setEnabled(repeat);
+         m_rate->setValue(nearestStop(kRepeatIntervals, m_keyboard.repeatInterval()));
++        m_functionKey->setVisible(m_keyboard.hasFunctionKey());
++        m_functionKey->control()->setCurrentIndex(m_keyboard.functionKeySwitches() ? 0 : 1);
+     }
+ 
+     InputMethod m_inputMethod;
+@@ -254,11 +269,13 @@ private:
+     CheckRow* m_pc;
+     CheckRow* m_command;
+     Footnote* m_conventionNote;
+-    NavigationItem* m_layout;
++    Section* m_textInput;
++    NavigationItem* m_sources;
+     Card* m_repeatCard;
+     SwitchRow* m_repeat;
+     SliderRow* m_delay;
+     SliderRow* m_rate;
++    ComboRow* m_functionKey;
+ };
+ 
+ } // namespace
+diff --git a/src/pages/keyboard/keyboardpreview.cpp b/src/pages/keyboard/keyboardpreview.cpp
+new file mode 100644
+index 0000000..e69ee61
+--- /dev/null
++++ b/src/pages/keyboard/keyboardpreview.cpp
+@@ -0,0 +1,109 @@
++// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "pages/keyboard/keyboardpreview.h"
++
++#include <linux/input-event-codes.h>
++
++#include "ui/cell_layout.h"
++#include "ui/label.h"
++#include "ui/painter.h"
++#include "ui/theme.h"
++#include "widgets/colors.h"
++
++using namespace cutefish::ui;
++
++namespace settings {
++
++// 15 keys wide, the gaps between them included.
++static constexpr double kUnit = KeyboardPreview::kKey + KeyboardPreview::kGap;
++static constexpr double kColumns = 15;
++static constexpr double kRowCount = 5;
++
++namespace {
++
++struct Span
++{
++    // The evdev codes of keys in a row, first to last; 0 for one wide key.
++    uint32_t first;
++    uint32_t last;
++    double width;
++};
++
++} // namespace
++
++// An ISO keyboard: the key left of Y or Z shows wherever a layout uses it.
++static const std::vector<Span> kRows[] = {
++    {{KEY_GRAVE, KEY_GRAVE, 1}, {KEY_1, KEY_EQUAL, 1}, {0, 0, 2}},
++    {{0, 0, 1.5}, {KEY_Q, KEY_RIGHTBRACE, 1}, {0, 0, 1.5}},
++    {{0, 0, 1.75}, {KEY_A, KEY_APOSTROPHE, 1}, {KEY_BACKSLASH, KEY_BACKSLASH, 1}, {0, 0, 1.25}},
++    {{0, 0, 1.25}, {KEY_102ND, KEY_102ND, 1}, {KEY_Z, KEY_SLASH, 1}, {0, 0, 2.75}},
++    {{0, 0, 1.25}, {0, 0, 1.25}, {0, 0, 1.25}, {0, 0, 6.25}, {0, 0, 1.25}, {0, 0, 1.25}, {0, 0, 1.25}, {0, 0, 1.25}},
++};
++
++KeyboardPreview::KeyboardPreview()
++{
++    double y = 0;
++    for (const std::vector<Span>& row : kRows) {
++        double x = 0;
++        for (const Span& span : row) {
++            for (uint32_t code = span.first; code <= span.last; ++code) {
++                Label* label = code ? addChild<Label>() : nullptr;
++                m_keys.push_back({code, {x, y, span.width * kUnit - kGap, kKey}, label});
++                x += span.width * kUnit;
++            }
++        }
++        y += kUnit;
++    }
++}
++
++void KeyboardPreview::setKeyboardLayout(const std::string& id)
++{
++    if (id == m_layout)
++        return;
++    m_layout = id;
++    m_labels = keyLabels(id);
++    for (const Key& key : m_keys) {
++        if (key.label)
++            key.label->setText(keyText(key.code));
++    }
++    requestLayout();
++}
++
++std::string KeyboardPreview::keyText(uint32_t code) const
++{
++    const auto label = m_labels.find(code);
++    return label != m_labels.end() ? label->second.text : std::string();
++}
++
++SizeF KeyboardPreview::sizeHint() const
++{
++    return {kColumns * kUnit - kGap, kRowCount * kUnit - kGap};
++}
++
++void KeyboardPreview::layout()
++{
++    const Theme& theme = Theme::current();
++    const double left = rounding::centeredStart(geometry().width, sizeHint().width);
++    for (const Key& key : m_keys) {
++        if (!key.label)
++            continue;
++        const auto found = m_labels.find(key.code);
++        key.label->setColor(found != m_labels.end() && found->second.dead ? theme.highlight : theme.text);
++        const SizeF size = key.label->sizeHint();
++        key.label->setGeometry({left + key.rect.x + rounding::centeredStart(key.rect.width, size.width),
++                                key.rect.y + rounding::centeredStart(key.rect.height, size.height), size.width,
++                                size.height});
++    }
++}
++
++void KeyboardPreview::paint(Painter& painter)
++{
++    const double left = rounding::centeredStart(geometry().width, sizeHint().width);
++    const Color cap = color(SettingsColor::KeyCap);
++    for (const Key& key : m_keys)
++        painter.drawRoundedRect({left + key.rect.x, key.rect.y, key.rect.width, key.rect.height},
++                                {5, 0, themeCorners()}, cap);
++}
++
++} // namespace settings
+diff --git a/src/pages/keyboard/keyboardpreview.h b/src/pages/keyboard/keyboardpreview.h
+new file mode 100644
+index 0000000..ecb8867
+--- /dev/null
++++ b/src/pages/keyboard/keyboardpreview.h
+@@ -0,0 +1,54 @@
++// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <cstdint>
++#include <map>
++#include <string>
++#include <vector>
++
++#include "pages/keyboard/keylabels.h"
++#include "ui/view.h"
++
++namespace cutefish::ui {
++class Label;
++}
++
++namespace settings {
++
++// A small keyboard with what a layout's keys type.
++class KeyboardPreview : public cutefish::ui::View
++{
++public:
++    static constexpr double kKey = 24;
++    static constexpr double kGap = 4;
++
++    KeyboardPreview();
++
++    void setKeyboardLayout(const std::string& id);
++    const std::string& keyboardLayout() const { return m_layout; }
++    // What the key shows, by its evdev code; for tests.
++    std::string keyText(uint32_t code) const;
++
++    cutefish::ui::SizeF sizeHint() const override;
++
++protected:
++    void layout() override;
++    void paint(cutefish::ui::Painter& painter) override;
++
++private:
++    struct Key
++    {
++        // 0 for one that types nothing.
++        uint32_t code;
++        cutefish::ui::RectF rect;
++        cutefish::ui::Label* label;
++    };
++
++    std::string m_layout;
++    std::map<uint32_t, KeyLabel> m_labels;
++    std::vector<Key> m_keys;
++};
++
++} // namespace settings
+diff --git a/src/pages/keyboard/keylabels.cpp b/src/pages/keyboard/keylabels.cpp
+new file mode 100644
+index 0000000..c3de860
+--- /dev/null
++++ b/src/pages/keyboard/keylabels.cpp
+@@ -0,0 +1,72 @@
++// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "pages/keyboard/keylabels.h"
++
++#include <memory>
++
++#include <linux/input-event-codes.h>
++#include <xkbcommon/xkbcommon.h>
++
++namespace settings {
++
++static constexpr uint32_t kEvdevToXkb = 8;
++
++// The accent alone, as it is printed on keyboards.
++static const std::map<xkb_keysym_t, const char*> kDeadKeys = {
++    {XKB_KEY_dead_grave, "`"},       {XKB_KEY_dead_acute, "´"},     {XKB_KEY_dead_circumflex, "^"},
++    {XKB_KEY_dead_tilde, "~"},       {XKB_KEY_dead_macron, "¯"},    {XKB_KEY_dead_breve, "˘"},
++    {XKB_KEY_dead_abovedot, "˙"},    {XKB_KEY_dead_diaeresis, "¨"}, {XKB_KEY_dead_abovering, "˚"},
++    {XKB_KEY_dead_doubleacute, "˝"}, {XKB_KEY_dead_caron, "ˇ"},     {XKB_KEY_dead_cedilla, "¸"},
++    {XKB_KEY_dead_ogonek, "˛"},      {XKB_KEY_dead_iota, "ͺ"},      {XKB_KEY_dead_stroke, "/"},
++    {XKB_KEY_dead_belowdot, "."},    {XKB_KEY_dead_hook, "ˀ"},      {XKB_KEY_dead_horn, "ʼ"},
++};
++
++std::map<uint32_t, KeyLabel> keyLabels(const std::string& id)
++{
++    const std::unique_ptr<xkb_context, decltype(&xkb_context_unref)> context(xkb_context_new(XKB_CONTEXT_NO_FLAGS),
++                                                                             xkb_context_unref);
++    if (!context)
++        return {};
++    xkb_context_set_log_level(context.get(), XKB_LOG_LEVEL_CRITICAL);
++    const size_t dash = id.find('-');
++    const std::string layout = id.substr(0, dash);
++    const std::string variant = dash == std::string::npos ? std::string() : id.substr(dash + 1);
++    xkb_rule_names names = {};
++    names.rules = "evdev";
++    names.model = "pc105";
++    names.layout = layout.c_str();
++    names.variant = variant.c_str();
++    names.options = "";
++    const std::unique_ptr<xkb_keymap, decltype(&xkb_keymap_unref)> keymap(
++        xkb_keymap_new_from_names(context.get(), &names, XKB_KEYMAP_COMPILE_NO_FLAGS), xkb_keymap_unref);
++    if (!keymap)
++        return {};
++
++    std::map<uint32_t, KeyLabel> labels;
++    const auto add = [&](uint32_t code) {
++        const xkb_keysym_t* keysyms = nullptr;
++        if (xkb_keymap_key_get_syms_by_level(keymap.get(), code + kEvdevToXkb, 0, 0, &keysyms) != 1)
++            return;
++        if (const auto dead = kDeadKeys.find(keysyms[0]); dead != kDeadKeys.end()) {
++            labels[code] = {dead->second, true};
++            return;
++        }
++        char text[8] = {};
++        // Not a control character.
++        if (xkb_keysym_to_utf8(keysyms[0], text, sizeof(text)) > 1 && uint8_t(text[0]) >= 0x20)
++            labels[code] = {text, false};
++    };
++    for (uint32_t code = KEY_1; code <= KEY_EQUAL; ++code)
++        add(code);
++    for (uint32_t code = KEY_Q; code <= KEY_RIGHTBRACE; ++code)
++        add(code);
++    for (uint32_t code = KEY_A; code <= KEY_GRAVE; ++code)
++        add(code);
++    for (uint32_t code = KEY_BACKSLASH; code <= KEY_SLASH; ++code)
++        add(code);
++    add(KEY_102ND);
++    return labels;
++}
++
++} // namespace settings
+diff --git a/src/pages/keyboard/keylabels.h b/src/pages/keyboard/keylabels.h
+new file mode 100644
+index 0000000..9765b2a
+--- /dev/null
++++ b/src/pages/keyboard/keylabels.h
+@@ -0,0 +1,26 @@
++// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <cstdint>
++#include <map>
++#include <string>
++
++namespace settings {
++
++struct KeyLabel
++{
++    // What the key types without a modifier.
++    std::string text;
++    // An accent for the next letter.
++    bool dead = false;
++
++    bool operator==(const KeyLabel&) const = default;
++};
++
++// The writing keys of a layout ("layout" or "layout-variant") by their evdev
++// codes; empty for a layout xkbcommon does not know.
++std::map<uint32_t, KeyLabel> keyLabels(const std::string& layout);
++
++} // namespace settings
+diff --git a/src/pages/keyboard/layoutpage.cpp b/src/pages/keyboard/layoutpage.cpp
+index a61da27..4c0c0ad 100644
+--- a/src/pages/keyboard/layoutpage.cpp
++++ b/src/pages/keyboard/layoutpage.cpp
+@@ -3,7 +3,6 @@
+ 
+ #include <algorithm>
+ #include <memory>
+-#include <optional>
+ #include <string>
+ #include <vector>
+ 
+@@ -11,17 +10,22 @@
+ 
+ #include "base/i18n.h"
+ #include "base/strings.h"
+-#include "pages/input/checkrow.h"
+ #include "pages/keyboard/keyboard.h"
+-#include "ui/list_view.h"
++#include "pages/keyboard/keyboardpreview.h"
++#include "ui/button.h"
+ #include "ui/cell_layout.h"
++#include "ui/label.h"
++#include "ui/list_view.h"
++#include "ui/painter.h"
+ #include "ui/theme.h"
+ #include "widgets/card.h"
+ #include "widgets/emptylistoverlay.h"
++#include "widgets/listrow.h"
+ #include "widgets/metrics.h"
+ #include "widgets/searchfield.h"
+ #include "window/page.h"
+ #include "window/pagelist.h"
++#include "window/settingswindow.h"
+ 
+ using namespace cutefish;
+ using namespace cutefish::ui;
+@@ -53,35 +57,57 @@ static std::string lowerCase(std::string_view text)
+ 
+ namespace {
+ 
+-// Opens with a row at the top, once it has its size. The Qt version asked
+-// for the row centred before its list had a height, which put it there.
+-class LayoutListView : public ListView
++// A row of a list where one row is selected.
++class ChoiceRow : public ListRow
+ {
+ public:
+-    void openAt(std::optional<size_t> row) { m_openRow = row; }
++    ChoiceRow() { setSeparatorVisible(false); }
++
++    void setSelected(bool selected)
++    {
++        m_selected = selected;
++        requestLayout();
++        requestPaint();
++    }
+ 
+ protected:
+     void layout() override
+     {
+-        ListView::layout();
+-        if (!m_openRow || geometry().height <= 0)
+-            return;
+-        const RectF rect = rowRect(*m_openRow);
+-        m_openRow.reset();
+-        setScrollPosition({0, rect.y});
++        // The row colours its label itself.
++        ListRow::layout();
++        if (m_selected && isEnabled())
++            label()->setColor(Theme::current().highlightedText);
++    }
++
++    void paint(Painter& painter) override
++    {
++        const Theme& theme = Theme::current();
++        if (m_selected)
++            painter.drawRoundedRect({metrics::xs, metrics::xxs, geometry().width - 2 * metrics::xs,
++                                     geometry().height - 2 * metrics::xxs},
++                                    {theme.smallRadius, 0, themeCorners()}, theme.highlight);
++        else
++            ListRow::paint(painter);
+     }
+ 
+ private:
+-    std::optional<size_t> m_openRow;
++    bool m_selected = false;
+ };
+ 
++// The languages on the left, the layouts of the selected one on the right and
++// what the selected layout types below them.
+ class LayoutPage : public Page
+ {
+ public:
++    static constexpr double kLanguageWidth = 200;
++    static constexpr double kRowHeight = 32;
++
+     explicit LayoutPage(SettingsWindow& window)
+-        : Page(window, tr("Layout"))
++        : Page(window, tr("Add Input Source"))
++        , m_languages(layoutLanguages(keyboardLayouts(), interfaceLanguage()))
++        , m_current(m_keyboard.layouts())
+     {
+-        // The list scrolls, not the page.
++        // The lists scroll, not the page.
+         setScrollDirections(false, false);
+         content()->setSpacing(metrics::l);
+ 
+@@ -89,68 +115,167 @@ public:
+         m_search->setName("keyboardlayout:search");
+         m_search->setPlaceholder(tr("Search layouts"));
+         m_search->setLayoutHints({.fillWidth = true});
+-        m_search->onTextChanged = [this] {
+-            filter();
+-            m_list->setScrollPosition({0, 0});
++        m_search->onTextChanged = [this] { filter(); };
++
++        RowLayout* lists = content()->addChild<RowLayout>();
++        lists->setSpacing(metrics::l);
++        lists->setLayoutHints({.fillWidth = true, .fillHeight = true});
++        Card* languageCard = lists->addChild<Card>(Card::Style::List);
++        languageCard->setLayoutHints(
++            {.fillHeight = true, .preferredWidth = kLanguageWidth, .minimumWidth = kLanguageWidth,
++             .maximumWidth = kLanguageWidth});
++        m_languageList = addList(languageCard->addChild<StackView>(), "keyboardlayout:languages");
++        m_languageList->bindItem = [this](View* item, size_t row) {
++            auto* choice = static_cast<ChoiceRow*>(item);
++            const LayoutLanguage& language = *m_shownLanguages[row];
++            choice->setViewIndex(m_languageList, int(row));
++            choice->setText(language.name);
++            choice->setName("keyboardlanguage:" + language.id);
++            choice->setSelected(&language == m_language);
++            choice->onClicked = [this, &language] { selectLanguage(&language); };
+         };
+ 
+-        Card* card = content()->addChild<Card>(Card::Style::List);
+-        card->setLayoutHints({.fillWidth = true, .fillHeight = true});
+-        StackView* stack = card->addChild<StackView>();
+-        stack->setName("keyboardlayout:list");
+-        stack->setLayoutHints({.fillWidth = true, .fillHeight = true});
+-        m_list = stack->addChild<LayoutListView>();
+-        m_list->setCornerRadius(Theme::current().bigRadius);
+-        m_list->setElastic(false);
+-        m_list->setRowHeight(metrics::rowHeight);
+-        m_list->createItem = [] { return std::make_unique<CheckRow>(); };
++        Card* layoutCard = lists->addChild<Card>(Card::Style::List);
++        layoutCard->setLayoutHints({.fillWidth = true, .fillHeight = true});
++        StackView* stack = layoutCard->addChild<StackView>();
++        m_list = addList(stack, "keyboardlayout:list");
+         m_list->bindItem = [this](View* item, size_t row) {
+-            auto* check = static_cast<CheckRow*>(item);
++            auto* choice = static_cast<ChoiceRow*>(item);
+             const KeyboardLayout& layout = *m_shown[row];
+-            check->setViewIndex(m_list, int(row));
+-            check->setText(layout.name);
+-            check->setChecked(layout.id == m_current);
+-            check->onClicked = [this, id = layout.id] { m_keyboard.selectLayout(id); };
++            choice->setViewIndex(m_list, int(row));
++            choice->setText(layout.name);
++            choice->setName("keyboardlayout:" + layout.id);
++            choice->setEnabled(!isUsed(layout));
++            choice->setSelected(&layout == m_selected);
++            choice->onClicked = [this, &layout] { select(&layout); };
+         };
+         m_empty = stack->addChild<EmptyListOverlay>();
+         m_empty->setName("keyboardlayout:empty");
+         m_empty->label()->setText(tr("No layouts found"));
+-        m_empty->setVisible(false);
+ 
+-        m_current = m_keyboard.layout();
++        m_preview = content()->addChild<KeyboardPreview>();
++        m_preview->setName("keyboardlayout:preview");
++        m_preview->setLayoutHints({.fillWidth = true});
++
++        RowLayout* buttons = content()->addChild<RowLayout>();
++        buttons->setLayoutHints({.fillWidth = true});
++        buttons->addChild<View>()->setLayoutHints({.fillWidth = true});
++        m_add = buttons->addChild<Button>(tr("Add"));
++        m_add->setName("keyboardlayout:add");
++        m_add->onClicked = [this] {
++            m_keyboard.addLayout(m_selected->id);
++            settingsWindow().goBack();
++        };
++
+         m_changed = m_keyboard.changed().connect([this] {
+-            m_current = m_keyboard.layout();
++            m_current = m_keyboard.layouts();
+             m_list->reload();
++            updateAdd();
+         });
+         filter();
+-        for (size_t row = 0; row < m_shown.size(); ++row) {
+-            if (m_shown[row]->id == m_current)
+-                m_list->openAt(row);
+-        }
+     }
+ 
+ private:
++    static ListView* addList(StackView* stack, const std::string& name)
++    {
++        stack->setName(name);
++        stack->setLayoutHints({.fillWidth = true, .fillHeight = true});
++        ListView* list = stack->addChild<ListView>();
++        list->setCornerRadius(Theme::current().bigRadius);
++        list->setElastic(false);
++        list->setRowHeight(kRowHeight);
++        list->createItem = [] {
++            auto row = std::make_unique<ChoiceRow>();
++            row->setMinimumRowHeight(kRowHeight);
++            return row;
++        };
++        return list;
++    }
++
++    bool isUsed(const KeyboardLayout& layout) const
++    {
++        return std::find(m_current.begin(), m_current.end(), layout.id) != m_current.end();
++    }
++
++    bool matches(const KeyboardLayout& layout) const
++    {
++        return lowerCase(layout.name).find(m_query) != std::string::npos
++            || lowerCase(layout.id).find(m_query) != std::string::npos;
++    }
++
++    bool matches(const LayoutLanguage& language) const
++    {
++        return lowerCase(language.name).find(m_query) != std::string::npos;
++    }
++
++    // A language is found by its own name or by those of its layouts.
+     void filter()
+     {
+-        const std::string query = lowerCase(base::strings::trimmed(m_search->text()));
++        m_query = lowerCase(base::strings::trimmed(m_search->text()));
++        m_shownLanguages.clear();
++        for (const LayoutLanguage& language : m_languages) {
++            if (matches(language)
++                || std::any_of(language.layouts.begin(), language.layouts.end(),
++                               [this](const KeyboardLayout* layout) { return matches(*layout); }))
++                m_shownLanguages.push_back(&language);
++        }
++        m_empty->setVisible(m_shownLanguages.empty());
++        const bool kept = std::find(m_shownLanguages.begin(), m_shownLanguages.end(), m_language)
++            != m_shownLanguages.end();
++        m_languageList->setRowCount(m_shownLanguages.size());
++        m_languageList->setScrollPosition({0, 0});
++        selectLanguage(kept ? m_language : m_shownLanguages.empty() ? nullptr : m_shownLanguages.front());
++    }
++
++    void selectLanguage(const LayoutLanguage* language)
++    {
++        m_language = language;
++        m_languageList->reload();
+         m_shown.clear();
+-        for (const KeyboardLayout& layout : keyboardLayouts()) {
+-            if (query.empty() || lowerCase(layout.name).find(query) != std::string::npos
+-                || lowerCase(layout.id).find(query) != std::string::npos)
+-                m_shown.push_back(&layout);
++        if (language) {
++            for (const KeyboardLayout* layout : language->layouts) {
++                if (matches(*language) || matches(*layout))
++                    m_shown.push_back(layout);
++            }
+         }
+         m_list->setRowCount(m_shown.size());
++        m_list->setScrollPosition({0, 0});
++        const auto first = std::find_if(m_shown.begin(), m_shown.end(),
++                                        [this](const KeyboardLayout* layout) { return !isUsed(*layout); });
++        select(first != m_shown.end() ? *first : nullptr);
++    }
++
++    void select(const KeyboardLayout* layout)
++    {
++        m_selected = layout;
+         m_list->reload();
+-        m_empty->setVisible(m_shown.empty());
++        m_preview->setKeyboardLayout(layout ? layout->id : std::string());
++        m_preview->setOpacity(layout ? 1 : 0);
++        updateAdd();
++    }
++
++    void updateAdd()
++    {
++        m_add->setEnabled(m_selected && !isUsed(*m_selected) && m_keyboard.supportsLayouts()
++                          && m_current.size() < Keyboard::maxLayouts);
+     }
+ 
+     Keyboard m_keyboard;
+     base::Subscription m_changed;
++    const std::vector<LayoutLanguage> m_languages;
++    // Those in use.
++    std::vector<std::string> m_current;
++    std::string m_query;
++    std::vector<const LayoutLanguage*> m_shownLanguages;
++    std::vector<const KeyboardLayout*> m_shown;
++    const LayoutLanguage* m_language = nullptr;
++    const KeyboardLayout* m_selected = nullptr;
+     SearchField* m_search;
+-    LayoutListView* m_list;
++    ListView* m_languageList;
++    ListView* m_list;
+     EmptyListOverlay* m_empty;
+-    std::vector<const KeyboardLayout*> m_shown;
+-    std::string m_current;
++    KeyboardPreview* m_preview;
++    Button* m_add;
+ };
+ 
+ } // namespace
+diff --git a/src/pages/keyboard/page.cmake b/src/pages/keyboard/page.cmake
+index fecf96b..320f7c3 100644
+--- a/src/pages/keyboard/page.cmake
++++ b/src/pages/keyboard/page.cmake
+@@ -1,3 +1,3 @@
+ find_package(PkgConfig REQUIRED)
+-pkg_check_modules(SettingsKeyboard REQUIRED IMPORTED_TARGET expat icu-i18n icu-uc)
++pkg_check_modules(SettingsKeyboard REQUIRED IMPORTED_TARGET expat icu-i18n icu-uc xkbcommon)
+ target_link_libraries(settings-core PUBLIC PkgConfig::SettingsKeyboard)
+diff --git a/src/pages/shortcuts/shortcutsmodel.cpp b/src/pages/shortcuts/shortcutsmodel.cpp
+index 8734368..611ebc6 100644
+--- a/src/pages/shortcuts/shortcutsmodel.cpp
++++ b/src/pages/shortcuts/shortcutsmodel.cpp
+@@ -39,6 +39,7 @@ static constexpr const char* kGeneral = trNoop("General");
+ static constexpr const char* kWindows = trNoop("Windows");
+ static constexpr const char* kDesks = trNoop("Desks");
+ static constexpr const char* kScreenshots = trNoop("Screenshots and Recording");
++static constexpr const char* kInputSources = trNoop("Input Sources");
+ // TRANSLATORS: the group of keyboard shortcuts the user made to run commands.
+ static constexpr const char* kCustom = trNoop("Custom Shortcuts");
+ static const Layout kLayouts[] = {
+@@ -87,6 +88,9 @@ static const Layout kLayouts[] = {
+         {"take-partial-screenshot-to-clipboard", kScreenshots, trNoop("Copy a picture of the selected area")},
+         {"start-capture-mode", kScreenshots, trNoop("Screenshot and recording options")},
+         {"stop-screen-recording", kScreenshots, trNoop("Stop screen recording")},
++
++        {"select-previous-input-source", kInputSources, trNoop("Select the previous input source")},
++        {"select-next-input-source", kInputSources, trNoop("Select the next source in the Input menu")},
+ };
+ 
+ // The keysyms of the keys the Qt version had a Qt key code for besides the
+@@ -122,7 +126,7 @@ ShortcutsModel::~ShortcutsModel()
+ 
+ std::vector<std::string> ShortcutsModel::categories()
+ {
+-    return {kGeneral, kWindows};
++    return {kGeneral, kWindows, kInputSources};
+ }
+ 
+ std::string ShortcutsModel::customCategory()
+diff --git a/src/pages/shortcuts/shortcutspage.cpp b/src/pages/shortcuts/shortcutspage.cpp
+index 7259000..74d59de 100644
+--- a/src/pages/shortcuts/shortcutspage.cpp
++++ b/src/pages/shortcuts/shortcutspage.cpp
+@@ -108,7 +108,6 @@ private:
+                                       "choice: applications never use them."));
+         const std::vector<std::string> categories = ShortcutsModel::categories();
+         for (size_t i = 0; i < categories.size(); ++i) {
+-            m_sections[i]->setVisible(available);
+             Card* card = m_cards[i];
+             while (!card->children().empty())
+                 card->takeChild(card->children().back().get());
+@@ -119,6 +118,8 @@ private:
+                 row->setName("shortcut:" + action.name);
+                 row->onClicked = [this, name = action.name] { edit(name); };
+             }
++            // A compositor may know none of a category's.
++            m_sections[i]->setVisible(available && !card->children().empty());
+         }
+         m_customSection->setVisible(available);
+         while (!m_customCard->children().empty())
+diff --git a/src/window/pagelist.cpp b/src/window/pagelist.cpp
+index 61712a6..2870c4d 100644
+--- a/src/window/pagelist.cpp
++++ b/src/window/pagelist.cpp
+@@ -131,7 +131,10 @@ static std::vector<PageInfo> makePages()
+          .keywords = trNoop("icons"), .parentId = "appearance"});
+     add({.id = "cursortheme", .title = trNoop("Cursor Style"), .icon = "cursor.svg", .iconColor = Color::rgb(0x3385FF),
+          .keywords = trNoop("cursor theme, cursor size, pointer"), .parentId = "appearance"});
+-    add({.id = "keyboardlayout", .title = trNoop("Keyboard Layout"), .icon = "keyboard.svg",
++    add({.id = "inputsources", .name = "inputsources", .title = trNoop("Input Sources"), .icon = "keyboard.svg",
++         .iconColor = Color::rgb(0x5E6AD2), .keywords = trNoop("keyboard layout, language, input menu"),
++         .parentId = "keyboard"});
++    add({.id = "keyboardlayout", .title = trNoop("Add Input Source"), .icon = "keyboard.svg",
+          .iconColor = Color::rgb(0x5E6AD2), .keywords = trNoop("input source"), .parentId = "keyboard"});
+     add({.id = "hotcorners", .name = "hotcorners", .title = trNoop("Hot Corners"), .icon = "dock.svg",
+          .iconColor = Color::rgb(0x8585FC), .keywords = trNoop("screen corners, show desktop, show all windows"),
+diff --git a/tests/layout/keyboard_test.cpp b/tests/layout/keyboard_test.cpp
+index 6c6c27c..b4fb645 100644
+--- a/tests/layout/keyboard_test.cpp
++++ b/tests/layout/keyboard_test.cpp
+@@ -12,7 +12,7 @@ using namespace cutefish::ui;
+ using namespace settings;
+ using settings::testing::windowRect;
+ 
+-TEST(KeyboardLayoutPage, TheListFillsThePageBelowTheSearch)
++TEST(KeyboardLayoutPage, TheListsFillThePageBetweenTheSearchAndThePreview)
+ {
+     if (keyboardLayouts().empty())
+         GTEST_SKIP() << "no xkb rules file";
+@@ -25,11 +25,22 @@ TEST(KeyboardLayoutPage, TheListFillsThePageBelowTheSearch)
+     settingsWindow.pushPage("keyboardlayout");
+     window.grab();
+ 
+-    // The list fills the page below the search field, with the page margins.
++    // The lists lie side by side below the search field, with the page margins.
+     const RectF search = windowRect(window, "keyboardlayout:search");
+     const RectF list = windowRect(window, "keyboardlayout:list");
+     EXPECT_EQ(search.x, 240);
+     EXPECT_EQ(search.y, 52);
+     EXPECT_EQ(list.y, search.y + search.height + 16);
+-    EXPECT_EQ(list.y + list.height, 610 - 24);
++    const RectF languages = windowRect(window, "keyboardlayout:languages");
++    EXPECT_EQ(languages.x, search.x);
++    EXPECT_EQ(languages.y, list.y);
++    EXPECT_EQ(languages.height, list.height);
++    EXPECT_EQ(languages.x + languages.width + 16, list.x);
++    EXPECT_EQ(list.x + list.width, search.x + search.width);
++    EXPECT_GT(list.height, 150);
++    const RectF preview = windowRect(window, "keyboardlayout:preview");
++    EXPECT_EQ(preview.y, list.y + list.height + 16);
++    const RectF add = windowRect(window, "keyboardlayout:add");
++    EXPECT_EQ(add.y, preview.y + preview.height + 16);
++    EXPECT_EQ(add.y + add.height, 610 - 24);
+ }
+diff --git a/tests/logic/keyboard_test.cpp b/tests/logic/keyboard_test.cpp
+index 2899b41..d0c8be8 100644
+--- a/tests/logic/keyboard_test.cpp
++++ b/tests/logic/keyboard_test.cpp
+@@ -3,12 +3,16 @@
+ 
+ #include <gtest/gtest.h>
+ 
++#include <algorithm>
++#include <linux/input-event-codes.h>
++#include <map>
+ #include <string>
+ #include <unistd.h>
+ #include <vector>
+ 
+ #include "base/file.h"
+ #include "pages/keyboard/keyboard.h"
++#include "pages/keyboard/keylabels.h"
+ 
+ using namespace settings;
+ 
+@@ -19,7 +23,7 @@ static constexpr const char* kRules = R"(<?xml version="1.0" encoding="UTF-8"?>
+   </modelList>
+   <layoutList>
+     <layout>
+-      <configItem><name>us</name><shortDescription>en</shortDescription><description>English (US)</description></configItem>
++      <configItem><name>us</name><shortDescription>en</shortDescription><description>English (US)</description><languageList><iso639Id>eng</iso639Id></languageList></configItem>
+       <variantList>
+         <variant><configItem><name>intl</name><description>English (US, intl., with dead keys)</description></configItem></variant>
+       </variantList>
+@@ -28,9 +32,10 @@ static constexpr const char* kRules = R"(<?xml version="1.0" encoding="UTF-8"?>
+       <configItem><name>custom</name><description>A user-defined custom Layout</description></configItem>
+     </layout>
+     <layout>
+-      <configItem><name>de</name><description>German</description></configItem>
++      <configItem><name>de</name><description>German</description><languageList><iso639Id>deu</iso639Id></languageList></configItem>
+       <variantList>
+         <variant><configItem><name>nodeadkeys</name><description>German (no dead keys)</description></configItem></variant>
++        <variant><configItem><name>tr</name><description>Turkish (Germany)</description><languageList><iso639Id>tur</iso639Id></languageList></configItem></variant>
+       </variantList>
+     </layout>
+     <layout>
+@@ -43,19 +48,25 @@ static constexpr const char* kRules = R"(<?xml version="1.0" encoding="UTF-8"?>
+ </xkbConfigRegistry>
+ )";
+ 
+-TEST(KeyboardLayouts, ReadsLayoutsAndVariantsSortedByName)
++static std::vector<KeyboardLayout> testLayouts()
+ {
+     char path[] = "/tmp/settings-rules-XXXXXX";
+     const int fd = mkstemp(path);
+-    ASSERT_GE(fd, 0);
++    EXPECT_GE(fd, 0);
+     close(fd);
+-    ASSERT_TRUE(cutefish::base::file::writeAtomically(path, kRules));
++    EXPECT_TRUE(cutefish::base::file::writeAtomically(path, kRules));
+     const std::vector<KeyboardLayout> layouts = readKeyboardLayouts(path);
+     unlink(path);
++    return layouts;
++}
++
++TEST(KeyboardLayouts, ReadsLayoutsAndVariantsSortedByName)
++{
++    const std::vector<KeyboardLayout> layouts = testLayouts();
+ 
+     // The custom placeholder is left out; case does not order the names, and
+     // a comma sorts before a closing parenthesis, as with QCollator.
+-    ASSERT_EQ(layouts.size(), 5u);
++    ASSERT_EQ(layouts.size(), 6u);
+     EXPECT_EQ(layouts[0].id, "ad");
+     EXPECT_EQ(layouts[0].name, "catalan & andorra");
+     EXPECT_EQ(layouts[1].id, "us-intl");
+@@ -63,4 +74,41 @@ TEST(KeyboardLayouts, ReadsLayoutsAndVariantsSortedByName)
+     EXPECT_EQ(layouts[2].id, "us");
+     EXPECT_EQ(layouts[3].id, "de");
+     EXPECT_EQ(layouts[4].id, "de-nodeadkeys");
++    EXPECT_EQ(layouts[5].id, "de-tr");
++}
++
++TEST(KeyboardLayouts, GroupsThemByLanguageWithTheUsersFirst)
++{
++    const std::vector<KeyboardLayout> layouts = testLayouts();
++    const std::vector<LayoutLanguage> languages = layoutLanguages(layouts, "tr");
++    ASSERT_EQ(languages.size(), 4u);
++    EXPECT_EQ(languages[0].id, "tur");
++    ASSERT_EQ(languages[0].layouts.size(), 1u);
++    EXPECT_EQ(languages[0].layouts[0]->id, "de-tr");
++    // A variant without a language has its layout's.
++    const auto german = std::find_if(languages.begin(), languages.end(),
++                                     [](const LayoutLanguage& language) { return language.id == "deu"; });
++    ASSERT_NE(german, languages.end());
++    EXPECT_FALSE(german->name.empty());
++    EXPECT_NE(german->name, "deu");
++    ASSERT_EQ(german->layouts.size(), 2u);
++    EXPECT_EQ(german->layouts[1]->id, "de-nodeadkeys");
++    // Those without a language come last.
++    EXPECT_EQ(languages[3].id, "");
++    ASSERT_EQ(languages[3].layouts.size(), 1u);
++    EXPECT_EQ(languages[3].layouts[0]->id, "ad");
++}
++
++TEST(KeyLabels, AreWhatTheLayoutTypes)
++{
++    std::map<uint32_t, KeyLabel> german = keyLabels("de");
++    if (german.empty())
++        GTEST_SKIP() << "no xkb data";
++    EXPECT_EQ(german[KEY_Y], (KeyLabel{"z", false}));
++    EXPECT_EQ(german[KEY_LEFTBRACE], (KeyLabel{"ü", false}));
++    EXPECT_EQ(german[KEY_EQUAL], (KeyLabel{"´", true}));
++    EXPECT_EQ(german[KEY_102ND], (KeyLabel{"<", false}));
++    EXPECT_EQ(keyLabels("de-nodeadkeys")[KEY_EQUAL].dead, false);
++    EXPECT_EQ(keyLabels("ru")[KEY_A].text, "ф");
++    EXPECT_TRUE(keyLabels("no-such-layout").empty());
+ }
+diff --git a/tests/scenarios/keyboard_test.cpp b/tests/scenarios/keyboard_test.cpp
+index 6aad8ba..9ef944e 100644
+--- a/tests/scenarios/keyboard_test.cpp
++++ b/tests/scenarios/keyboard_test.cpp
+@@ -1,10 +1,21 @@
+ // SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
++#include <atomic>
++#include <memory>
++#include <string>
++
+ #include <gtest/gtest.h>
++#include <linux/input-event-codes.h>
+ 
++#include "pages/keyboard/inputsourcelist.h"
+ #include "pages/keyboard/keyboard.h"
++#include "pages/keyboard/keyboardpreview.h"
+ #include "scenario.h"
++#include "service_thread.h"
++#include "ui/switch.h"
++#include "ui/test_input.h"
++#include "widgets/rowcombobox.h"
+ 
+ using namespace cutefish::ui;
+ using namespace settings;
+@@ -24,3 +35,153 @@ TEST(KeyboardLayoutPage, FiltersByNameOrIdAndSaysWhenNothingMatches)
+     driver.typeText("zzzz");
+     EXPECT_TRUE(driver.shows("keyboardlayout:empty"));
+ }
++
++namespace {
++
++// The compositor's keyboard service. What it has is read on the test's
++// thread after a change was counted.
++struct FakeKeyboard
++{
++    std::atomic<int> changes = 0;
++    std::string layouts = "de,us";
++    std::string shortcut = "grp:alt_shift_toggle";
++    bool menu = true;
++    bool perWindow = false;
++    bool functionKey = true;
++    bool hasFunctionKey = true;
++
++    settings::testing::ServiceThread service{"org.cutefish.Keyboard1", [this](cutefish::base::dbus::Connection& bus) {
++        namespace dbus = cutefish::base::dbus;
++        auto object = std::make_shared<dbus::Object>(&bus, "/org/cutefish/Keyboard1", "org.cutefish.Keyboard1");
++        object->addProperty("layout", [this] { return layouts; });
++        object->addProperty("layoutSwitch", [this] { return shortcut; });
++        object->addProperty("inputMenuShown", [this] { return menu; });
++        object->addProperty("layoutPerWindow", [this] { return perWindow; });
++        object->addProperty("functionKeySwitches", [this] { return functionKey; });
++        object->addProperty("hasFunctionKey", [this] { return hasFunctionKey; });
++        for (const char* member : {"layoutChanged", "inputMenuShownChanged", "layoutPerWindowChanged",
++                                   "functionKeyChanged"})
++            object->addSignal(member, "");
++        dbus::Object* server = object.get();
++        object->addMethod("setLayouts", [this, server](const std::string& ids, const std::string& key) {
++            layouts = ids;
++            shortcut = key;
++            server->emitSignal("layoutChanged");
++            ++changes;
++            return true;
++        });
++        const auto addSetter = [this, server, &object](const char* method, const char* signal, bool& value) {
++            object->addMethod(method, [this, server, signal, &value](bool enabled) {
++                value = enabled;
++                server->emitSignal(signal);
++                ++changes;
++            });
++        };
++        addSetter("setInputMenuShown", "inputMenuShownChanged", menu);
++        addSetter("setLayoutPerWindow", "layoutPerWindowChanged", perWindow);
++        addSetter("setFunctionKeySwitches", "functionKeyChanged", functionKey);
++        object->publish();
++        return object;
++    }};
++
++    bool reached(int count)
++    {
++        return TestDriver::waitFor([&] { return changes.load() == count; });
++    }
++};
++
++} // namespace
++
++TEST(InputSourcesPage, AddsRemovesAndReordersWithTheCompositor)
++{
++    if (keyboardLayouts().empty())
++        GTEST_SKIP() << "no xkb rules file";
++    FakeKeyboard keyboard;
++    ASSERT_TRUE(keyboard.service.start());
++    Scenario scenario("keyboard");
++    TestDriver& driver = scenario.driver;
++    driver.setKeyboardFocus(true);
++    driver.click("keyboard:inputSources");
++    const auto* list = driver.find<InputSourceList>("inputsources:list");
++    ASSERT_NE(list, nullptr);
++    ASSERT_EQ(list->sources().size(), 2u);
++    EXPECT_EQ(list->selected(), "de");
++
++    // Down onto the second row.
++    const RectF frame = driver.frame("inputsources:list");
++    Window& window = driver.window();
++    TestInput::press(window, {frame.x + 40, frame.y + 20});
++    TestInput::movePointer(window, {frame.x + 40, frame.y + 40});
++    TestInput::movePointer(window, {frame.x + 40, frame.y + 60});
++    TestInput::release(window, {frame.x + 40, frame.y + 60});
++    ASSERT_TRUE(keyboard.reached(1));
++    EXPECT_EQ(keyboard.layouts, "us,de");
++    // The shortcut the system has stays.
++    EXPECT_EQ(keyboard.shortcut, "grp:alt_shift_toggle");
++    EXPECT_EQ(list->selected(), "de");
++
++    driver.click("inputsources:remove");
++    ASSERT_TRUE(keyboard.reached(2));
++    EXPECT_EQ(keyboard.layouts, "us");
++    EXPECT_FALSE(driver.find("inputsources:remove")->isEnabled());
++    EXPECT_FALSE(driver.shows("inputsources:perWindow"));
++
++    driver.click("inputsources:add");
++    driver.click("keyboardlayout:search");
++    driver.typeText("ru-phonetic");
++    EXPECT_EQ(driver.countShown("keyboardlanguage:rus"), 1u);
++    EXPECT_TRUE(driver.shows("keyboardlayout:ru-phonetic"));
++    const auto* preview = driver.find<KeyboardPreview>("keyboardlayout:preview");
++    ASSERT_NE(preview, nullptr);
++    driver.click("keyboardlayout:ru-phonetic");
++    EXPECT_EQ(preview->keyboardLayout(), "ru-phonetic");
++    EXPECT_EQ(preview->keyText(KEY_A), "а");
++    driver.click("keyboardlayout:add");
++    ASSERT_TRUE(keyboard.reached(3));
++    EXPECT_EQ(keyboard.layouts, "us,ru-phonetic");
++    ASSERT_TRUE(TestDriver::waitFor([&] {
++        const auto* sources = driver.find<InputSourceList>("inputsources:list");
++        return sources && sources->sources().size() == 2;
++    }));
++    keyboard.service.stop();
++}
++
++TEST(InputSourcesPage, SwitchesTheMenuAndTheSourceOfDocuments)
++{
++    FakeKeyboard keyboard;
++    ASSERT_TRUE(keyboard.service.start());
++    Scenario scenario("keyboard", "inputsources");
++    TestDriver& driver = scenario.driver;
++    EXPECT_TRUE(driver.find<Switch>("inputsources:menu")->isChecked());
++    EXPECT_FALSE(driver.find<Switch>("inputsources:perWindow")->isChecked());
++    driver.click("inputsources:menu");
++    ASSERT_TRUE(keyboard.reached(1));
++    EXPECT_FALSE(keyboard.menu);
++    driver.click("inputsources:perWindow");
++    ASSERT_TRUE(keyboard.reached(2));
++    EXPECT_TRUE(keyboard.perWindow);
++    keyboard.service.stop();
++}
++
++TEST(KeyboardPage, OffersTheFunctionKeyWhereAKeyboardHasOne)
++{
++    FakeKeyboard keyboard;
++    keyboard.hasFunctionKey = false;
++    ASSERT_TRUE(keyboard.service.start());
++    {
++        Scenario scenario("keyboard");
++        EXPECT_FALSE(scenario.driver.shows("keyboard:functionKey"));
++    }
++    keyboard.service.stop();
++    keyboard.hasFunctionKey = true;
++    ASSERT_TRUE(keyboard.service.start());
++    Scenario scenario("keyboard");
++    const auto* choice = scenario.driver.find<RowComboBox>("keyboard:functionKey");
++    ASSERT_NE(choice, nullptr);
++    EXPECT_EQ(choice->currentText(), "Change Input Source");
++    scenario.driver.click("keyboard:functionKey");
++    scenario.driver.choosePopupItem("Do Nothing");
++    ASSERT_TRUE(keyboard.reached(1));
++    EXPECT_FALSE(keyboard.functionKey);
++    keyboard.service.stop();
++}

@@ -276,6 +276,39 @@ Shortcuts come from `patches/settings/0103`.
 The tests are `accelerator_switching_test`, `accelerator_dispatch_test`,
 `menu_shortcut_test`, `app_menus_test` and `force_quit_test`.
 
+## Input sources
+
+Several keyboard layouts, chosen and switched as on macOS. The compositor has the
+switching (`patches/cutefish-compositor/0114`), the settings have the pages
+(`patches/settings/0106`).
+
+- **Settings > Keyboard > Input Sources:** a list to add to, remove from and reorder
+  by dragging. A layout to add is found by language or by name, and a small keyboard
+  shows what it types. At most four, which is what one keymap holds.
+- **Control+Space** goes back to the source used before, **Control+Option+Space** to
+  the next one. Holding Control shows the list, and each further press of Space goes
+  on in it. With one source the keys go to the application. Both can be changed under
+  Shortcuts.
+- **The fn key** pressed by itself goes to the next source, or does nothing. The
+  setting is only there if a keyboard reports the key; many PC keyboards don't.
+- **The input menu** in the menu bar comes with the second source and can be turned
+  off. The lock screen shows the source too, and a click goes to the next.
+- "Automatically switch to a document's input source" keeps one for each window.
+- A layout chosen before this stays. The login screen stores one layout and gets the
+  first with Latin letters. The next session starts with the source last used.
+- Command shortcuts keep their keys with every source, Command+\` and Command+<
+  included. With a layout without Latin letters they are those of the US layout.
+
+Not there: switching with Caps Lock, which macOS has only for sources without Latin
+letters, and the input methods of Fcitx in the menu. With two sources Control+Space no
+longer reaches Fcitx. The badge at the text cursor needs an application that tells the
+compositor where the cursor is.
+
+The tests are `input_sources_test`, `input_source_indicator_test`,
+`keyboard_settings_test`, `xkb_tracker_test`, `accelerator_switching_test`,
+`menubar_view_test` and `auth_ui_test`; in the settings the `Keyboard*` and
+`InputSourcesPage*` ones.
+
 ## Printers & Scanners
 
 A page of our own in the settings (`patches/settings/0104` and `0105`), as Cutefish has
