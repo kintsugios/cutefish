@@ -160,6 +160,25 @@ of the path side by side, like the Finder. Left and Right move between them.
 Its tests are `ColumnViewTest`, `ColumnBrowserTest`, `ColumnWidthTest`,
 `FilePreviewTest`, `ColumnPathsTest` and `HeaderTest.DigitsChooseTheView` in `filemanager-tests`.
 
+## Menus of the file manager
+
+`patches/filemanager/0111` brings the menus closer to the Finder's. Cutefish has no
+request or pull request for any of it, so it is only used in KintsugiOS for now.
+
+- The desktop has the Go and Window menus and a whole File menu, also with no window open.
+- New in the File and Edit menus: Duplicate (Command+D), Show Original of a link
+  (Command+R), Quick Look (Command+Y), Add to Sidebar, Eject (Command+E) and Copy as
+  Pathname (Option+Command+C).
+- Go: Documents, Desktop, Downloads, Home, Computer, with the Finder's keys.
+- Window: every window by its name, Bring All to Front, Move Tab to New Window, Merge
+  All Windows.
+
+The new keys work only with the Command shortcuts. A copy is called "name (1)", as when
+pasting, not "name copy" as in the Finder. What Cutefish has a request for is left
+out: a new folder with the selection (#81) and links on the desktop (#76).
+
+Its test is `MainMenuTest` in `filemanager-tests`.
+
 ## Windows of an application, Force Quit
 
 Two shortcuts of macOS in the compositor. Their names in Settings > Keyboard >

@@ -1,0 +1,2021 @@
+The menus of the Finder
+
+The desktop's menu bar gets the Go and Window menus and a whole File menu,
+like a browser window's. New in both, and most of it in the context menu:
+
+- Duplicate, Show Original (of a link), Quick Look, Add to Sidebar and Copy
+  as Pathname
+- Eject for the disk, phone or server the window shows
+- the user's folders and the computer in the Go menu
+- every window in the Window menu, Bring All to Front, Move Tab to New
+  Window and Merge All Windows
+
+The keys are the Finder's, used only with the Command shortcuts. The
+sidebars of open windows follow each other's favourites, which also ends
+that a window overwrote what another one had added.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 2c29956..ef3ffa0 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -139,6 +139,7 @@ add_library(fm-ui STATIC
+     src/views/columnbrowser.cpp
+     src/views/completionpopup.cpp
+     src/views/foldermenu.cpp
++    src/views/mainmenu.cpp
+     src/views/folderpage.cpp
+     src/views/folderview.cpp
+     src/views/folderwindow.cpp
+diff --git a/daemon/daemontask.cpp b/daemon/daemontask.cpp
+index cb21497..19526c3 100644
+--- a/daemon/daemontask.cpp
++++ b/daemon/daemontask.cpp
+@@ -215,6 +215,10 @@ void DaemonTask::initialize()
+         m_snapshot["canceled"] = Variant(task->wasCanceled());
+         m_snapshot["errorCode"] = Variant(int32_t(task->outcome().error.code));
+         m_snapshot["errorString"] = Variant(task->errorString());
++        std::vector<std::string> outputs;
++        for (const files::Url &output : task->outcome().outputs)
++            outputs.push_back(output.isLocalFile() ? output.toLocalFile() : output.toString());
++        m_snapshot["outputs"] = Variant(outputs);
+         m_finished = true;
+         m_subscriptions.clear();
+         // The controller destroys the task once its result is out.
+diff --git a/po/de.po b/po/de.po
+index c1a55ca..198d03a 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1414,3 +1414,41 @@ msgstr "Diese Datei konnte nicht wiedergegeben werden."
+ #, python-brace-format
+ msgid "{position} / {duration}"
+ msgstr "{position} / {duration}"
++
++#: src/model/foldermodel.cpp
++msgid "Duplicate"
++msgstr "Duplizieren"
++
++#: src/model/foldermodel.cpp
++msgid "Copy as Pathname"
++msgstr "Als Pfadname kopieren"
++
++#: src/model/foldermodel.cpp
++msgid "Add to Sidebar"
++msgstr "Zur Seitenleiste hinzufügen"
++
++#: src/model/foldermodel.cpp
++msgid "Show Original"
++msgstr "Original zeigen"
++
++#: src/model/foldermodel.cpp
++#, python-brace-format
++msgid "The original of “{name}” cannot be found."
++msgstr "Das Original von „{name}“ wurde nicht gefunden."
++
++#: src/views/folderwindow.cpp
++#, python-brace-format
++msgid "Eject “{name}”"
++msgstr "„{name}“ auswerfen"
++
++#: src/views/folderwindow.cpp
++msgid "Move Tab to New Window"
++msgstr "Tab in neues Fenster bewegen"
++
++#: src/views/folderwindow.cpp
++msgid "Merge All Windows"
++msgstr "Alle Fenster zusammenführen"
++
++#: src/views/mainmenu.cpp
++msgid "Bring All to Front"
++msgstr "Alle nach vorne bringen"
+diff --git a/src/app/application.cpp b/src/app/application.cpp
+index d1c7878..150805c 100644
+--- a/src/app/application.cpp
++++ b/src/app/application.cpp
+@@ -356,6 +356,16 @@ void Application::openFolders(const std::vector<std::string>& paths)
+         openWindow(path);
+ }
+ 
++std::vector<FolderWindow*> Application::folderWindows()
++{
++    std::vector<FolderWindow*> windows;
++    for (const auto& window : m_windows) {
++        if (!window->isClosed())
++            windows.push_back(window.get());
++    }
++    return windows;
++}
++
+ void Application::showProperties(const FileItemList& items, ui::Window* parent)
+ {
+     m_dialogs->properties(items, parent);
+diff --git a/src/app/application.h b/src/app/application.h
+index ec89742..f532daa 100644
+--- a/src/app/application.h
++++ b/src/app/application.h
+@@ -68,6 +68,7 @@ public:
+     void confirmLaunch(const std::string& path, ui::Window* parent) override;
+     void windowClosed(FolderWindow* window) override;
+     void openDiskImageWindow(const std::string& path) override;
++    std::vector<FolderWindow*> folderWindows() override;
+ 
+     // The paths and URLs of a command line or a D-Bus call as URLs: ~ and relative paths resolved.
+     static std::vector<std::string> toUrls(const std::vector<std::string>& inputs);
+diff --git a/src/desktop/desktopwindow.cpp b/src/desktop/desktopwindow.cpp
+index d2286c2..4050aff 100644
+--- a/src/desktop/desktopwindow.cpp
++++ b/src/desktop/desktopwindow.cpp
+@@ -9,6 +9,7 @@
+ #include "ops/operations.h"
+ #include "views/foldermenu.h"
+ #include "views/folderwindow.h"
++#include "views/mainmenu.h"
+ #include "views/previewclient.h"
+ #include "views/style.h"
+ 
+@@ -131,41 +132,19 @@ DesktopWindow::DesktopWindow(ui::TrustedConnection* connection, FileManagerHost&
+             m_view->contentView()->setFocus();
+         if (m_window->isActive())
+             m_preview->activate();
++        // Windows may have come and gone.
++        if (m_window->isActive() && m_updateMenus)
++            m_menuUpdate.start();
+     };
+     // The desktop is not closed.
+     m_window->onCloseRequested = [] {};
+ 
+-    m_mainMenu = std::make_unique<ui::Menu>();
+-    FolderModel* target = m_model.get();
+-    ui::Menu* file = m_mainMenu->addSubmenu(tr("File"));
+-    // A window opened from the desktop starts at home, not at ~/Desktop.
+-    file->addItem(tr("New Window"), [target] { target->openInNewWindow(base::url::fromLocalFile(homePath())); });
+-    file->addItem({}, [target] { triggerAction(*target, "newFolder"); });
+-    file->addSeparator();
+-    file->addItem({}, [target] { triggerAction(*target, "properties"); });
+-    ui::Menu* edit = m_mainMenu->addSubmenu(tr("Edit"));
+-    edit->addItem({}, [target] { triggerAction(*target, "undo"); });
+-    edit->addItem({}, [target] { triggerAction(*target, "redo"); });
+-    edit->addSeparator();
+-    edit->addItem({}, [target] { triggerAction(*target, "cut"); });
+-    edit->addItem({}, [target] { triggerAction(*target, "copy"); });
+-    edit->addItem({}, [target] { triggerAction(*target, "paste"); });
+-    edit->addItem(tr("Select All"), [target] { target->selectAll(); });
+-    ui::Menu* viewMenu = m_mainMenu->addSubmenu(tr("View"));
+-    viewMenu->addItem({}, [target] { triggerAction(*target, "showHidden"); });
+-    const auto prepare = [this] {
+-        m_model->prepareContextMenu();
+-        updateMainMenu();
+-    };
+-    file->onAboutToShow = prepare;
+-    edit->onAboutToShow = prepare;
+-    viewMenu->onAboutToShow = prepare;
+-    updateMainMenu();
+-    m_window->setMainMenu(m_mainMenu.get());
++    buildMainMenu();
++    addShortcuts();
+     // The bar shows the rows it holds as a menu opens: they follow the selection, clipboard and history.
+     m_menuUpdate.setSingleShot(true);
+     m_menuUpdate.setInterval(std::chrono::milliseconds(50));
+-    m_menuUpdate.onTimeout = prepare;
++    m_menuUpdate.onTimeout = [this] { updateMainMenu(); };
+     const auto update = [this] { m_menuUpdate.start(); };
+     m_subscriptions.push_back(m_model->selectionChanged.connect(update));
+     m_subscriptions.push_back(m_model->statusChanged.connect(update));
+@@ -329,35 +308,166 @@ void DesktopWindow::retranslate()
+     m_model->retranslate();
+     m_view->retranslate();
+     m_archivePassword->retranslate();
+-    m_mainMenu->setItemText(0, tr("File"));
+-    m_mainMenu->setItemText(1, tr("Edit"));
+-    m_mainMenu->submenu(0)->setItemText(0, tr("New Window"));
+-    m_mainMenu->submenu(1)->setItemText(6, tr("Select All"));
+-    updateMainMenu();
++    buildMainMenu();
+ }
+ 
+ void DesktopWindow::updateMainMenu()
+ {
+-    const auto apply = [this](ui::Menu& menu, size_t index, const std::string& name) {
+-        const FolderModel::Action& action = m_model->action(name);
+-        menu.setItemText(index, action.text);
+-        menu.setItemEnabled(index, action.enabled);
++    if (m_updateMenus)
++        m_updateMenus();
++}
++
++FolderWindow* DesktopWindow::openHome()
++{
++    FolderPage::Start start;
++    start.url = base::url::fromLocalFile(homePath());
++    return m_host.openFolderWindow(start, nullptr);
++}
++
++// The browser window's menus, as far as they make sense without a window.
++void DesktopWindow::buildMainMenu()
++{
++    ui::commandKeys();
++    m_window->setMainMenu(nullptr);
++    m_mainMenu = std::make_unique<ui::Menu>();
++    const uint32_t control = ui::ControlModifier;
++    const uint32_t shift = ui::ShiftModifier;
++    const uint32_t alt = ui::AltModifier;
++    FolderModel* target = m_model.get();
++    auto rows = std::make_shared<ActionRows>([target] { return target; });
++
++    ui::Menu* file = m_mainMenu->addSubmenu(tr("File"));
++    // A window opened from the desktop starts at home, not at ~/Desktop.
++    const size_t newWindow = file->addItem(tr("New Window"), [this] { openHome(); });
++    file->setItemKeyEquivalent(newWindow, "n", control);
++    const size_t newFolder = rows->add(file, "newFolder");
++    file->setItemKeyEquivalent(newFolder, "n", control | shift);
++    rows->add(file, "newTextFile");
++    file->addSeparator();
++    const size_t open = rows->add(file, "open");
++    file->setItemKeyEquivalent(open, "Return", 0);
++    rows->add(file, "openWith");
++    file->addSeparator();
++    const size_t properties = rows->add(file, "properties");
++    const size_t rename = rows->add(file, "rename");
++    file->setItemKeyEquivalent(rename, "F2", 0);
++    rows->add(file, "compress");
++    rows->add(file, "duplicate", "d", control);
++    rows->add(file, "showOriginal", "r", control);
++    const size_t quickLook = file->addItem(tr("Quick Look"), [this] { m_preview->toggle(); });
++    file->addSeparator();
++    rows->add(file, "addToSidebar");
++    file->addSeparator();
++    const size_t trash = rows->add(file, "trash");
++    file->addSeparator();
++    const size_t find = file->addItem(tr("Find"), [this] {
++        if (FolderWindow* window = openHome())
++            window->openSearch();
++    });
++    file->setItemKeyEquivalent(find, "f", control);
++
++    ui::Menu* edit = m_mainMenu->addSubmenu(tr("Edit"));
++    edit->setItemKeyEquivalent(rows->add(edit, "undo"), "z", control);
++    edit->setItemKeyEquivalent(rows->add(edit, "redo"), "z", control | shift);
++    edit->addSeparator();
++    edit->setItemKeyEquivalent(rows->add(edit, "cut"), "x", control);
++    edit->setItemKeyEquivalent(rows->add(edit, "copy"), "c", control);
++    rows->add(edit, "copyPath", "c", control | alt);
++    edit->setItemKeyEquivalent(rows->add(edit, "paste"), "v", control);
++    edit->setItemKeyEquivalent(edit->addItem(tr("Select All"), [target] { target->selectAll(); }), "a", control);
++
++    ui::Menu* view = m_mainMenu->addSubmenu(tr("View"));
++    const size_t hidden = rows->add(view, "showHidden");
++
++    ui::Menu* go = m_mainMenu->addSubmenu(tr("Go"));
++    const auto openPlace = [this](const std::string& path) { m_host.openFolders({path}); };
++    // The desktop has no history.
++    const size_t back = go->addItem(tr("Back"), {});
++    go->setItemEnabled(back, false);
++    const size_t forward = go->addItem(tr("Forward"), {});
++    go->setItemEnabled(forward, false);
++    const size_t enclosing = go->addItem(tr("Enclosing Folder"), [openPlace] { openPlace(parentPath(desktopPath())); });
++    go->addSeparator();
++    const size_t places = addGoPlaces(*go, openPlace);
++    go->addSeparator();
++    const size_t location = go->addItem(tr("Go to Location…"), [this] {
++        if (FolderWindow* window = openHome())
++            window->openLocationEditor();
++    });
++    go->setItemKeyEquivalent(location, "l", control);
++    const size_t server = go->addItem(tr("Connect to Server…"), [this] {
++        if (FolderWindow* window = openHome())
++            window->openConnectToServer();
++    });
++    go->setItemKeyEquivalent(server, "k", control);
++
++    ui::Menu* windows = m_mainMenu->addSubmenu(tr("Window"));
++    windows->setRole(ui::MenuRole::Windows);
++    const auto fillWindows = [this, windows] {
++        windows->clear();
++        // Neither works on the desktop itself.
++        windows->setItemEnabled(windows->addItem(tr("Minimize"), {}), false);
++        windows->setItemEnabled(windows->addItem(tr("Zoom"), {}), false);
++        addWindowRows(*windows, m_host, nullptr);
+     };
+-    ui::Menu& file = *m_mainMenu->submenu(0);
+-    apply(file, 1, "newFolder");
+-    apply(file, 3, "properties");
+-    ui::Menu& edit = *m_mainMenu->submenu(1);
+-    apply(edit, 0, "undo");
+-    apply(edit, 1, "redo");
+-    apply(edit, 3, "cut");
+-    apply(edit, 4, "copy");
+-    apply(edit, 5, "paste");
+-    apply(*m_mainMenu->submenu(2), 0, "showHidden");
++
++    const auto update = [target, rows, file, view, go, properties, quickLook, trash, hidden, back, forward, enclosing,
++                         places] {
++        rows->update();
++        file->setItemEnabled(quickLook, target->hasSelection());
++        const bool command = ui::commandKeys();
++        file->setItemKeyEquivalent(quickLook, command ? "y" : "", ui::ControlModifier);
++        file->setItemKeyEquivalent(properties, command ? "i" : "", ui::ControlModifier);
++        file->setItemKeyEquivalent(trash, command ? "BackSpace" : "Delete", command ? uint32_t(ui::ControlModifier) : 0u);
++        view->setItemKeyEquivalent(hidden, command ? "." : "h",
++                                   command ? ui::ControlModifier | ui::ShiftModifier : ui::ControlModifier);
++        const uint32_t modifier = command ? ui::ControlModifier : ui::AltModifier;
++        go->setItemKeyEquivalent(back, command ? "[" : "Left", modifier);
++        go->setItemKeyEquivalent(forward, command ? "]" : "Right", modifier);
++        go->setItemKeyEquivalent(enclosing, command ? "Up" : "", modifier);
++        updateGoPlaces(*go, places);
++    };
++    for (ui::Menu* menu : {file, edit, view, go})
++        menu->onAboutToShow = update;
++    windows->onAboutToShow = fillWindows;
++    m_updateMenus = [update, fillWindows] {
++        update();
++        fillWindows();
++    };
++    m_updateMenus();
++    m_window->setMainMenu(m_mainMenu.get());
++}
++
++void DesktopWindow::addShortcuts()
++{
++    ui::Window& window = *m_window;
++    window.addShortcut(ui::ControlModifier, 'n', [this] { openHome(); });
++    window.addShortcut(ui::ControlModifier | ui::ShiftModifier, 'n', [this] {
++        m_model->prepareContextMenu();
++        if (m_model->action("newFolder").enabled)
++            m_model->newFolder();
++    });
++    window.addShortcut(ui::ControlModifier, 'f', [this] {
++        if (FolderWindow* home = openHome())
++            home->openSearch();
++    });
++    window.addShortcut(ui::ControlModifier, 'l', [this] {
++        if (FolderWindow* home = openHome())
++            home->openLocationEditor();
++    });
++    window.addShortcut(ui::ControlModifier, 'k', [this] {
++        if (FolderWindow* home = openHome())
++            home->openConnectToServer();
++    });
++    addActionShortcuts(
++            window, [this] { return m_view->isRenaming() ? nullptr : m_model.get(); }, [this] { m_preview->toggle(); });
++    const auto openPlace = [this](const std::string& path) { m_host.openFolders({path}); };
++    addGoShortcuts(window, openPlace);
+ }
+ 
+ void DesktopWindow::showContextMenu(ui::PointF position)
+ {
+-    m_menu = createFolderMenu(*m_model);
++    m_menu = createFolderMenu(*m_model, [this] { m_preview->toggle(); });
+     m_menu->popup(m_window.get(), position);
+ }
+ 
+@@ -366,6 +476,8 @@ bool DesktopWindow::handleKey(const ui::KeyEvent& event)
+ {
+     if (m_preview->filterKey(event))
+         return true;
++    if (isMenuShortcut(event))
++        return false;
+ 
+     FolderModel& model = *m_model;
+     const uint32_t modifiers = event.modifiers;
+@@ -388,6 +500,12 @@ bool DesktopWindow::handleKey(const ui::KeyEvent& event)
+             case ui::key::Down:
+                 model.openSelected();
+                 return true;
++            case ui::key::Up:
++                m_host.openFolders({parentPath(desktopPath())});
++                return true;
++            case 'i':
++                model.openPropertiesDialog();
++                return true;
+             default:
+                 break;
+             }
+@@ -441,6 +559,11 @@ void DesktopWindow::openDiskImageWindow(const std::string& path)
+     m_host.openDiskImageWindow(path);
+ }
+ 
++void DesktopWindow::showItem(const std::string& url)
++{
++    m_host.openFolderWindow(FolderPage::Start::showing(url), nullptr);
++}
++
+ void DesktopWindow::showProperties(const FileItemList& items)
+ {
+     m_host.showProperties(items, nullptr);
+diff --git a/src/desktop/desktopwindow.h b/src/desktop/desktopwindow.h
+index 4069dd5..9857c29 100644
+--- a/src/desktop/desktopwindow.h
++++ b/src/desktop/desktopwindow.h
+@@ -10,6 +10,7 @@
+ #include "base/timer.h"
+ #include "ui/geometry.h"
+ 
++#include <functional>
+ #include <memory>
+ #include <string>
+ #include <vector>
+@@ -52,6 +53,7 @@ public:
+     void confirmLaunch(const std::string& path) override;
+     void notify(const std::string& message) override;
+     void openDiskImageWindow(const std::string& path) override;
++    void showItem(const std::string& url) override;
+ 
+ private:
+     friend class DesktopRoot;
+@@ -60,7 +62,12 @@ private:
+     void placeOn(const std::string& outputName);
+     void retranslate();
+     void showContextMenu(ui::PointF position);
++    // Made again in a new language.
++    void buildMainMenu();
+     void updateMainMenu();
++    void addShortcuts();
++    // A new window at home; null when the host opens none.
++    class FolderWindow* openHome();
+     bool handleKey(const ui::KeyEvent& event);
+     void loadLayout();
+     void saveLayout();
+@@ -69,8 +76,9 @@ private:
+     ui::TrustedConnection* m_connection;
+     FileManagerHost& m_host;
+     std::unique_ptr<FolderModel> m_model;
+-    // The menu bar's File and Edit menus while the desktop is active.
++    // The menu bar's menus while the desktop is active.
+     std::unique_ptr<ui::Menu> m_mainMenu;
++    std::function<void()> m_updateMenus;
+     std::unique_ptr<ui::Window> m_window;
+     DesktopRoot* m_root = nullptr;
+     DesktopGridView* m_view = nullptr;
+diff --git a/src/model/foldermodel.cpp b/src/model/foldermodel.cpp
+index 081fa6d..69bc7f3 100644
+--- a/src/model/foldermodel.cpp
++++ b/src/model/foldermodel.cpp
+@@ -9,6 +9,7 @@
+ #include "core/preferences.h"
+ #include "core/standardfolders.h"
+ #include "core/thumbnails.h"
++#include "model/places.h"
+ 
+ #include "base/application_bundle.h"
+ #include "base/application_registry.h"
+@@ -28,6 +29,7 @@
+ #include <algorithm>
+ #include <chrono>
+ #include <fcntl.h>
++#include <filesystem>
+ #include <functional>
+ #include <regex>
+ #include <sys/stat.h>
+@@ -1636,6 +1638,72 @@ void FolderModel::startArchive(OperationTaskPtr task, const std::string& operati
+     });
+ }
+ 
++void FolderModelHost::showItem(const std::string& url)
++{
++    openFolders({parentPath(localPathOf(url))});
++}
++
++void FolderModel::duplicateSelected()
++{
++    const std::vector<std::string> urls = selectedUrls();
++    if (urls.empty() || !action("duplicate").enabled)
++        return;
++    // The copies are selected, unless the selection or the folder is another by then.
++    whenFinished(OperationsClient::instance().submit(Operation::Copy, urls, resolvedUrl(), ConflictPolicy::KeepBoth),
++                 m_alive, [this, urls, folder = resolvedUrl()](const OperationTask& task) {
++                     if (task.error() || task.wasCanceled() || resolvedUrl() != folder || selectedUrls() != urls)
++                         return;
++                     std::vector<std::string> copies;
++                     for (const std::string& output : task.outputs())
++                         copies.push_back(base::url::fromLocalFile(localPathOf(output)));
++                     if (std::all_of(copies.begin(), copies.end(),
++                                     [this](const std::string& url) { return m_contents.rowForUrl(url) >= 0; }))
++                         selectWhenListed(copies);
++                     else // As they arrive.
++                         m_needSelectUrls = copies;
++                 });
++}
++
++void FolderModel::copyPaths()
++{
++    std::string text;
++    for (const int row : selectedRows()) {
++        const std::string& path = item(row)->path;
++        if (path.empty())
++            continue;
++        if (!text.empty())
++            text += '\n';
++        text += path;
++    }
++    if (!text.empty())
++        ui::Clipboard::setText(text);
++}
++
++void FolderModel::addToSidebar()
++{
++    const std::vector<std::string> urls = hasSelection() ? selectedUrls() : std::vector<std::string> {resolvedUrl()};
++    // The sidebars of the open windows follow.
++    PlacesModel places(false);
++    places.addFavorites(urls, places.favoriteCount());
++}
++
++void FolderModel::showOriginal()
++{
++    const auto rows = selectedRows();
++    if (rows.size() != 1 || !m_host)
++        return;
++    const FileItemPtr link = item(rows.front());
++    std::error_code error;
++    std::filesystem::path target = std::filesystem::read_symlink(link->path, error);
++    if (!error && target.is_relative())
++        target = std::filesystem::path(parentPath(link->path)) / target;
++    if (error || !std::filesystem::exists(std::filesystem::symlink_status(target, error))) {
++        notification.emit(format(tr("The original of “{name}” cannot be found."), {{"name", link->text()}}));
++        return;
++    }
++    m_host->showItem(base::url::fromLocalFile(cleanPath(target.string())));
++}
++
+ void FolderModel::compressSelected()
+ {
+     if (m_archive || m_selection.empty() || isTrash() || !rootItem().isWritable)
+@@ -1931,6 +1999,10 @@ void FolderModel::createActions()
+         {"showHidden", tr("Show Hidden Files")},
+         {"openInNewWindow", tr("Open In New Window")},
+         {"openInNewTab", tr("Open In New Tab")},
++        {"duplicate", tr("Duplicate")},
++        {"copyPath", tr("Copy as Pathname")},
++        {"addToSidebar", tr("Add to Sidebar")},
++        {"showOriginal", tr("Show Original")},
+         {"undo", tr("Undo")},
+         {"redo", tr("Redo")},
+     };
+@@ -2017,6 +2089,14 @@ void FolderModel::updateActions()
+     m_actions["showHidden"].text = m_showHiddenFiles ? tr("Hide Hidden Files") : tr("Show Hidden Files");
+     set("openInNewWindow", hasDir && !trash, true);
+     set("openInNewTab", hasDir && !trash && !opensFoldersInWindows(), true);
++    set("duplicate", !trash && !searching, !rows.empty() && !hasRemoteFiles && rootItem().isWritable);
++    set("copyPath", !trash, !rows.empty() && !hasRemoteFiles);
++    // Without a selection the folder shown, but not the desktop behind its icons.
++    set("addToSidebar", !trash,
++        std::all_of(items.begin(), items.end(), [](const FileItemPtr& file) {
++            return file->isDir && file->isLocalFile();
++        }) && !(rows.empty() && (m_isDesktop || searching)));
++    set("showOriginal", !trash && rows.size() == 1 && items.front()->isLink && items.front()->isLocalFile(), true);
+     set("undo", true, OperationsClient::instance().undoAvailable());
+     set("redo", true, OperationsClient::instance().redoAvailable());
+ 
+diff --git a/src/model/foldermodel.h b/src/model/foldermodel.h
+index 7cd7912..2dd4fe4 100644
+--- a/src/model/foldermodel.h
++++ b/src/model/foldermodel.h
+@@ -42,6 +42,8 @@ public:
+     virtual void notify(const std::string& message) = 0;
+     // The volume of a disk image just opened, in the window the image arranges.
+     virtual void openDiskImageWindow(const std::string& path) { openFolders({path}); }
++    // A file selected in its folder, in a window of its own.
++    virtual void showItem(const std::string& url);
+ };
+ 
+ // One folder as a view shows it: its listing sorted, the selection, the
+@@ -222,6 +224,14 @@ public:
+     void openInNewWindow(const std::string& url = {});
+     void openInNewTab();
+     void compressSelected();
++    // A copy of each selected item beside it.
++    void duplicateSelected();
++    // The paths of the selected items as text, one a line.
++    void copyPaths();
++    // The selected folders, or the one shown, become favourites.
++    void addToSidebar();
++    // Where the selected link points, shown in its folder.
++    void showOriginal();
+     void extractSelectedArchive();
+     // Extracts a local archive beside itself and selects the result, the way
+     // opening it in the folder does.
+diff --git a/src/model/places.cpp b/src/model/places.cpp
+index 247de9e..d87047c 100644
+--- a/src/model/places.cpp
++++ b/src/model/places.cpp
+@@ -79,8 +79,7 @@ std::string PlacesModel::Place::displayName() const
+     return path() == "/" ? std::string(tr("Computer")) : name;
+ }
+ 
+-PlacesModel::PlacesModel(bool volumes, std::string settingsFile, base::dbus::Connection* volumeBus)
+-    : m_settingsFile(settingsFile.empty() ? settingsPath() : std::move(settingsFile))
++void PlacesModel::loadFavorites()
+ {
+     using base::paths::userDirectory;
+     const std::vector<std::pair<std::string, std::string>> defaults = {
+@@ -106,6 +105,7 @@ PlacesModel::PlacesModel(bool volumes, std::string settingsFile, base::dbus::Con
+         standard.push_back(place);
+     }
+ 
++    std::vector<Place> favorites;
+     base::Settings settings(m_settingsFile);
+     if (settings.contains("Sidebar/favorites")) {
+         for (const std::string& entry : settings.stringListValue("Sidebar/favorites")) {
+@@ -114,13 +114,33 @@ PlacesModel::PlacesModel(bool volumes, std::string settingsFile, base::dbus::Con
+                 continue;
+             const auto known = std::find_if(standard.begin(), standard.end(),
+                                             [&entry](const Place& place) { return place.url == entry; });
+-            m_items.push_back(known != standard.end() ? *known : folderPlace(*local));
++            favorites.push_back(known != standard.end() ? *known : folderPlace(*local));
+         }
+     } else {
+-        m_items = standard;
++        favorites = standard;
+     }
+-    for (Place& place : m_items)
++    for (Place& place : favorites)
+         place.category = kFavorites;
++    m_items.erase(m_items.begin(), m_items.begin() + favoriteCount());
++    m_items.insert(m_items.begin(), favorites.begin(), favorites.end());
++}
++
++base::Signal<const PlacesModel*, std::string>& PlacesModel::favoritesWritten()
++{
++    static base::Signal<const PlacesModel*, std::string> signal;
++    return signal;
++}
++
++PlacesModel::PlacesModel(bool volumes, std::string settingsFile, base::dbus::Connection* volumeBus)
++    : m_settingsFile(settingsFile.empty() ? settingsPath() : std::move(settingsFile))
++{
++    loadFavorites();
++    m_subscriptions.push_back(favoritesWritten().connect([this](const PlacesModel* by, const std::string& file) {
++        if (by == this || file != m_settingsFile)
++            return;
++        loadFavorites();
++        changed.emit();
++    }));
+ 
+     if (volumes) {
+         m_volumes = volumeBus ? std::make_unique<files::VolumeManager>(volumeBus)
+@@ -527,6 +547,7 @@ void PlacesModel::saveFavorites()
+     settings.setValue("Sidebar/favorites", urls);
+     settings.sync();
+     favoritesChanged.emit();
++    favoritesWritten().emit(this, m_settingsFile);
+ }
+ 
+ void PlacesModel::requestSetup(int row)
+diff --git a/src/model/places.h b/src/model/places.h
+index dacc6dd..ce722b6 100644
+--- a/src/model/places.h
++++ b/src/model/places.h
+@@ -110,7 +110,10 @@ public:
+ private:
+     std::string m_settingsFile;
+ 
++    void loadFavorites();
+     void saveFavorites();
++    // A model changed the favourites in this settings file; the others read them again.
++    static base::Signal<const PlacesModel*, std::string>& favoritesWritten();
+     void syncMounts();
+     void insertLocation(Place place, const std::string& category);
+     void mountLocation(const std::string& address);
+diff --git a/src/views/foldermenu.cpp b/src/views/foldermenu.cpp
+index d8c1bb4..9310054 100644
+--- a/src/views/foldermenu.cpp
++++ b/src/views/foldermenu.cpp
+@@ -23,6 +23,10 @@ void triggerAction(FolderModel& model, const std::string& name)
+         {"openWith", [](FolderModel& m) { m.showOpenWithDialog(); }},
+         {"showInFolder", [](FolderModel& m) { m.showInFolder(); }},
+         {"compress", [](FolderModel& m) { m.compressSelected(); }},
++        {"duplicate", [](FolderModel& m) { m.duplicateSelected(); }},
++        {"copyPath", [](FolderModel& m) { m.copyPaths(); }},
++        {"addToSidebar", [](FolderModel& m) { m.addToSidebar(); }},
++        {"showOriginal", [](FolderModel& m) { m.showOriginal(); }},
+         {"cut", [](FolderModel& m) { m.cut(); }},
+         {"copy", [](FolderModel& m) { m.copy(); }},
+         {"paste", [](FolderModel& m) { m.paste(); }},
+@@ -48,7 +52,7 @@ void triggerAction(FolderModel& model, const std::string& name)
+         found->second(model);
+ }
+ 
+-std::unique_ptr<ui::Menu> createFolderMenu(FolderModel& model)
++std::unique_ptr<ui::Menu> createFolderMenu(FolderModel& model, std::function<void()> quickLook)
+ {
+     model.prepareContextMenu();
+     auto menu = std::make_unique<ui::Menu>();
+@@ -149,6 +153,10 @@ std::unique_ptr<ui::Menu> createFolderMenu(FolderModel& model)
+         rows = true;
+     }
+     item("compress", selection);
++    item("duplicate", selection);
++    item("showOriginal", selection);
++    if (selection && quickLook && !model.isTrash())
++        menu->addItem(tr("Quick Look"), std::move(quickLook));
+ 
+     separator(selection
+               && (model.action("cut").visible || model.action("copy").visible || model.action("trash").visible
+diff --git a/src/views/foldermenu.h b/src/views/foldermenu.h
+index 5dd9a18..799cb47 100644
+--- a/src/views/foldermenu.h
++++ b/src/views/foldermenu.h
+@@ -5,6 +5,7 @@
+ 
+ #include "core/common.h"
+ 
++#include <functional>
+ #include <memory>
+ #include <string>
+ 
+@@ -21,6 +22,6 @@ void triggerAction(FolderModel& model, const std::string& name);
+ 
+ // The folder's menu without a selection, the
+ // selection's with one. The model's actions are prepared first.
+-std::unique_ptr<ui::Menu> createFolderMenu(FolderModel& model);
++std::unique_ptr<ui::Menu> createFolderMenu(FolderModel& model, std::function<void()> quickLook = {});
+ 
+ } // namespace fm
+diff --git a/src/views/folderpage.cpp b/src/views/folderpage.cpp
+index 18c2f15..8da344b 100644
+--- a/src/views/folderpage.cpp
++++ b/src/views/folderpage.cpp
+@@ -10,6 +10,7 @@
+ #include "views/columnbrowser.h"
+ #include "views/gridview.h"
+ #include "views/listview.h"
++#include "views/mainmenu.h"
+ #include "views/pathbar.h"
+ #include "views/style.h"
+ 
+@@ -156,6 +157,19 @@ void FolderPage::activatePreview()
+     m_preview->activate();
+ }
+ 
++FolderPage::Start FolderPage::Start::showing(const std::string& url)
++{
++    Start start;
++    start.url = FolderModel::resolve(parentPath(base::url::toLocalFile(url).value_or(url)));
++    start.selection = {url};
++    return start;
++}
++
++void FolderPage::toggleQuickLook()
++{
++    m_preview->toggle();
++}
++
+ std::string FolderPage::currentUrl() const
+ {
+     return m_model->url();
+@@ -493,6 +507,8 @@ bool FolderPage::handleKey(const ui::KeyEvent& event)
+ {
+     if (m_preview->filterKey(event))
+         return true;
++    if (isMenuShortcut(event))
++        return false;
+ 
+     FolderModel& model = *m_model;
+     const uint32_t modifiers = event.modifiers;
+diff --git a/src/views/folderpage.h b/src/views/folderpage.h
+index c3b13da..db9d93e 100644
+--- a/src/views/folderpage.h
++++ b/src/views/folderpage.h
+@@ -46,6 +46,9 @@ public:
+         std::shared_ptr<const ArrangedFolder> arrangement;
+         // Where the columns start, as columnsRoot().
+         std::string columnsRoot;
++
++        // A local file selected in its folder.
++        static Start showing(const std::string& url);
+     };
+ 
+     FolderPage(FolderModelHost* host, const Start& start);
+@@ -76,6 +79,7 @@ public:
+     void goForward();
+     // Quick Look follows this page while it is the window's current one.
+     void activatePreview();
++    void toggleQuickLook();
+     // The text in the language of now; the view, its scroll position and
+     // an open rename stay.
+     void retranslate();
+diff --git a/src/views/folderwindow.cpp b/src/views/folderwindow.cpp
+index 15b943a..404b096 100644
+--- a/src/views/folderwindow.cpp
++++ b/src/views/folderwindow.cpp
+@@ -11,6 +11,7 @@
+ #include "views/gridview.h"
+ #include "dialogs/archivepasswordprompt.h"
+ #include "views/foldermenu.h"
++#include "views/mainmenu.h"
+ #include "views/pathbar.h"
+ #include "views/sidebar.h"
+ #include "views/style.h"
+@@ -46,6 +47,7 @@
+ #include <filesystem>
+ #include <functional>
+ #include <set>
++#include <utility>
+ 
+ namespace fm {
+ 
+@@ -643,6 +645,8 @@ FolderWindow::FolderWindow(FileManagerHost* host, const FolderPage::Start& start
+             applyFittedSize();
+             if (FolderPage* page = currentPage())
+                 page->activatePreview();
++            if (m_whenActive)
++                std::exchange(m_whenActive, nullptr)();
+         }
+     };
+     m_window->onStatesChanged = [this] { updateBackground(); };
+@@ -749,6 +753,22 @@ void FolderWindow::addShortcuts()
+             && page->model().action("newFolder").enabled)
+             page->model().newFolder();
+     });
++    addActionShortcuts(
++            window,
++            [this]() -> FolderModel* {
++                FolderPage* page = currentPage();
++                // Not while a name is edited.
++                return page && !page->view()->isRenaming() ? &page->model() : nullptr;
++            },
++            [this] {
++                if (FolderPage* page = currentPage())
++                    page->toggleQuickLook();
++            });
++    addGoShortcuts(window, [this](const std::string& path) { openPlace(path); });
++    window.addShortcut(ui::ControlModifier, 'e', [this] {
++        if (ui::commandKeys())
++            eject();
++    });
+     // As in the Finder, whose Command+4 is its gallery.
+     window.addShortcut(ui::ControlModifier, '1', [this] { chooseView(Preferences::Grid); });
+     window.addShortcut(ui::ControlModifier, '2', [this] { chooseView(Preferences::List); });
+@@ -1203,7 +1223,10 @@ void FolderWindow::showContextMenu(ui::PointF position)
+     FolderPage* page = currentPage();
+     if (!page)
+         return;
+-    m_menu = createFolderMenu(page->model());
++    m_menu = createFolderMenu(page->model(), [this] {
++        if (FolderPage* page = currentPage())
++            page->toggleQuickLook();
++    });
+     m_menu->popup(m_window.get(), position);
+ }
+ 
+@@ -1240,42 +1263,12 @@ void FolderWindow::buildMainMenu()
+                 action(*page);
+         };
+     };
+-    const auto onAction = [this](const std::string& name) {
+-        return [this, name] {
+-            if (FolderPage* page = currentPage())
+-                triggerAction(page->model(), name);
+-        };
+-    };
+-    // A row that shows and does what the folder's action of that name does.
+-    struct ActionRow
+-    {
+-        ui::Menu* menu;
+-        size_t index;
+-        std::string name;
+-    };
+-    auto actionRows = std::make_shared<std::vector<ActionRow>>();
+-    const auto addAction = [&](ui::Menu* menu, const std::string& name) {
+-        const size_t index = menu->addItem(name, onAction(name));
+-        actionRows->push_back({menu, index, name});
+-        return index;
+-    };
+-    const auto prepare = [this, actionRows] {
++    auto actionRows = std::make_shared<ActionRows>([this]() -> FolderModel* {
+         FolderPage* page = currentPage();
+-        if (!page)
+-            return;
+-        FolderModel& model = page->model();
+-        model.prepareContextMenu();
+-        // Without a selection the folder's actions apply to the folder itself;
+-        // these act on selected items only.
+-        static const std::set<std::string> onSelection {"open", "openWith", "showInFolder", "rename",
+-                                                        "compress", "trash", "restore", "del"};
+-        for (const ActionRow& row : *actionRows) {
+-            const FolderModel::Action& action = model.action(row.name);
+-            row.menu->setItemText(row.index, action.text);
+-            row.menu->setItemVisible(row.index, action.visible);
+-            row.menu->setItemEnabled(row.index, action.enabled && (model.hasSelection() || !onSelection.count(row.name)));
+-        }
+-    };
++        return page ? &page->model() : nullptr;
++    });
++    const auto addAction = [&](ui::Menu* menu, const std::string& name) { return actionRows->add(menu, name); };
++    const auto prepare = [actionRows] { actionRows->update(); };
+ 
+     ui::Menu* application = m_mainMenu->addSubmenu(tr("Files"));
+     application->setRole(ui::MenuRole::Application);
+@@ -1305,6 +1298,12 @@ void FolderWindow::buildMainMenu()
+     const size_t rename = addAction(file, "rename");
+     file->setItemKeyEquivalent(rename, "F2", 0);
+     addAction(file, "compress");
++    actionRows->add(file, "duplicate", "d", control);
++    actionRows->add(file, "showOriginal", "r", control);
++    const size_t quickLook = file->addItem(tr("Quick Look"), onPage([](FolderPage& page) { page.toggleQuickLook(); }));
++    file->addSeparator();
++    addAction(file, "addToSidebar");
++    const size_t ejectRow = file->addItem(tr("Eject"), [this] { eject(); });
+     file->addSeparator();
+     const size_t trash = addAction(file, "trash");
+     addAction(file, "restore");
+@@ -1320,8 +1319,17 @@ void FolderWindow::buildMainMenu()
+     const size_t closeRow = browser ? file->addItem(tr("Close Tab"), [this] { closeTab(m_currentTab); })
+                                     : file->addItem(tr("Close Window"), [this] { close(); });
+     file->setItemKeyEquivalent(closeRow, "w", control);
+-    file->onAboutToShow = [prepare, file, properties, trash] {
++    file->onAboutToShow = [this, prepare, file, properties, trash, quickLook, ejectRow] {
+         prepare();
++        const FolderPage* page = currentPage();
++        file->setItemEnabled(quickLook, page && page->model().hasSelection());
++        const int place = ejectablePlace();
++        file->setItemText(ejectRow, place < 0 ? std::string(tr("Eject"))
++                                              : format(tr("Eject “{name}”"), {{"name", m_sidebar->places().at(place).name}}));
++        file->setItemEnabled(ejectRow, place >= 0);
++        const bool command = ui::commandKeys();
++        file->setItemKeyEquivalent(quickLook, command ? "y" : "", ui::ControlModifier);
++        file->setItemKeyEquivalent(ejectRow, command ? "e" : "", ui::ControlModifier);
+         // The folder's keys differ between the two shortcut conventions.
+         if (ui::commandKeys()) {
+             file->setItemKeyEquivalent(properties, "i", ui::ControlModifier);
+@@ -1342,6 +1350,7 @@ void FolderWindow::buildMainMenu()
+     edit->setItemKeyEquivalent(cut, "x", control);
+     const size_t copy = addAction(edit, "copy");
+     edit->setItemKeyEquivalent(copy, "c", control);
++    actionRows->add(edit, "copyPath", "c", control | alt);
+     const size_t paste = addAction(edit, "paste");
+     edit->setItemKeyEquivalent(paste, "v", control);
+     const size_t selectAll = edit->addItem(tr("Select All"), onPage([](FolderPage& page) { page.model().selectAll(); }));
+@@ -1413,13 +1422,16 @@ void FolderWindow::buildMainMenu()
+     const size_t forward = go->addItem(tr("Forward"), onPage([](FolderPage& page) { page.goForward(); }));
+     const size_t enclosing = go->addItem(tr("Enclosing Folder"), onPage([](FolderPage& page) { page.model().up(); }));
+     go->addSeparator();
++    const size_t places = addGoPlaces(*go, [this](const std::string& path) { openPlace(path); });
++    go->addSeparator();
+     if (browser) {
+         const size_t location = go->addItem(tr("Go to Location…"), [this] { m_pathBar->openEditor(); });
+         go->setItemKeyEquivalent(location, "l", control);
+     }
+     const size_t server = go->addItem(tr("Connect to Server…"), [this] { m_sidebar->connectToServer(); });
+     go->setItemKeyEquivalent(server, "k", control);
+-    go->onAboutToShow = [this, go, back, forward, enclosing, alt] {
++    go->onAboutToShow = [this, go, back, forward, enclosing, places, alt] {
++        updateGoPlaces(*go, places);
+         FolderPage* page = currentPage();
+         go->setItemEnabled(back, page && page->model().canGoBack());
+         go->setItemEnabled(forward, page && page->model().canGoForward());
+@@ -1431,30 +1443,134 @@ void FolderWindow::buildMainMenu()
+ 
+     ui::Menu* windowMenu = m_mainMenu->addSubmenu(tr("Window"));
+     windowMenu->setRole(ui::MenuRole::Windows);
+-    windowMenu->addItem(tr("Minimize"), [this] { m_window->minimize(); });
+-    const size_t zoom = windowMenu->addItem(tr("Zoom"), [this] { m_window->setMaximized(!m_window->states().maximized); });
+-    if (!browser) {
+-        windowMenu->onAboutToShow = [this, windowMenu, zoom] {
+-            windowMenu->setItemEnabled(zoom, !m_fitted);
+-        };
+-        m_window->setMainMenu(m_mainMenu.get());
++    windowMenu->onAboutToShow = [this, windowMenu] {
++        windowMenu->clear();
++        fillWindowMenu(*windowMenu);
++    };
++    fillWindowMenu(*windowMenu);
++
++    m_window->setMainMenu(m_mainMenu.get());
++}
++
++void FolderWindow::fillWindowMenu(ui::Menu& menu)
++{
++    menu.addItem(tr("Minimize"), [this] { m_window->minimize(); });
++    const size_t zoom = menu.addItem(tr("Zoom"), [this] { m_window->setMaximized(!m_window->states().maximized); });
++    if (m_kind == Kind::DiskImage) {
++        menu.setItemEnabled(zoom, !m_fitted);
++        addWindowRows(menu, *m_host, this);
+         return;
+     }
+-    windowMenu->addSeparator();
+-    const size_t previousTab = windowMenu->addItem(tr("Show Previous Tab"), [this] {
++    const uint32_t control = ui::ControlModifier;
++    const bool several = tabCount() > 1;
++    menu.addSeparator();
++    const size_t previousTab = menu.addItem(tr("Show Previous Tab"), [this] {
+         setCurrentTab((m_currentTab + tabCount() - 1) % std::max(1, tabCount()));
+     });
+-    windowMenu->setItemKeyEquivalent(previousTab, "Tab", control | shift);
+-    const size_t nextTab = windowMenu->addItem(tr("Show Next Tab"), [this] {
++    menu.setItemKeyEquivalent(previousTab, "Tab", control | ui::ShiftModifier);
++    menu.setItemEnabled(previousTab, several);
++    const size_t nextTab = menu.addItem(tr("Show Next Tab"), [this] {
+         setCurrentTab((m_currentTab + 1) % std::max(1, tabCount()));
+     });
+-    windowMenu->setItemKeyEquivalent(nextTab, "Tab", control);
+-    windowMenu->onAboutToShow = [this, windowMenu, previousTab, nextTab] {
+-        windowMenu->setItemEnabled(previousTab, tabCount() > 1);
+-        windowMenu->setItemEnabled(nextTab, tabCount() > 1);
+-    };
++    menu.setItemKeyEquivalent(nextTab, "Tab", control);
++    menu.setItemEnabled(nextTab, several);
++    const size_t moveOut = menu.addItem(tr("Move Tab to New Window"), [this] { moveTabToNewWindow(m_currentTab); });
++    menu.setItemEnabled(moveOut, several);
++    const size_t merge = menu.addItem(tr("Merge All Windows"), [this] { mergeAllWindows(); });
++    const std::vector<FolderWindow*> windows = m_host->folderWindows();
++    menu.setItemEnabled(merge, std::any_of(windows.begin(), windows.end(), [this](const FolderWindow* window) {
++                            return window != this && window->kind() == Kind::Browser;
++                        }));
++    addWindowRows(menu, *m_host, this);
++}
+ 
+-    m_window->setMainMenu(m_mainMenu.get());
++void FolderWindow::openPlace(const std::string& path)
++{
++    if (m_kind == Kind::DiskImage)
++        openFolders({path});
++    else if (FolderPage* page = currentPage())
++        page->openFrom(path, path);
++}
++
++static FolderPage::Start stateOf(const FolderPage& page)
++{
++    const FolderModel::TabState state = page.model().tabState();
++    return {page.currentUrl(), state.selection, state.back, state.forward, {}, {}, page.columnsRoot()};
++}
++
++void FolderWindow::moveTabToNewWindow(int index)
++{
++    if (index < 0 || index >= tabCount() || tabCount() < 2 || m_detachedTab)
++        return;
++    if (m_host->openFolderWindow(stateOf(*m_tabs[size_t(index)].page), m_window.get()))
++        closeTab(index);
++}
++
++void FolderWindow::mergeAllWindows()
++{
++    if (m_kind != Kind::Browser)
++        return;
++    const int current = m_currentTab;
++    for (FolderWindow* window : m_host->folderWindows()) {
++        // One with a tab in the air is left alone.
++        if (window == this || window->kind() != Kind::Browser || window->m_detaching)
++            continue;
++        for (const Tab& tab : window->m_tabs)
++            openTabSelecting(stateOf(*tab.page));
++        window->close();
++    }
++    setCurrentTab(current);
++    updateHeader();
++}
++
++int FolderWindow::ejectablePlace() const
++{
++    const FolderPage* page = currentPage();
++    if (!page)
++        return -1;
++    const PlacesModel& places = m_sidebar->places();
++    int found = -1;
++    for (int i = 0; i < places.count(); ++i) {
++        const PlacesModel::Place& place = places.at(i);
++        if (place.isDevice() && place.canEject && place.accessible && onVolume(page->currentUrl(), place.path())
++            && (found < 0 || place.path().size() > places.at(found).path().size()))
++            found = i;
++    }
++    return found;
++}
++
++void FolderWindow::eject()
++{
++    if (const int place = ejectablePlace(); place >= 0)
++        m_sidebar->places().requestEject(place);
++}
++
++void FolderWindow::whenActive(std::function<void()> action)
++{
++    if (m_window->isActive())
++        action();
++    else
++        m_whenActive = std::move(action);
++}
++
++void FolderWindow::openLocationEditor()
++{
++    whenActive([this] { m_pathBar->openEditor(); });
++}
++
++void FolderWindow::openSearch()
++{
++    whenActive([this] { m_pathBar->openSearch(); });
++}
++
++void FolderWindow::openConnectToServer()
++{
++    whenActive([this] { m_sidebar->connectToServer(); });
++}
++
++void FolderWindow::showItem(const std::string& url)
++{
++    m_host->openFolderWindow(FolderPage::Start::showing(url), nullptr);
+ }
+ 
+ void FolderWindow::openFolders(const std::vector<std::string>& paths)
+diff --git a/src/views/folderwindow.h b/src/views/folderwindow.h
+index 5f02b0e..5034e2a 100644
+--- a/src/views/folderwindow.h
++++ b/src/views/folderwindow.h
+@@ -49,6 +49,8 @@ public:
+     virtual void windowClosed(class FolderWindow* window) = 0;
+     // A disk image's volume, just opened, in a window of the image's own.
+     virtual void openDiskImageWindow(const std::string& path) { openFolders({path}); }
++    // The open windows, in the order they were opened.
++    virtual std::vector<class FolderWindow*> folderWindows() { return {}; }
+ };
+ 
+ // The browser window. The sidebar, the header with back, forward,
+@@ -72,6 +74,8 @@ public:
+ 
+     ui::Window& window() const { return *m_window; }
+     Kind kind() const { return m_kind; }
++    // Closed, and gone with the next loop turn.
++    bool isClosed() const { return m_closed; }
+     FolderPage* currentPage() const;
+     int tabCount() const { return int(m_tabs.size()); }
+     int currentTab() const { return m_currentTab; }
+@@ -81,6 +85,13 @@ public:
+     void closeTab(int index);
+     void setCurrentTab(int index);
+     void moveTab(int from, int to);
++    void moveTabToNewWindow(int index);
++    // The tabs of all other browser windows come here, and those windows close.
++    void mergeAllWindows();
++    // From the desktop's menus, whose window has to be on screen first.
++    void openLocationEditor();
++    void openSearch();
++    void openConnectToServer();
+     void show();
+     void close();
+ 
+@@ -93,6 +104,7 @@ public:
+     void confirmLaunch(const std::string& path) override;
+     void notify(const std::string& message) override;
+     void openDiskImageWindow(const std::string& path) override;
++    void showItem(const std::string& url) override;
+ 
+     // The header's height: buttons 32 with 4 above and below.
+     static constexpr double kHeaderInset = 40;
+@@ -129,6 +141,13 @@ private:
+     // The menus the menu bar shows while the window is active.
+     void buildMainMenu();
+     void showAbout();
++    void fillWindowMenu(ui::Menu& menu);
++    void openPlace(const std::string& path);
++    // The disk, phone or server the folder is on that can be ejected, or -1.
++    int ejectablePlace() const;
++    void eject();
++    // Runs it now, or once the window is active for the first time.
++    void whenActive(std::function<void()> action);
+     double headerHeight() const;
+     void addShortcuts();
+     // The View menu's and the keys' choice of a Preferences::ViewMethod.
+@@ -157,6 +176,7 @@ private:
+     bool m_detaching = false;
+     bool m_incoming = false;
+     bool m_closed = false;
++    std::function<void()> m_whenActive;
+     bool m_fitted = false;
+     // Asked for before the window was first active.
+     ui::SizeF m_fittedSize;
+diff --git a/src/views/mainmenu.cpp b/src/views/mainmenu.cpp
+new file mode 100644
+index 0000000..d136212
+--- /dev/null
++++ b/src/views/mainmenu.cpp
+@@ -0,0 +1,185 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "views/mainmenu.h"
++#include "core/config.h"
++#include "core/standardfolders.h"
++#include "model/foldermodel.h"
++#include "views/foldermenu.h"
++#include "views/folderwindow.h"
++
++#include "base/i18n.h"
++#include "base/paths.h"
++#include "ui/event.h"
++#include "ui/keys.h"
++#include "ui/menu.h"
++#include "ui/shortcut_convention.h"
++#include "ui/window.h"
++
++#include <algorithm>
++#include <set>
++
++using cutefish::i18n::tr;
++
++namespace fm {
++
++size_t ActionRows::add(ui::Menu* menu, const std::string& name)
++{
++    return add(menu, name, {}, 0);
++}
++
++size_t ActionRows::add(ui::Menu* menu, const std::string& name, const std::string& key, uint32_t modifiers)
++{
++    const size_t index = menu->addItem(name, [model = m_model, name] {
++        if (FolderModel* target = model())
++            triggerAction(*target, name);
++    });
++    m_rows.push_back({menu, index, name, key, modifiers});
++    return index;
++}
++
++void ActionRows::update()
++{
++    FolderModel* model = m_model();
++    if (!model)
++        return;
++    model->prepareContextMenu();
++    // Without a selection the folder's actions apply to the folder itself;
++    // these act on selected items only.
++    static const std::set<std::string> onSelection {"open", "openWith", "showInFolder", "rename",
++                                                    "compress", "trash", "restore", "del"};
++    for (const Row& row : m_rows) {
++        const FolderModel::Action& action = model->action(row.name);
++        row.menu->setItemText(row.index, action.text);
++        row.menu->setItemVisible(row.index, action.visible);
++        row.menu->setItemEnabled(row.index, action.enabled && (model->hasSelection() || !onSelection.count(row.name)));
++        if (!row.key.empty())
++            row.menu->setItemKeyEquivalent(row.index, ui::commandKeys() ? row.key : std::string(), row.modifiers);
++    }
++}
++
++std::vector<GoPlace> goPlaces()
++{
++    using base::paths::UserDirectory;
++    using base::paths::userDirectory;
++    std::vector<GoPlace> places;
++    const auto add = [&places](const std::string& path, char key, bool option = false) {
++        // A user folder that is turned off is the home folder.
++        if (!path.empty() && (key == 'h' || cleanPath(path) != homePath()))
++            places.push_back({cleanPath(path), standardFolderName(path), key, option});
++    };
++    add(userDirectory(UserDirectory::Documents), 'o');
++    add(userDirectory(UserDirectory::Desktop), 'd');
++    add(userDirectory(UserDirectory::Downloads), 'l', true);
++    add(homePath(), 'h');
++    places.push_back({"/", tr("Computer"), 'c'});
++    if (isCutefishSystem())
++        add("/Applications", 'a');
++    return places;
++}
++
++static uint32_t goModifiers(const GoPlace& place)
++{
++    return ui::ControlModifier | (place.option ? ui::AltModifier : ui::ShiftModifier);
++}
++
++size_t addGoPlaces(ui::Menu& menu, const std::function<void(const std::string& path)>& open)
++{
++    size_t first = 0;
++    bool any = false;
++    for (const GoPlace& place : goPlaces()) {
++        const size_t row = menu.addItem(place.name, [open, path = place.path] { open(path); });
++        if (!any)
++            first = row;
++        any = true;
++    }
++    return first;
++}
++
++void updateGoPlaces(ui::Menu& menu, size_t first)
++{
++    const bool command = ui::commandKeys();
++    for (const GoPlace& place : goPlaces()) {
++        menu.setItemKeyEquivalent(first, command ? std::string(1, place.key) : std::string(), goModifiers(place));
++        ++first;
++    }
++}
++
++void addGoShortcuts(ui::Window& window, const std::function<void(const std::string& path)>& open)
++{
++    for (const GoPlace& place : goPlaces()) {
++        window.addShortcut(goModifiers(place), uint32_t(place.key), [open, path = place.path] {
++            if (ui::commandKeys())
++                open(path);
++        });
++    }
++}
++
++void addActionShortcuts(ui::Window& window, const std::function<FolderModel*()>& model,
++                        const std::function<void()>& quickLook)
++{
++    const auto add = [&](uint32_t modifiers, uint32_t key, const std::string& name) {
++        window.addShortcut(modifiers, key, [model, name] {
++            FolderModel* target = ui::commandKeys() ? model() : nullptr;
++            if (!target)
++                return;
++            target->prepareContextMenu();
++            const FolderModel::Action& action = target->action(name);
++            if (action.visible && action.enabled)
++                triggerAction(*target, name);
++        });
++    };
++    add(ui::ControlModifier, 'd', "duplicate");
++    add(ui::ControlModifier, 'r', "showOriginal");
++    add(ui::ControlModifier | ui::AltModifier, 'c', "copyPath");
++    window.addShortcut(ui::ControlModifier, 'y', [quickLook] {
++        if (ui::commandKeys())
++            quickLook();
++    });
++}
++
++bool isMenuShortcut(const ui::KeyEvent& event)
++{
++    if (!ui::commandKeys())
++        return false;
++    if (event.key == 'c' && event.modifiers == (ui::ControlModifier | ui::AltModifier))
++        return true;
++    const std::vector<GoPlace> places = goPlaces();
++    return std::any_of(places.begin(), places.end(), [&event](const GoPlace& place) {
++        return event.key == uint32_t(place.key) && event.modifiers == goModifiers(place);
++    });
++}
++
++void addWindowRows(ui::Menu& menu, FileManagerHost& host, const FolderWindow* current)
++{
++    const std::vector<FolderWindow*> windows = host.folderWindows();
++    menu.addSeparator();
++    const size_t front = menu.addItem(tr("Bring All to Front"), [&host, current] {
++        FolderWindow* last = nullptr;
++        for (FolderWindow* window : host.folderWindows()) {
++            if (window == current)
++                last = window;
++            else
++                window->window().activate();
++        }
++        // The one that was in front stays there.
++        if (last)
++            last->window().activate();
++    });
++    menu.setItemEnabled(front, !windows.empty());
++    if (windows.empty())
++        return;
++    menu.addSeparator();
++    for (FolderWindow* window : windows) {
++        const FolderPage* page = window->currentPage();
++        const size_t row = menu.addItem(page ? page->tabTitle() : std::string(), [&host, window] {
++            // It may have gone while the menu was open.
++            const std::vector<FolderWindow*> open = host.folderWindows();
++            if (std::find(open.begin(), open.end(), window) != open.end())
++                window->window().activate();
++        });
++        menu.setItemChecked(row, window == current);
++    }
++}
++
++} // namespace fm
+diff --git a/src/views/mainmenu.h b/src/views/mainmenu.h
+new file mode 100644
+index 0000000..f34886f
+--- /dev/null
++++ b/src/views/mainmenu.h
+@@ -0,0 +1,84 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <functional>
++#include <string>
++#include <vector>
++
++namespace cutefish::ui {
++struct KeyEvent;
++class Menu;
++class Window;
++}
++
++namespace fm {
++
++class FileManagerHost;
++class FolderModel;
++class FolderWindow;
++
++// What the menus of the browser windows and of the desktop have in common.
++
++// Rows of a main menu that show and do what a folder's actions of that name do.
++class ActionRows
++{
++public:
++    // The folder the menu is for at the moment; may return null.
++    explicit ActionRows(std::function<FolderModel*()> model)
++        : m_model(std::move(model))
++    {
++    }
++
++    size_t add(cutefish::ui::Menu* menu, const std::string& name);
++    // The same with a key of the Command shortcuts, shown only while they are used.
++    size_t add(cutefish::ui::Menu* menu, const std::string& name, const std::string& key, uint32_t modifiers);
++    // Before a menu shows.
++    void update();
++
++private:
++    struct Row
++    {
++        cutefish::ui::Menu* menu;
++        size_t index;
++        std::string name;
++        std::string key;
++        uint32_t modifiers = 0;
++    };
++
++    std::function<FolderModel*()> m_model;
++    std::vector<Row> m_rows;
++};
++
++// The folders the Go menu names, as in the Finder.
++struct GoPlace
++{
++    std::string path;
++    std::string name;
++    // With Command and Option, else Command and Shift.
++    char key;
++    bool option = false;
++};
++std::vector<GoPlace> goPlaces();
++// Returns the first one's row.
++size_t addGoPlaces(cutefish::ui::Menu& menu, const std::function<void(const std::string& path)>& open);
++// Shows their keys while the Command shortcuts are used; first is the first place's row.
++void updateGoPlaces(cutefish::ui::Menu& menu, size_t first);
++void addGoShortcuts(cutefish::ui::Window& window, const std::function<void(const std::string& path)>& open);
++
++// The keys of the folder's actions that only the Command shortcuts have.
++void addActionShortcuts(cutefish::ui::Window& window, const std::function<FolderModel*()>& model,
++                        const std::function<void()>& quickLook);
++
++// Keys the view leaves to the two above, though it takes the same letter with
++// Command alone.
++bool isMenuShortcut(const cutefish::ui::KeyEvent& event);
++
++// The end of the Window menu: every browser window by its title, the one the
++// menu is of checked. Null for the desktop.
++void addWindowRows(cutefish::ui::Menu& menu, FileManagerHost& host, const FolderWindow* current);
++
++} // namespace fm
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 07bcf7d..e0b0251 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -32,7 +32,7 @@ gtest_discover_tests(permissions-tests)
+ add_executable(filemanager-tests testmain.cpp chooser_test.cpp foldermodel_test.cpp places_test.cpp preview_test.cpp
+     launcher_test.cpp positioner_test.cpp shortcut_test.cpp header_test.cpp gridcolumns_test.cpp columnview_test.cpp
+     previewclient_test.cpp drop_test.cpp dsstore_test.cpp diskimagewindow_test.cpp properties_test.cpp
+-    openwith_test.cpp quicklook_test.cpp ${PROJECT_SOURCE_DIR}/src/app/chooserservice.cpp)
++    openwith_test.cpp quicklook_test.cpp mainmenu_test.cpp ${PROJECT_SOURCE_DIR}/src/app/chooserservice.cpp)
+ pkg_check_modules(FilemanagerTestSystemd REQUIRED IMPORTED_TARGET libsystemd)
+ target_link_libraries(filemanager-tests PRIVATE fm-ui GTest::gtest PkgConfig::FilemanagerTestSystemd PkgConfig::LibArchive)
+ target_compile_definitions(filemanager-tests PRIVATE
+diff --git a/tests/fileoperationsdaemon_test.cpp b/tests/fileoperationsdaemon_test.cpp
+index 6d4aae5..af535a1 100644
+--- a/tests/fileoperationsdaemon_test.cpp
++++ b/tests/fileoperationsdaemon_test.cpp
+@@ -162,6 +162,25 @@ TEST_F(FileOperationsDaemonTest, OperationOutlivesSubmittingClient)
+     EXPECT_EQ(uint64_t(st.st_size), payload.size());
+ }
+ 
++// Duplicating selects the copies by what the task says they are called.
++TEST_F(FileOperationsDaemonTest, CopyNamesItsOutputs)
++{
++    file::TemporaryDirectory folder(paths::runtimeDirectory(), "folder");
++    ASSERT_TRUE(file::writeAtomically(folder.path() + "/a b.txt", "a"));
++    ASSERT_TRUE(file::writeAtomically(folder.path() + "/c.txt", "c"));
++    // Keep both.
++    const std::string path = submit(0, {url::fromLocalFile(folder.path() + "/a b.txt"), url::fromLocalFile(folder.path() + "/c.txt")},
++                                    url::fromLocalFile(folder.path()), 2);
++    ASSERT_FALSE(path.empty());
++    VariantMap result = waitForFinish(path);
++    ASSERT_TRUE(flag(result, "finished"));
++    EXPECT_EQ(result["errorCode"].value<int32_t>(), 0);
++    ASSERT_TRUE(result.contains("outputs"));
++    auto outputs = result.at("outputs").value<std::vector<std::string>>();
++    std::sort(outputs.begin(), outputs.end());
++    EXPECT_EQ(outputs, (std::vector<std::string> {folder.path() + "/a b (1).txt", folder.path() + "/c (1).txt"}));
++}
++
+ TEST_F(FileOperationsDaemonTest, LiveTasksAreDiscoverable)
+ {
+     file::TemporaryDirectory directory(paths::runtimeDirectory(), "conflict");
+diff --git a/tests/mainmenu_test.cpp b/tests/mainmenu_test.cpp
+new file mode 100644
+index 0000000..dc468a3
+--- /dev/null
++++ b/tests/mainmenu_test.cpp
+@@ -0,0 +1,509 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "testutil.h"
++
++#include "core/standardfolders.h"
++#include "desktop/desktopview.h"
++#include "desktop/desktopwindow.h"
++#include "model/foldermodel.h"
++#include "model/places.h"
++#include "views/foldermenu.h"
++#include "views/folderpage.h"
++#include "views/folderwindow.h"
++#include "views/mainmenu.h"
++
++#include "base/dbus.h"
++#include "base/url.h"
++#include "ui/application.h"
++#include "ui/clipboard.h"
++#include "ui/keys.h"
++#include "ui/menu.h"
++#include "ui/shortcut_convention.h"
++#include "ui/test_input.h"
++#include "ui/window.h"
++
++#include <gtest/gtest.h>
++
++#include <algorithm>
++#include <filesystem>
++#include <memory>
++#include <optional>
++#include <set>
++#include <string>
++#include <utility>
++#include <vector>
++
++using namespace cutefish;
++using fmtest::runUntil;
++
++extern ui::Application* s_app;
++
++namespace {
++
++class ModelHost : public fm::FolderModelHost
++{
++public:
++    void openFolders(const std::vector<std::string>&) override {}
++    void showProperties(const fm::FileItemList&) override {}
++    void showOpenWith(const std::string&) override {}
++    void confirmDelete(const std::vector<std::string>&) override {}
++    void confirmEmptyTrash() override {}
++    void confirmLaunch(const std::string&) override {}
++    void notify(const std::string&) override {}
++    void showItem(const std::string& url) override { shown.push_back(url); }
++
++    std::vector<std::string> shown;
++};
++
++// Keeps the windows it opens, as the application does.
++class OwningHost : public fm::FileManagerHost
++{
++public:
++    fm::FolderWindow* openFolderWindow(const fm::FolderPage::Start& start, ui::Window*) override
++    {
++        m_windows.push_back(std::make_unique<fm::FolderWindow>(this, start, ui::SizeF {700, 500}));
++        m_windows.back()->show();
++        return m_windows.back().get();
++    }
++    std::vector<fm::FolderWindow*> folderWindows() override
++    {
++        std::vector<fm::FolderWindow*> windows;
++        for (const auto& window : m_windows)
++            windows.push_back(window.get());
++        return windows;
++    }
++    void windowClosed(fm::FolderWindow* window) override
++    {
++        const auto found = std::find_if(m_windows.begin(), m_windows.end(),
++                                        [window](const auto& entry) { return entry.get() == window; });
++        if (found == m_windows.end())
++            return;
++        std::shared_ptr<fm::FolderWindow> gone(std::move(*found));
++        m_windows.erase(found);
++        s_app->loop().post([gone] {});
++    }
++    void openFolders(const std::vector<std::string>& paths) override
++    {
++        opened.insert(opened.end(), paths.begin(), paths.end());
++    }
++    void showProperties(const fm::FileItemList&, ui::Window*) override {}
++    void showOpenWith(const std::string&, ui::Window*) override {}
++    void confirmDelete(const std::vector<std::string>&, ui::Window*) override {}
++    void confirmEmptyTrash(ui::Window*) override {}
++    void confirmLaunch(const std::string&, ui::Window*) override {}
++
++    std::vector<std::string> opened;
++
++private:
++    std::vector<std::unique_ptr<fm::FolderWindow>> m_windows;
++};
++
++// The session's keyboard settings; back to Ctrl at the end, for the other tests.
++class Keyboard
++{
++public:
++    explicit Keyboard(base::dbus::Connection* bus)
++        : m_object(bus, "/org/cutefish/Keyboard1", "org.cutefish.Keyboard1")
++    {
++        m_object.addProperty("shortcutConvention", [this] { return m_convention; });
++        m_object.addSignal("shortcutConventionChanged", "");
++        m_object.publish();
++        bus->requestName("org.cutefish.Keyboard1");
++    }
++    ~Keyboard() { set("control"); }
++
++    bool set(const std::string& convention)
++    {
++        m_convention = convention;
++        m_object.emitSignal("shortcutConventionChanged");
++        return runUntil(s_app->loop(), [&] { return ui::commandKeys() == (convention == "command"); });
++    }
++
++private:
++    base::dbus::Object m_object;
++    std::string m_convention = "control";
++};
++
++bool listed(fm::FolderModel& model, int count)
++{
++    return runUntil(s_app->loop(), [&] {
++        return model.status() == fm::FolderModel::Status::Ready && model.count() == count;
++    });
++}
++
++bool select(fm::FolderModel& model, const std::vector<std::string>& paths)
++{
++    model.clearSelection();
++    for (const std::string& path : paths) {
++        const int row = model.rowForUrl(base::url::fromLocalFile(path));
++        if (row < 0)
++            return false;
++        model.toggleSelected(row);
++    }
++    return model.selectionCount() == int(paths.size());
++}
++
++// Whether a menu made now offers the action.
++bool offers(fm::FolderModel& model, const std::string& name)
++{
++    model.prepareContextMenu();
++    const fm::FolderModel::Action& action = model.action(name);
++    return action.visible && action.enabled;
++}
++
++std::optional<std::string> clipboardText()
++{
++    const auto types = ui::Clipboard::mimeTypes();
++    const auto type = std::find_if(types.begin(), types.end(),
++                                   [](const std::string& type) { return type.starts_with("text/plain"); });
++    if (type == types.end())
++        return std::nullopt;
++    std::optional<std::string> text;
++    bool answered = false;
++    ui::Clipboard::requestData(*type, [&](std::optional<std::string> data) {
++        text = std::move(data);
++        answered = true;
++    });
++    runUntil(s_app->loop(), [&] { return answered; });
++    return text;
++}
++
++fm::FolderPage::Start startAt(const std::string& path)
++{
++    fm::FolderPage::Start start;
++    start.url = base::url::fromLocalFile(path);
++    return start;
++}
++
++// The local paths a window's tabs show, whichever way they are written.
++std::multiset<std::string> tabPaths(fm::FolderWindow& window)
++{
++    std::multiset<std::string> paths;
++    const int current = window.currentTab();
++    for (int i = 0; i < window.tabCount(); ++i) {
++        window.setCurrentTab(i);
++        const std::string url = window.currentPage()->currentUrl();
++        paths.insert(base::url::toLocalFile(url).value_or(url));
++    }
++    window.setCurrentTab(current);
++    return paths;
++}
++
++} // namespace
++
++TEST(MainMenuTest, ActionsFollowTheSelection)
++{
++    fmtest::TemporaryDir directory;
++    ASSERT_TRUE(directory.isValid());
++    const std::string file = directory.filePath("a.txt");
++    const std::string folder = directory.filePath("folder");
++    const std::string link = directory.filePath("link");
++    ASSERT_TRUE(fmtest::writeFile(file));
++    std::filesystem::create_directory(folder);
++    std::filesystem::create_symlink(file, link);
++
++    ModelHost host;
++    fm::FolderModel model(&host);
++    model.setUrl(base::url::fromLocalFile(directory.path()));
++    ASSERT_TRUE(listed(model, 3));
++
++    // Only the folder shown can go to the sidebar.
++    EXPECT_FALSE(offers(model, "duplicate"));
++    EXPECT_FALSE(offers(model, "copyPath"));
++    EXPECT_FALSE(offers(model, "showOriginal"));
++    EXPECT_TRUE(offers(model, "addToSidebar"));
++
++    ASSERT_TRUE(select(model, {file}));
++    EXPECT_TRUE(offers(model, "duplicate"));
++    EXPECT_TRUE(offers(model, "copyPath"));
++    EXPECT_FALSE(offers(model, "showOriginal"));
++    EXPECT_FALSE(offers(model, "addToSidebar"));
++
++    ASSERT_TRUE(select(model, {folder}));
++    EXPECT_TRUE(offers(model, "duplicate"));
++    EXPECT_TRUE(offers(model, "addToSidebar"));
++
++    ASSERT_TRUE(select(model, {folder, file}));
++    EXPECT_FALSE(offers(model, "addToSidebar"));
++
++    ASSERT_TRUE(select(model, {link}));
++    EXPECT_TRUE(offers(model, "showOriginal"));
++    ASSERT_TRUE(select(model, {link, file}));
++    EXPECT_FALSE(offers(model, "showOriginal"));
++}
++
++TEST(MainMenuTest, TheTrashHasNoneOfThem)
++{
++    ModelHost host;
++    fm::FolderModel model(&host);
++    model.setUrl("trash:///");
++    model.prepareContextMenu();
++    for (const char* name : {"duplicate", "copyPath", "addToSidebar", "showOriginal"})
++        EXPECT_FALSE(model.action(name).visible) << name;
++}
++
++TEST(MainMenuTest, CopiesPathnames)
++{
++    fmtest::TemporaryDir directory;
++    ASSERT_TRUE(directory.isValid());
++    // The path itself, not a URL of it.
++    const std::string first = directory.filePath("a b ü.txt");
++    const std::string second = directory.filePath("c.txt");
++    ASSERT_TRUE(fmtest::writeFile(first));
++    ASSERT_TRUE(fmtest::writeFile(second));
++
++    ModelHost host;
++    fm::FolderModel model(&host);
++    model.setUrl(base::url::fromLocalFile(directory.path()));
++    ASSERT_TRUE(listed(model, 2));
++
++    ASSERT_TRUE(select(model, {first}));
++    model.prepareContextMenu();
++    fm::triggerAction(model, "copyPath");
++    EXPECT_EQ(clipboardText(), first);
++
++    ASSERT_TRUE(select(model, {first, second}));
++    model.prepareContextMenu();
++    fm::triggerAction(model, "copyPath");
++    EXPECT_EQ(clipboardText(), first + '\n' + second);
++    ui::Clipboard::clear();
++}
++
++TEST(MainMenuTest, ShowsTheOriginalOfALink)
++{
++    fmtest::TemporaryDir directory;
++    ASSERT_TRUE(directory.isValid());
++    std::filesystem::create_directories(directory.filePath("links"));
++    std::filesystem::create_directories(directory.filePath("originals"));
++    const std::string original = directory.filePath("originals/a.txt");
++    ASSERT_TRUE(fmtest::writeFile(original));
++    std::filesystem::create_symlink(original, directory.filePath("links/absolute"));
++    std::filesystem::create_symlink("../originals/a.txt", directory.filePath("links/relative"));
++
++    ModelHost host;
++    fm::FolderModel model(&host);
++    model.setUrl(base::url::fromLocalFile(directory.filePath("links")));
++    ASSERT_TRUE(listed(model, 2));
++
++    for (const char* name : {"links/absolute", "links/relative"}) {
++        host.shown.clear();
++        ASSERT_TRUE(select(model, {directory.filePath(name)}));
++        model.prepareContextMenu();
++        fm::triggerAction(model, "showOriginal");
++        ASSERT_TRUE(runUntil(s_app->loop(), [&] { return !host.shown.empty(); })) << name;
++        ASSERT_EQ(host.shown.size(), 1u) << name;
++        const auto local = base::url::toLocalFile(host.shown.front());
++        ASSERT_TRUE(local) << host.shown.front();
++        EXPECT_EQ(fm::cleanPath(*local), original) << name;
++    }
++}
++
++// Every window has places of its own: a stale one must neither hide a new
++// favourite nor write the list back without it.
++TEST(MainMenuTest, FavouritesReachEveryWindow)
++{
++    fmtest::TemporaryDir directory;
++    ASSERT_TRUE(directory.isValid());
++    const std::string settings = directory.filePath("places.conf");
++    ASSERT_TRUE(fmtest::writeFile(settings, "[Sidebar]\nfavorites=\n"));
++    std::vector<std::string> urls;
++    for (const char* name : {"one", "two"}) {
++        std::filesystem::create_directory(directory.filePath(name));
++        urls.push_back(base::url::fromLocalFile(directory.filePath(name)));
++    }
++
++    fm::PlacesModel first(false, settings);
++    fm::PlacesModel second(false, settings);
++    fm::PlacesModel elsewhere(false, directory.filePath("other.conf"));
++    const int before = first.favoriteCount();
++    ASSERT_EQ(second.favoriteCount(), before);
++    const int others = elsewhere.favoriteCount();
++    int changes = 0;
++    int otherChanges = 0;
++    const base::Subscription changed = second.changed.connect([&] { ++changes; });
++    const base::Subscription otherChanged = elsewhere.changed.connect([&] { ++otherChanges; });
++
++    ASSERT_TRUE(first.addFavorites({urls[0]}, before));
++    ASSERT_TRUE(runUntil(s_app->loop(), [&] { return second.favoriteCount() == before + 1; }));
++    EXPECT_GE(changes, 1);
++    EXPECT_EQ(second.at(before).url, urls[0]);
++    // The trash still follows the favourites.
++    EXPECT_EQ(second.at(second.favoriteCount()).url, "trash:///");
++
++    ASSERT_TRUE(second.addFavorites({urls[1]}, second.favoriteCount()));
++    ASSERT_TRUE(runUntil(s_app->loop(), [&] { return first.favoriteCount() == before + 2; }));
++    first.removeFavorite(before);
++    ASSERT_TRUE(runUntil(s_app->loop(), [&] { return second.favoriteCount() == before + 1; }));
++    EXPECT_EQ(second.at(before).url, urls[1]);
++
++    fm::PlacesModel restored(false, settings);
++    ASSERT_EQ(restored.favoriteCount(), before + 1);
++    EXPECT_EQ(restored.at(before).url, urls[1]);
++
++    EXPECT_EQ(otherChanges, 0);
++    EXPECT_EQ(elsewhere.favoriteCount(), others);
++}
++
++TEST(MainMenuTest, GoPlacesAreFoldersOfTheirOwn)
++{
++    std::set<std::string> paths;
++    std::set<std::pair<char, bool>> keys;
++    for (const fm::GoPlace& place : fm::goPlaces()) {
++        EXPECT_FALSE(place.name.empty()) << place.path;
++        // A user folder that is turned off is the home folder, not listed twice.
++        EXPECT_TRUE(paths.insert(place.path).second) << place.path;
++        EXPECT_TRUE(keys.insert({place.key, place.option}).second) << place.key;
++    }
++    EXPECT_TRUE(paths.contains(fm::homePath()));
++    EXPECT_TRUE(paths.contains("/"));
++}
++
++TEST(MainMenuTest, DesktopHasTheMenusOfTheFinder)
++{
++    fmtest::TemporaryDir directory;
++    ASSERT_TRUE(directory.isValid());
++    const std::string file = directory.filePath("a.txt");
++    const std::string folder = directory.filePath("folder");
++    ASSERT_TRUE(fmtest::writeFile(file));
++    std::filesystem::create_directory(folder);
++
++    OwningHost host;
++    fm::DesktopWindow desktop(nullptr, host);
++    fm::FolderModel& model = desktop.model();
++    model.setUrl(base::url::fromLocalFile(directory.path()));
++    ASSERT_TRUE(listed(model, 2));
++
++    // File, Edit, View, Go and Window.
++    const std::vector<ui::MenuRole> roles {ui::MenuRole::None, ui::MenuRole::None, ui::MenuRole::None,
++                                           ui::MenuRole::None, ui::MenuRole::Windows};
++    const auto open = [&] {
++        // Made again when the language changes.
++        ui::Menu* menu = desktop.window()->mainMenu();
++        ASSERT_TRUE(menu);
++        for (size_t i = 0; i < roles.size(); ++i) {
++            ASSERT_TRUE(menu->submenu(i)) << i;
++            EXPECT_EQ(menu->submenu(i)->role(), roles[i]) << i;
++            if (menu->submenu(i)->onAboutToShow)
++                menu->submenu(i)->onAboutToShow();
++        }
++        EXPECT_FALSE(menu->submenu(roles.size()));
++    };
++    open();
++    // Without a selection the desktop does not offer itself.
++    EXPECT_FALSE(offers(model, "addToSidebar"));
++    ASSERT_TRUE(select(model, {folder}));
++    open();
++    EXPECT_TRUE(offers(model, "addToSidebar"));
++
++    // The rows follow the windows, which come and go under an open menu.
++    ASSERT_TRUE(host.openFolderWindow(startAt(directory.path()), nullptr));
++    open();
++    host.folderWindows().front()->close();
++    ASSERT_TRUE(runUntil(s_app->loop(), [&] { return host.folderWindows().empty(); }));
++    open();
++
++    ui::Application::instance()->languageChanged.emit();
++    fmtest::runFor(s_app->loop(), 50);
++    open();
++}
++
++TEST(MainMenuTest, TabMovesToAWindowOfItsOwn)
++{
++    fmtest::TemporaryDir directory;
++    ASSERT_TRUE(directory.isValid());
++    std::filesystem::create_directories(directory.filePath("a"));
++    std::filesystem::create_directories(directory.filePath("b"));
++
++    OwningHost host;
++    fm::FolderWindow* window = host.openFolderWindow(startAt(directory.filePath("a")), nullptr);
++    fmtest::runFor(s_app->loop(), 50);
++
++    // The only tab stays: the window is its own already.
++    window->moveTabToNewWindow(0);
++    EXPECT_EQ(host.folderWindows().size(), 1u);
++    EXPECT_EQ(window->tabCount(), 1);
++
++    window->openTab(base::url::fromLocalFile(directory.filePath("b")));
++    ASSERT_EQ(window->tabCount(), 2);
++    window->moveTabToNewWindow(1);
++    fmtest::runFor(s_app->loop(), 50);
++
++    const std::vector<fm::FolderWindow*> windows = host.folderWindows();
++    ASSERT_EQ(windows.size(), 2u);
++    EXPECT_EQ(tabPaths(*windows[0]), std::multiset<std::string> {directory.filePath("a")});
++    EXPECT_EQ(tabPaths(*windows[1]), std::multiset<std::string> {directory.filePath("b")});
++}
++
++TEST(MainMenuTest, WindowsMergeIntoOne)
++{
++    fmtest::TemporaryDir directory;
++    ASSERT_TRUE(directory.isValid());
++    std::vector<std::string> paths;
++    for (const char* name : {"a", "b", "c", "d"}) {
++        paths.push_back(directory.filePath(name));
++        std::filesystem::create_directories(paths.back());
++    }
++
++    OwningHost host;
++    host.openFolderWindow(startAt(paths[0]), nullptr);
++    fm::FolderWindow* target = host.openFolderWindow(startAt(paths[1]), nullptr);
++    fm::FolderWindow* third = host.openFolderWindow(startAt(paths[2]), nullptr);
++    third->openTab(base::url::fromLocalFile(paths[3]));
++    fmtest::runFor(s_app->loop(), 50);
++
++    target->mergeAllWindows();
++    ASSERT_TRUE(runUntil(s_app->loop(), [&] { return host.folderWindows().size() == 1; }));
++    fmtest::runFor(s_app->loop(), 50);
++    ASSERT_EQ(host.folderWindows().front(), target);
++    EXPECT_EQ(tabPaths(*target), std::multiset<std::string>(paths.begin(), paths.end()));
++
++    // Alone, there is nothing to merge.
++    target->mergeAllWindows();
++    fmtest::runFor(s_app->loop(), 50);
++    EXPECT_EQ(target->tabCount(), 4);
++}
++
++// The view takes C and H with Command itself; with Shift or Option they are the menus'.
++TEST(MainMenuTest, MenuKeysReachTheWindowUnderTheCommandConvention)
++{
++    base::dbus::Connection* bus = base::dbus::Connection::session(&s_app->loop());
++    ASSERT_NE(bus, nullptr);
++    Keyboard keyboard(bus);
++    fmtest::TemporaryDir directory;
++    ASSERT_TRUE(directory.isValid());
++    const std::string file = directory.filePath("a.txt");
++    ASSERT_TRUE(fmtest::writeFile(file));
++
++    OwningHost host;
++    fm::FolderWindow* window = host.openFolderWindow(startAt(directory.path()), nullptr);
++    fm::FolderModel& model = window->currentPage()->model();
++    ASSERT_TRUE(listed(model, 1));
++    window->window().grab();
++    window->currentPage()->focusView();
++    ASSERT_TRUE(select(model, {file}));
++
++    const ui::KeyEvent copyPath {.key = 'c', .modifiers = ui::ControlModifier | ui::AltModifier};
++    const ui::KeyEvent home {.key = 'h', .modifiers = ui::ControlModifier | ui::ShiftModifier};
++    ASSERT_TRUE(keyboard.set("control"));
++    EXPECT_FALSE(fm::isMenuShortcut(copyPath));
++    EXPECT_FALSE(fm::isMenuShortcut(home));
++
++    ASSERT_TRUE(keyboard.set("command"));
++    EXPECT_TRUE(fm::isMenuShortcut(copyPath));
++    EXPECT_TRUE(fm::isMenuShortcut(home));
++    EXPECT_FALSE(fm::isMenuShortcut(ui::KeyEvent {.key = 'c', .modifiers = ui::ControlModifier}));
++
++    ui::Clipboard::clear();
++    ui::TestInput::typeKey(window->window(), copyPath.key, copyPath.modifiers);
++    EXPECT_EQ(clipboardText(), file);
++    ui::Clipboard::clear();
++
++    const bool hidden = model.showHiddenFiles();
++    ui::TestInput::typeKey(window->window(), home.key, home.modifiers);
++    EXPECT_TRUE(runUntil(s_app->loop(), [&] {
++        const std::string url = window->currentPage()->currentUrl();
++        return fm::cleanPath(base::url::toLocalFile(url).value_or(url)) == fm::homePath();
++    }));
++    EXPECT_EQ(model.showHiddenFiles(), hidden);
++}
