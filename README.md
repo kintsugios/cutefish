@@ -151,9 +151,14 @@ of the path side by side, like the Finder. Left and Right move between them.
   (`columnWidth` in the file manager's settings). A double click fits the column to
   the names on screen, with Option each column to its own. The Finder does the same
   as far as reports tell; Apple documents none of it.
+- With one file selected, the last column shows its preview (`0106`): the thumbnail
+  or the icon, name, kind, size and dates, all from the listing and the thumbnail
+  cache. "Hide Preview" in the View menu, Command+Shift+P, turns it off. "Last
+  opened" is the file's access time, which most systems renew once a day at most
+  and other programs renew too.
 
 Its tests are `ColumnViewTest`, `ColumnBrowserTest`, `ColumnWidthTest`,
-`ColumnPathsTest` and `HeaderTest.DigitsChooseTheView` in `filemanager-tests`.
+`FilePreviewTest`, `ColumnPathsTest` and `HeaderTest.DigitsChooseTheView` in `filemanager-tests`.
 
 ## Windows of an application, Force Quit
 

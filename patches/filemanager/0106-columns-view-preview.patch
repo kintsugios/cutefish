@@ -1,0 +1,2071 @@
+Columns view: the selected file's preview as the last column
+
+- With one file selected, a last column shows its thumbnail or its icon, the
+  name, kind and size, and when it was created, changed and last opened. "Hide
+  Preview" in the View menu or Command+Shift+P turns it off, as in the Finder.
+- The picture is the one the other views use, asked for on a thread and dropped
+  when the selection moves on. All the rest is known from the listing.
+- It is asked for in the size it is shown in, and goes when the file is written
+  over with something that has none.
+- A double click on the preview opens the file, also when only its second press
+  lands there, and a right click shows the file's menu.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index e1dfc72..2c29956 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -147,6 +147,7 @@ add_library(fm-ui STATIC
+     src/views/listview.cpp
+     src/views/pathbar.cpp
+     src/views/previewclient.cpp
++    src/views/previewcolumn.cpp
+     src/views/renameeditor.cpp
+     src/views/sidebar.cpp
+     src/views/style.cpp
+diff --git a/po/ar.po b/po/ar.po
+index da3ac02..2ea4d57 100644
+--- a/po/ar.po
++++ b/po/ar.po
+@@ -1276,6 +1276,14 @@ msgstr "كأعمدة"
+ msgid "Sort By"
+ msgstr "ترتيب حسب"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "تحديث"
+@@ -1365,6 +1373,22 @@ msgstr "ابحث أو أدخل مسارًا"
+ msgid "Could not open preview: {error}"
+ msgstr "تعذر فتح المعاينة: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "اختر اسمًا غير . أو .."
+diff --git a/po/cs.po b/po/cs.po
+index fb094af..3cfaf1e 100644
+--- a/po/cs.po
++++ b/po/cs.po
+@@ -1233,6 +1233,14 @@ msgstr "jako sloupce"
+ msgid "Sort By"
+ msgstr "Řadit podle"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Obnovit"
+@@ -1322,6 +1330,22 @@ msgstr "Hledat nebo zadat cestu"
+ msgid "Could not open preview: {error}"
+ msgstr "Náhled nelze otevřít: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "Zvolte jiný název než . nebo .."
+diff --git a/po/cutefish-filemanager.pot b/po/cutefish-filemanager.pot
+index 8366f9f..2346fe6 100644
+--- a/po/cutefish-filemanager.pot
++++ b/po/cutefish-filemanager.pot
+@@ -1220,6 +1220,14 @@ msgstr ""
+ msgid "Sort By"
+ msgstr ""
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr ""
+@@ -1309,6 +1317,22 @@ msgstr ""
+ msgid "Could not open preview: {error}"
+ msgstr ""
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr ""
+diff --git a/po/de.po b/po/de.po
+index a24e7e7..c1a55ca 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1219,6 +1219,14 @@ msgstr "Als Spalten"
+ msgid "Sort By"
+ msgstr "Sortieren nach"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr "Vorschau einblenden"
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr "Vorschau ausblenden"
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Aktualisieren"
+@@ -1308,6 +1316,22 @@ msgstr "Suchen oder Pfad eingeben"
+ msgid "Could not open preview: {error}"
+ msgstr "Vorschau konnte nicht geöffnet werden: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr "Informationen"
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr "Erstellt"
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr "Geändert"
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr "Zuletzt geöffnet"
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "Wählen Sie einen anderen Namen als . oder .."
+diff --git a/po/es.po b/po/es.po
+index 3138ac6..8390295 100644
+--- a/po/es.po
++++ b/po/es.po
+@@ -1219,6 +1219,14 @@ msgstr "Como columnas"
+ msgid "Sort By"
+ msgstr "Ordenar por"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Actualizar"
+@@ -1308,6 +1316,22 @@ msgstr "Buscar o escribir una ruta"
+ msgid "Could not open preview: {error}"
+ msgstr "No se pudo abrir la vista previa: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "Elige un nombre que no sea . ni .."
+diff --git a/po/fi.po b/po/fi.po
+index 8be0ff2..5c7649e 100644
+--- a/po/fi.po
++++ b/po/fi.po
+@@ -1219,6 +1219,14 @@ msgstr "sarakkeina"
+ msgid "Sort By"
+ msgstr "Lajitteluperuste"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Päivitä"
+@@ -1308,6 +1316,22 @@ msgstr "Hae tai kirjoita polku"
+ msgid "Could not open preview: {error}"
+ msgstr "Esikatselua ei voitu avata: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "Valitse muu nimi kuin . tai .."
+diff --git a/po/fr.po b/po/fr.po
+index 2811827..78c5777 100644
+--- a/po/fr.po
++++ b/po/fr.po
+@@ -1219,6 +1219,14 @@ msgstr "Par colonnes"
+ msgid "Sort By"
+ msgstr "Trier par"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Actualiser"
+@@ -1308,6 +1316,22 @@ msgstr "Rechercher ou saisir un chemin"
+ msgid "Could not open preview: {error}"
+ msgstr "Impossible d'ouvrir l'aperçu : {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "Choisissez un nom autre que . ou .."
+diff --git a/po/hu.po b/po/hu.po
+index 04ab272..00fb858 100644
+--- a/po/hu.po
++++ b/po/hu.po
+@@ -1219,6 +1219,14 @@ msgstr "Oszlopokként"
+ msgid "Sort By"
+ msgstr "Rendezés"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Frissítés"
+@@ -1308,6 +1316,22 @@ msgstr "Keresés vagy útvonal megadása"
+ msgid "Could not open preview: {error}"
+ msgstr "Nem sikerült megnyitni az előnézetet: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "Válasszon a . és .. nevektől eltérő nevet."
+diff --git a/po/id.po b/po/id.po
+index 70e4f6e..da0047a 100644
+--- a/po/id.po
++++ b/po/id.po
+@@ -1205,6 +1205,14 @@ msgstr "sebagai Kolom"
+ msgid "Sort By"
+ msgstr "Urutkan Menurut"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Segarkan"
+@@ -1294,6 +1302,22 @@ msgstr "Cari atau Masukkan Jalur"
+ msgid "Could not open preview: {error}"
+ msgstr "Tidak dapat membuka pratinjau: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "Pilih nama selain . atau .."
+diff --git a/po/it.po b/po/it.po
+index 76e8551..a75fcfa 100644
+--- a/po/it.po
++++ b/po/it.po
+@@ -1219,6 +1219,14 @@ msgstr "come colonne"
+ msgid "Sort By"
+ msgstr "Ordina per"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Aggiorna"
+@@ -1308,6 +1316,22 @@ msgstr "Cerca o inserisci un percorso"
+ msgid "Could not open preview: {error}"
+ msgstr "Impossibile aprire l’anteprima: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "Scegli un nome diverso da . o .."
+diff --git a/po/ja.po b/po/ja.po
+index c261abf..b605f8a 100644
+--- a/po/ja.po
++++ b/po/ja.po
+@@ -1205,6 +1205,14 @@ msgstr "カラム表示"
+ msgid "Sort By"
+ msgstr "並べ替え"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "更新"
+@@ -1294,6 +1302,22 @@ msgstr "検索またはパスを入力"
+ msgid "Could not open preview: {error}"
+ msgstr "プレビューを開けませんでした: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "「.」または「..」以外の名前を選択してください"
+diff --git a/po/ko.po b/po/ko.po
+index 72fc89a..5ca96a7 100644
+--- a/po/ko.po
++++ b/po/ko.po
+@@ -1205,6 +1205,14 @@ msgstr "계층으로 보기"
+ msgid "Sort By"
+ msgstr "정렬 기준"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "새로 고침"
+@@ -1294,6 +1302,22 @@ msgstr "검색 또는 경로 입력"
+ msgid "Could not open preview: {error}"
+ msgstr "미리보기를 열 수 없습니다: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr ". 또는 .. 이외의 이름을 선택하십시오"
+diff --git a/po/ms.po b/po/ms.po
+index def86ff..e332591 100644
+--- a/po/ms.po
++++ b/po/ms.po
+@@ -1205,6 +1205,14 @@ msgstr "sebagai Lajur"
+ msgid "Sort By"
+ msgstr "Isih Mengikut"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Segar Semula"
+@@ -1294,6 +1302,22 @@ msgstr "Cari atau Masukkan Laluan"
+ msgid "Could not open preview: {error}"
+ msgstr "Tidak dapat membuka pratonton: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "Pilih nama selain . atau .."
+diff --git a/po/nl.po b/po/nl.po
+index dcd8c21..af967f2 100644
+--- a/po/nl.po
++++ b/po/nl.po
+@@ -1219,6 +1219,14 @@ msgstr "als kolommen"
+ msgid "Sort By"
+ msgstr "Sorteer op"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Vernieuwen"
+@@ -1308,6 +1316,22 @@ msgstr "Zoek of voer pad in"
+ msgid "Could not open preview: {error}"
+ msgstr "Kan voorvertoning niet openen: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "Kies een andere naam dan . of .."
+diff --git a/po/pl.po b/po/pl.po
+index f060779..d7b9f18 100644
+--- a/po/pl.po
++++ b/po/pl.po
+@@ -1233,6 +1233,14 @@ msgstr "Jako kolumny"
+ msgid "Sort By"
+ msgstr "Sortuj według"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Odśwież"
+@@ -1322,6 +1330,22 @@ msgstr "Szukaj lub wprowadź ścieżkę"
+ msgid "Could not open preview: {error}"
+ msgstr "Nie można otworzyć podglądu: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "Wybierz nazwę inną niż . lub .."
+diff --git a/po/pt_BR.po b/po/pt_BR.po
+index 27a6975..7d4bd32 100644
+--- a/po/pt_BR.po
++++ b/po/pt_BR.po
+@@ -1219,6 +1219,14 @@ msgstr "como colunas"
+ msgid "Sort By"
+ msgstr "Ordenar por"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Atualizar"
+@@ -1308,6 +1316,22 @@ msgstr "Pesquisar ou digitar caminho"
+ msgid "Could not open preview: {error}"
+ msgstr "Não foi possível abrir a pré-visualização: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "Escolha um nome diferente de . ou .."
+diff --git a/po/ru.po b/po/ru.po
+index 6bb3177..4476201 100644
+--- a/po/ru.po
++++ b/po/ru.po
+@@ -1233,6 +1233,14 @@ msgstr "Как столбцы"
+ msgid "Sort By"
+ msgstr "Сортировать по"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Обновить"
+@@ -1322,6 +1330,22 @@ msgstr "Поиск или путь"
+ msgid "Could not open preview: {error}"
+ msgstr "Не удалось открыть предпросмотр: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "Выберите имя, отличное от . и .."
+diff --git a/po/sv.po b/po/sv.po
+index 901cc5e..9513837 100644
+--- a/po/sv.po
++++ b/po/sv.po
+@@ -1220,6 +1220,14 @@ msgstr "som kolumner"
+ msgid "Sort By"
+ msgstr "Sortera efter"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Uppdatera"
+@@ -1309,6 +1317,22 @@ msgstr "Sök eller ange sökväg"
+ msgid "Could not open preview: {error}"
+ msgstr "Det gick inte att öppna förhandsvisningen: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "Välj ett annat namn än . eller .."
+diff --git a/po/tr.po b/po/tr.po
+index 176063a..d2116e8 100644
+--- a/po/tr.po
++++ b/po/tr.po
+@@ -1219,6 +1219,14 @@ msgstr "Sütun Olarak"
+ msgid "Sort By"
+ msgstr "Sıralama Ölçütü"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Yenile"
+@@ -1308,6 +1316,22 @@ msgstr "Ara veya Yol Gir"
+ msgid "Could not open preview: {error}"
+ msgstr "Önizleme açılamadı: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr ". veya .. dışında bir ad seçin"
+diff --git a/po/uk.po b/po/uk.po
+index da45e5a..0f46dff 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1233,6 +1233,14 @@ msgstr "Стовпцями"
+ msgid "Sort By"
+ msgstr "Сортувати за"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Оновити"
+@@ -1322,6 +1330,22 @@ msgstr "Шукайте або введіть шлях"
+ msgid "Could not open preview: {error}"
+ msgstr "Не вдалося відкрити попередній перегляд: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "Виберіть назву, відмінну від . або .."
+diff --git a/po/vi.po b/po/vi.po
+index 36cd4c4..a18831b 100644
+--- a/po/vi.po
++++ b/po/vi.po
+@@ -1205,6 +1205,14 @@ msgstr "Dạng cột"
+ msgid "Sort By"
+ msgstr "Sắp xếp theo"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "Làm mới"
+@@ -1294,6 +1302,22 @@ msgstr "Tìm hoặc nhập đường dẫn"
+ msgid "Could not open preview: {error}"
+ msgstr "Không thể mở bản xem trước: {error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "Hãy chọn tên khác với . hoặc .."
+diff --git a/po/zh_CN.po b/po/zh_CN.po
+index 9bbdb61..5a89be7 100644
+--- a/po/zh_CN.po
++++ b/po/zh_CN.po
+@@ -1205,6 +1205,14 @@ msgstr "分栏视图"
+ msgid "Sort By"
+ msgstr "排序方式"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "刷新"
+@@ -1294,6 +1302,22 @@ msgstr "搜索或输入路径"
+ msgid "Could not open preview: {error}"
+ msgstr "无法打开预览：{error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "请选择 . 或 .. 以外的名称"
+diff --git a/po/zh_HK.po b/po/zh_HK.po
+index a592b2a..fa299f0 100644
+--- a/po/zh_HK.po
++++ b/po/zh_HK.po
+@@ -1205,6 +1205,14 @@ msgstr "以直欄顯示"
+ msgid "Sort By"
+ msgstr "排序方式"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "重新整理"
+@@ -1294,6 +1302,22 @@ msgstr "搜尋或輸入路徑"
+ msgid "Could not open preview: {error}"
+ msgstr "無法開啟預覽：{error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "請選擇 . 或 .. 以外的名稱"
+diff --git a/po/zh_TW.po b/po/zh_TW.po
+index e3d0659..e9ad3ac 100644
+--- a/po/zh_TW.po
++++ b/po/zh_TW.po
+@@ -1205,6 +1205,14 @@ msgstr "以直欄顯示"
+ msgid "Sort By"
+ msgstr "排序方式"
+ 
++#: src/views/folderwindow.cpp
++msgid "Show Preview"
++msgstr ""
++
++#: src/views/folderwindow.cpp
++msgid "Hide Preview"
++msgstr ""
++
+ #: src/views/folderwindow.cpp
+ msgid "Refresh"
+ msgstr "重新整理"
+@@ -1294,6 +1302,22 @@ msgstr "搜尋或輸入路徑"
+ msgid "Could not open preview: {error}"
+ msgstr "無法開啟預覽：{error}"
+ 
++#: src/views/previewcolumn.cpp
++msgid "Information"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Created"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Modified"
++msgstr ""
++
++#: src/views/previewcolumn.cpp
++msgid "Last opened"
++msgstr ""
++
+ #: src/views/renameeditor.cpp
+ msgid "Choose a name other than . or .."
+ msgstr "請選擇 . 或 .. 以外的名稱"
+diff --git a/src/core/preferences.cpp b/src/core/preferences.cpp
+index d93fc09..cd56703 100644
+--- a/src/core/preferences.cpp
++++ b/src/core/preferences.cpp
+@@ -39,6 +39,7 @@ Preferences::Preferences(const std::string& path)
+     m_gridIconSize = s.doubleValue("gridIconSize", m_gridIconSize);
+     m_sidebarWidth = s.doubleValue("sidebarWidth", m_sidebarWidth);
+     m_showHiddenFiles = s.boolValue("showHiddenFiles", m_showHiddenFiles);
++    m_showPreview = s.boolValue("showPreview", m_showPreview);
+     // Type sorting used to be stored as 6, which is not a model column.
+     if (m_sortMode == 6)
+         m_sortMode = Type;
+@@ -68,6 +69,7 @@ void Preferences::save()
+     s.setValue("gridIconSize", m_gridIconSize);
+     s.setValue("sidebarWidth", m_sidebarWidth);
+     s.setValue("showHiddenFiles", m_showHiddenFiles);
++    s.setValue("showPreview", m_showPreview);
+     s.sync();
+     changed.emit();
+ }
+@@ -80,6 +82,14 @@ void Preferences::setShowHiddenFiles(bool show)
+     save();
+ }
+ 
++void Preferences::setShowPreview(bool show)
++{
++    if (m_showPreview == show)
++        return;
++    m_showPreview = show;
++    save();
++}
++
+ void Preferences::setViewMethod(int method)
+ {
+     if (m_viewMethod == method)
+diff --git a/src/core/preferences.h b/src/core/preferences.h
+index d5505db..aa2226f 100644
+--- a/src/core/preferences.h
++++ b/src/core/preferences.h
+@@ -75,6 +75,9 @@ public:
+     // In every folder, the desktop's included.
+     bool showHiddenFiles() const { return m_showHiddenFiles; }
+     void setShowHiddenFiles(bool show);
++    // The selected file's preview, as the last of the columns.
++    bool showPreview() const { return m_showPreview; }
++    void setShowPreview(bool show);
+ 
+     // [Network] recentServers, newest first, at most ten.
+     std::vector<std::string> recentServers() const;
+@@ -111,6 +114,7 @@ private:
+     double m_gridIconSize = 64;
+     double m_sidebarWidth = 190;
+     bool m_showHiddenFiles = false;
++    bool m_showPreview = true;
+ };
+ 
+ } // namespace fm
+diff --git a/src/views/columnbrowser.cpp b/src/views/columnbrowser.cpp
+index 5edeffc..ec5878b 100644
+--- a/src/views/columnbrowser.cpp
++++ b/src/views/columnbrowser.cpp
+@@ -7,6 +7,7 @@
+ #include "core/standardfolders.h"
+ #include "model/foldermodel.h"
+ #include "views/listview.h"
++#include "views/previewcolumn.h"
+ 
+ #include "base/event_loop.h"
+ #include "base/url.h"
+@@ -317,9 +318,14 @@ public:
+     {
+         const double viewport = m_browser->geometry().width;
+         const double resizing = m_browser->m_resize ? m_browser->m_resize->extent : 0;
+-        return {m_browser->m_alone ? viewport : std::max({viewport, m_browser->leftOf(count), resizing}), 0};
++        return {m_browser->m_alone ? viewport : std::max({viewport, end(), resizing}), 0};
+     }
+ 
++    // Where the last column ends; a preview takes all the room there is after it.
++    double end() const { return m_browser->leftOf(count) + (m_browser->m_preview ? PreviewColumn::minimumWidth : 0); }
++
++    // At the start of the preview, for the column before it.
++    ui::View* previewHandle = nullptr;
+     // Each column's place, the cover sharing the active one's.
+     std::vector<std::pair<Column*, int>> places;
+     int count = 1;
+@@ -331,6 +337,13 @@ protected:
+             const double width = m_browser->m_alone ? geometry().width : m_browser->widthAt(place);
+             column->setGeometry({m_browser->leftOf(place), 0, width, geometry().height});
+         }
++        previewHandle->setVisible(m_browser->m_preview != nullptr);
++        if (m_browser->m_preview) {
++            const double left = m_browser->leftOf(count);
++            const double top = m_browser->activeView()->headerHeight();
++            m_browser->m_preview->setGeometry({left, 0, std::max(0.0, geometry().width - left), geometry().height});
++            previewHandle->setGeometry({left, top, Handle::leading, std::max(0.0, geometry().height - top)});
++        }
+     }
+ 
+ private:
+@@ -352,6 +365,7 @@ ColumnBrowser::ColumnBrowser(FolderModelHost* host, FolderModel& model, const st
+     };
+     m_active = m_strip->addChild<Column>(model);
+     m_active->addHandles(this);
++    m_strip->previewHandle = m_strip->addChild<Handle>(this, m_active, 0);
+     m_active->view()->onPressing = [this](ui::PointerEvent& event, int row) {
+         return takesPress(m_active, event, row);
+     };
+@@ -366,7 +380,7 @@ ColumnBrowser::ColumnBrowser(FolderModelHost* host, FolderModel& model, const st
+             m_staleTimer.start();
+             return;
+         }
+-        discard(std::exchange(m_child, nullptr));
++        dropNext();
+         updateSlots();
+     };
+ 
+@@ -384,6 +398,15 @@ ColumnBrowser::ColumnBrowser(FolderModelHost* host, FolderModel& model, const st
+     }));
+     m_subscriptions.push_back(model.searchChanged.connect([this] { rebuild(); }));
+     m_subscriptions.push_back(model.selectionChanged.connect([this] { m_childTimer.start(); }));
++    // The previewed file was written to, or its preview turned on or off.
++    m_subscriptions.push_back(model.rowsChanged.connect([this](const ContentsChange&) {
++        if (m_preview && !m_childTimer.isActive())
++            m_childTimer.start();
++    }));
++    m_subscriptions.push_back(Preferences::instance().changed.connect([this] {
++        if (Preferences::instance().showPreview() == (m_preview == nullptr))
++            m_childTimer.start();
++    }));
+     m_subscriptions.push_back(model.listingCompleted.connect([this] { listed(); }));
+     m_subscriptions.push_back(model.statusChanged.connect([this] {
+         if (m_model.status() == FolderModel::Status::Canceled)
+@@ -418,6 +441,14 @@ void ColumnBrowser::setInsets(double top, double bottom)
+     m_bottomInset = bottom;
+     for (const auto& [column, place] : m_strip->places)
+         column->setInsets(top, bottom);
++    if (m_preview)
++        m_preview->setInsets(top, bottom);
++}
++
++void ColumnBrowser::retranslate()
++{
++    if (const int row = previewRow(); m_preview && row >= 0)
++        showPreview(row);
+ }
+ 
+ std::vector<std::string> ColumnBrowser::columnPaths(const std::string& path, const std::string& start)
+@@ -533,17 +564,20 @@ void ColumnBrowser::openWhenListed(const std::string& url)
+ }
+ 
+ // The window counts presses by time and place alone. One on a divider and one on
+-// what is beside it are no double click; the URL is empty for a divider.
+-// Nor is one on what takes its presses without a word, such as a scroll bar.
+-int ColumnBrowser::countClicks(int clickCount, const std::string& url)
++// what is beside it are no double click; the URL is empty for a divider. Nor are
++// one on the preview and one on a row, while a click on a row may bring the
++// preview under the pointer. Nor is one on what takes its presses without a word,
++// such as a scroll bar.
++int ColumnBrowser::countClicks(int clickCount, const std::string& url, bool onPreview)
+ {
+     const bool unheard = presses != m_lastPress + 1;
+     m_lastPress = presses;
+     if (clickCount < 2)
+         m_otherClicks = 0;
+-    else if (unheard || url.empty() != m_pressedUrl.empty())
++    else if (unheard || url.empty() != m_pressedUrl.empty() || (m_pressedPreview && !onPreview))
+         m_otherClicks = clickCount - 1;
+     m_pressedUrl = url;
++    m_pressedPreview = onPreview;
+     return clickCount - m_otherClicks;
+ }
+ 
+@@ -572,6 +606,7 @@ void ColumnBrowser::rebuild()
+     std::vector<Column*> old = std::exchange(m_ancestors, {});
+     stopProbe();
+     m_staleTimer.stop();
++    dropPreview();
+     for (Column* column : {std::exchange(m_child, nullptr), std::exchange(m_cover, nullptr)}) {
+         if (column)
+             old.push_back(column);
+@@ -667,7 +702,7 @@ void ColumnBrowser::updateSlots()
+         m_strip->places.emplace_back(m_child, place++);
+     m_strip->count = place;
+     for (const auto& [column, at] : m_strip->places)
+-        column->setNeighbours(at > 0, at + 1 < place);
++        column->setNeighbours(at > 0, at + 1 < place || m_preview);
+     endResize();
+     // A width goes with its folder's column. On the way out of a folder that is
+     // still the one shown, and its column comes back.
+@@ -797,7 +832,13 @@ void ColumnBrowser::updateChild()
+     }
+     const std::string path = m_alone ? std::string() : selectedFolder();
+     setShown(path.empty() ? m_model.url() : path);
+-    if (path == (m_child ? m_child->path() : std::string())) {
++    if (const int row = previewRow(); row >= 0) {
++        stopProbe();
++        m_staleTimer.stop();
++        showPreview(row);
++        return;
++    }
++    if (!m_preview && path == (m_child ? m_child->path() : std::string())) {
+         stopProbe();
+         m_staleTimer.stop();
+         return;
+@@ -805,11 +846,11 @@ void ColumnBrowser::updateChild()
+     if (path.empty()) {
+         stopProbe();
+         m_staleTimer.stop();
+-        discard(std::exchange(m_child, nullptr));
++        dropNext();
+         updateSlots();
+         return;
+     }
+-    if (m_child && !m_staleTimer.isActive())
++    if ((m_child || m_preview) && !m_staleTimer.isActive())
+         m_staleTimer.start();
+     if (m_probed == path)
+         return;
+@@ -823,6 +864,53 @@ void ColumnBrowser::updateChild()
+     });
+ }
+ 
++int ColumnBrowser::previewRow() const
++{
++    if (m_alone || !Preferences::instance().showPreview() || m_model.selectionCount() != 1)
++        return -1;
++    const auto rows = m_model.selectedRows();
++    const FileItemPtr item = rows.empty() ? nullptr : m_model.item(rows.front());
++    return item && !item->isDir ? rows.front() : -1;
++}
++
++void ColumnBrowser::showPreview(int row)
++{
++    if (!m_preview) {
++        dropNext();
++        m_preview = m_strip->addChild<PreviewColumn>();
++        m_strip->raiseChild(m_strip->previewHandle);
++        m_preview->setInsets(m_topInset, m_bottomInset);
++        // The second press opens the file the first one was on, here or in its row.
++        m_preview->onPress = [this](int clickCount) {
++            const FileItemPtr item = m_preview->item();
++            const std::string before = m_pressedUrl;
++            if (countClicks(clickCount, item->url, true) == 2 && item->url == before)
++                openWhenListed(item->url);
++        };
++        m_preview->onContextMenu = [this](ui::PointF position) {
++            m_model.prepareContextMenu();
++            if (onContextMenu)
++                onContextMenu(position);
++        };
++        updateSlots();
++    }
++    m_preview->setItem(m_model.item(row), m_model.fileTypeText(row), m_model.showsThumbnail(row));
++}
++
++void ColumnBrowser::dropPreview()
++{
++    if (!m_preview)
++        return;
++    std::shared_ptr<View> gone = m_strip->takeChild(std::exchange(m_preview, nullptr));
++    base::EventLoop::current()->post([gone] {});
++}
++
++void ColumnBrowser::dropNext()
++{
++    dropPreview();
++    discard(std::exchange(m_child, nullptr));
++}
++
+ void ColumnBrowser::stopProbe()
+ {
+     m_probe = {};
+@@ -839,7 +927,7 @@ void ColumnBrowser::showChild(const std::string& path)
+         return;
+     }
+     m_staleTimer.stop();
+-    discard(std::exchange(m_child, nullptr));
++    dropNext();
+     m_child = makeColumn(path);
+     updateSlots();
+ }
+@@ -915,7 +1003,7 @@ void ColumnBrowser::layout()
+         return;
+     m_reveal = false;
+     // The last column comes into view, as far as the active one stays in it.
+-    const double end = leftOf(m_strip->count) - geometry().width;
++    const double end = m_strip->end() - geometry().width;
+     const double x = std::min(std::max(scrollPosition().x, end), active);
+     if (x != scrollPosition().x)
+         setScrollPosition({x, 0});
+diff --git a/src/views/columnbrowser.h b/src/views/columnbrowser.h
+index bd09e1b..5fb0934 100644
+--- a/src/views/columnbrowser.h
++++ b/src/views/columnbrowser.h
+@@ -24,6 +24,7 @@ namespace fm {
+ class FolderListView;
+ class FolderModel;
+ class FolderModelHost;
++class PreviewColumn;
+ 
+ // The columns view: the page's folder in the active column, the folders it is
+ // in to its left, and the selected folder's contents to its right. The active
+@@ -44,6 +45,7 @@ public:
+     // The active column's view.
+     FolderListView* activeView() const;
+     void setInsets(double top, double bottom);
++    void retranslate();
+ 
+     // The innermost folder on show: the selected one whose contents the last
+     // column has, else the page's own.
+@@ -98,6 +100,12 @@ private:
+ 
+     std::string selectedFolder() const;
+     void updateChild();
++    // The row of the one selected file, when its preview is wanted; else -1.
++    int previewRow() const;
++    void showPreview(int row);
++    void dropPreview();
++    // Of the child and the preview, the one there is.
++    void dropNext();
+     void stopProbe();
+     void showChild(const std::string& path);
+     bool isHeld();
+@@ -106,7 +114,7 @@ private:
+     void followMounts();
+     void listed();
+     bool takesPress(Column* column, ui::PointerEvent& event, int row);
+-    int countClicks(int clickCount, const std::string& url);
++    int countClicks(int clickCount, const std::string& url, bool onPreview = false);
+     void openWhenListed(const std::string& url);
+     void updateSlots();
+     void setShown(const std::string& path);
+@@ -121,6 +129,8 @@ private:
+     Column* m_active;
+     std::vector<Column*> m_ancestors;
+     Column* m_child = nullptr;
++    // In place of the child with a file selected.
++    PreviewColumn* m_preview = nullptr;
+     // The column that showed the page's folder until now, over the active one
+     // while that lists it.
+     Column* m_cover = nullptr;
+@@ -163,6 +173,7 @@ private:
+     std::string m_pendingOpen;
+     // What the last press was on, for telling a double click.
+     std::string m_pressedUrl;
++    bool m_pressedPreview = false;
+     // Presses of the window's count that were on something else.
+     int m_otherClicks = 0;
+     // The last press that was heard of.
+diff --git a/src/views/folderpage.cpp b/src/views/folderpage.cpp
+index 9a4e65f..18c2f15 100644
+--- a/src/views/folderpage.cpp
++++ b/src/views/folderpage.cpp
+@@ -245,6 +245,8 @@ void FolderPage::retranslate()
+     m_model->retranslate();
+     if (m_view)
+         m_view->retranslate();
++    if (m_columns)
++        m_columns->retranslate();
+     m_pathStrip->update();
+     requestLayout();
+ }
+diff --git a/src/views/folderwindow.cpp b/src/views/folderwindow.cpp
+index 00369dd..15b943a 100644
+--- a/src/views/folderwindow.cpp
++++ b/src/views/folderwindow.cpp
+@@ -753,6 +753,10 @@ void FolderWindow::addShortcuts()
+     window.addShortcut(ui::ControlModifier, '1', [this] { chooseView(Preferences::Grid); });
+     window.addShortcut(ui::ControlModifier, '2', [this] { chooseView(Preferences::List); });
+     window.addShortcut(ui::ControlModifier, '3', [this] { chooseView(Preferences::Columns); });
++    window.addShortcut(ui::ControlModifier | ui::ShiftModifier, 'p', [this] {
++        if (showsColumns())
++            Preferences::instance().setShowPreview(!Preferences::instance().showPreview());
++    });
+     // A disk image's window has no tabs and no search field.
+     if (m_kind == Kind::DiskImage)
+         return;
+@@ -784,6 +788,12 @@ void FolderWindow::chooseView(int method)
+     preferences.setViewMethod(method);
+ }
+ 
++bool FolderWindow::showsColumns() const
++{
++    const FolderPage* page = currentPage();
++    return page && !page->model().isTrash() && Preferences::instance().viewMethod() == Preferences::Columns;
++}
++
+ static bool onVolume(const std::string& path, const std::string& root)
+ {
+     return path == root || path.starts_with(root + '/');
+@@ -1349,10 +1359,14 @@ void FolderWindow::buildMainMenu()
+     ui::Menu* sort = view->addSubmenu(tr("Sort By"));
+     view->addSeparator();
+     const size_t hidden = addAction(view, "showHidden");
++    const size_t preview = view->addItem(tr("Show Preview"), [] {
++        Preferences::instance().setShowPreview(!Preferences::instance().showPreview());
++    });
++    view->setItemKeyEquivalent(preview, "p", control | shift);
+     view->addSeparator();
+     const size_t refresh = view->addItem(tr("Refresh"), onPage([](FolderPage& page) { page.model().refresh(); }));
+     view->setItemKeyEquivalent(refresh, "F5", 0);
+-    view->onAboutToShow = [this, prepare, view, icons, list, columns, hidden] {
++    view->onAboutToShow = [this, prepare, view, icons, list, columns, hidden, preview] {
+         prepare();
+         const Preferences& preferences = Preferences::instance();
+         view->setItemChecked(icons, preferences.viewMethod() == Preferences::Grid);
+@@ -1362,6 +1376,8 @@ void FolderWindow::buildMainMenu()
+         view->setItemChecked(list, preferences.viewMethod() == Preferences::List || (trash && inColumns));
+         view->setItemChecked(columns, inColumns);
+         view->setItemVisible(columns, !trash);
++        view->setItemText(preview, preferences.showPreview() ? tr("Hide Preview") : tr("Show Preview"));
++        view->setItemEnabled(preview, showsColumns());
+         if (ui::commandKeys())
+             view->setItemKeyEquivalent(hidden, ".", ui::ControlModifier | ui::ShiftModifier);
+         else
+diff --git a/src/views/folderwindow.h b/src/views/folderwindow.h
+index 57439b8..5f02b0e 100644
+--- a/src/views/folderwindow.h
++++ b/src/views/folderwindow.h
+@@ -133,6 +133,7 @@ private:
+     void addShortcuts();
+     // The View menu's and the keys' choice of a Preferences::ViewMethod.
+     void chooseView(int method);
++    bool showsColumns() const;
+ 
+     FileManagerHost* m_host;
+     const Kind m_kind;
+diff --git a/src/views/previewcolumn.cpp b/src/views/previewcolumn.cpp
+new file mode 100644
+index 0000000..256bd59
+--- /dev/null
++++ b/src/views/previewcolumn.cpp
+@@ -0,0 +1,232 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "views/previewcolumn.h"
++#include "core/dates.h"
++#include "core/thumbnails.h"
++
++#include "base/i18n.h"
++#include "ui/color_provider.h"
++#include "ui/icon.h"
++#include "ui/image_view.h"
++#include "ui/label.h"
++#include "ui/painter.h"
++#include "ui/theme.h"
++#include "ui/window.h"
++
++#include <algorithm>
++#include <cmath>
++#include <iterator>
++#include <utility>
++
++using cutefish::i18n::tr;
++
++namespace fm {
++
++static constexpr double kMargin = 16;
++static constexpr double kRowHeight = 24;
++static constexpr double kMaximumIcon = 256;
++static constexpr double kMinimumPicture = 48;
++// What the thumbnail cache has a picture in, by its longer side.
++static constexpr int kPictureSizes[] = {128, 256, 512, 1024};
++
++PreviewColumn::PreviewColumn()
++{
++    setName("previewColumn");
++    setClipsChildren(true);
++    m_icon = addChild<ui::ThemeIcon>();
++    m_picture = addChild<ui::ImageView>();
++    m_picture->setVisible(false);
++    m_name = addChild<ui::Label>();
++    m_name->setName("previewName");
++    m_name->setWeight(600);
++    m_name->setWrap(true);
++    m_name->setMaximumLineCount(3);
++    m_details = addChild<ui::Label>();
++    m_details->setName("previewDetails");
++    m_details->setOpacity(0.6);
++    m_heading = addChild<ui::Label>();
++    m_heading->setWeight(600);
++    for (Row& row : m_rows) {
++        row.title = addChild<ui::Label>();
++        row.title->setOpacity(0.6);
++        row.value = addChild<ui::Label>();
++        row.value->setName("previewDate");
++        row.value->setTextAlignment(ui::Label::TextAlignment::Right);
++    }
++}
++
++void PreviewColumn::setItem(const FileItemPtr& item, const std::string& kind, bool thumbnail)
++{
++    const bool sameFile = m_item && m_item->path == item->path && thumbnail == m_thumbnail;
++    // Written to, its picture stays until the new one is there.
++    if (!sameFile || item->modified != m_item->modified) {
++        m_loading.reset();
++        m_requested = 0;
++    }
++    if (!sameFile) {
++        m_pictureSize = {};
++        m_picture->setVisible(false);
++    }
++    m_item = item;
++    m_thumbnail = thumbnail;
++
++    const bool known = !item->iconName.empty() && !ui::themeIconPath(item->iconName, int(kMaximumIcon)).empty();
++    m_icon->setIconName(known ? item->iconName : "unknown");
++    m_name->setText(item->text());
++    // What an application's folder itself takes says nothing about its size.
++    m_details->setText(item->isBundle ? kind : kind + " – " + formatSize(item->size));
++    m_heading->setText(tr("Information"));
++    const std::pair<std::string, int64_t> times[] = {
++        {tr("Created"), item->created},
++        {tr("Modified"), item->modified},
++        {tr("Last opened"), item->accessed},
++    };
++    for (size_t i = 0; i < m_rows.size(); ++i) {
++        m_rows[i].shown = times[i].second > 0;
++        m_rows[i].title->setText(times[i].first);
++        m_rows[i].value->setText(dates::columnTime(times[i].second));
++        m_rows[i].title->setVisible(m_rows[i].shown);
++        m_rows[i].value->setVisible(m_rows[i].shown);
++    }
++    requestLayout();
++    requestPaint();
++}
++
++void PreviewColumn::setInsets(double top, double bottom)
++{
++    m_topInset = top;
++    m_bottomInset = bottom;
++    requestLayout();
++}
++
++bool PreviewColumn::showsPicture() const
++{
++    return m_picture->isVisible();
++}
++
++bool PreviewColumn::canGrow() const
++{
++    // One that fills its size was made smaller for it.
++    return m_pictureRequest < std::end(kPictureSizes)[-1]
++        && std::max(m_pictureSize.width, m_pictureSize.height) >= m_pictureRequest;
++}
++
++// On a worker, from the disk cache or made for it, never at once.
++void PreviewColumn::loadPicture(ui::SizeF area)
++{
++    if (!m_thumbnail || !m_item)
++        return;
++    // By the size it is shown in. That takes its shape, which only the picture
++    // has: a square until then.
++    double shown = std::min(area.width, area.height);
++    if (m_pictureSize.width > 0 && m_pictureModified == m_item->modified) {
++        if (!canGrow())
++            return;
++        shown = std::max(m_pictureSize.width, m_pictureSize.height)
++            * std::min(area.width / m_pictureSize.width, area.height / m_pictureSize.height);
++    }
++    const double wanted = shown * (window() ? window()->scale() : 1);
++    int size = 0;
++    for (const int each : kPictureSizes) {
++        size = each;
++        if (wanted <= each)
++            break;
++    }
++    if (size <= m_requested)
++        return;
++    m_requested = size;
++    m_loading = thumbnails::load(m_item->path, m_item->modified, size, size,
++                                 [this, size, modified = m_item->modified](const ui::Bitmap& loaded) {
++        if (loaded.isNull()) {
++            // The one of what the file was before says nothing about it now.
++            if (m_pictureModified != modified) {
++                m_pictureSize = {};
++                requestLayout();
++                requestPaint();
++            }
++            return;
++        }
++        const ui::Bitmap image = loaded.converted(ui::Bitmap::Format::Argb32Premultiplied);
++        m_picture->setPixels(image.width(), image.height(), reinterpret_cast<const uint32_t*>(image.bits()),
++                             image.stride(), true, 1);
++        m_pictureSize = {double(image.width()), double(image.height())};
++        m_pictureRequest = size;
++        m_pictureModified = modified;
++        requestLayout();
++        requestPaint();
++    });
++}
++
++void PreviewColumn::layout()
++{
++    if (!m_item)
++        return;
++    const double width = std::max(0.0, geometry().width - 2 * kMargin);
++    double y = geometry().height - m_bottomInset - kMargin;
++    // From the bottom: the picture has what is left.
++    for (auto row = m_rows.rbegin(); row != m_rows.rend(); ++row) {
++        if (!row->shown)
++            continue;
++        y -= kRowHeight;
++        row->top = y;
++        const ui::SizeF title = row->title->sizeHint();
++        const double text = y + std::round((kRowHeight - title.height) / 2);
++        const double titleWidth = std::min(width, std::ceil(title.width));
++        row->title->setGeometry({kMargin, text, titleWidth, title.height});
++        const double left = titleWidth + 8;
++        row->value->setGeometry({kMargin + left, text, std::max(0.0, width - left), row->value->sizeHint().height});
++    }
++    const auto place = [&](ui::Label* label, double height, double gap) {
++        y -= height;
++        label->setGeometry({kMargin, y, width, height});
++        y -= gap;
++    };
++    y -= 4;
++    place(m_heading, m_heading->sizeHint().height, 12);
++    place(m_details, m_details->sizeHint().height, 2);
++    place(m_name, m_name->heightForWidth(width), kMargin);
++
++    const double top = m_topInset + kMargin;
++    const ui::SizeF area {width, std::max(kMinimumPicture, y - top)};
++    loadPicture(area);
++    const bool pictured = m_pictureSize.width > 0;
++    m_picture->setVisible(pictured);
++    m_icon->setVisible(!pictured);
++    // Small ones are not blown up, but one whose bigger one is on its way is.
++    double fit = pictured ? std::min(area.width / m_pictureSize.width, area.height / m_pictureSize.height) : 1;
++    if (!canGrow())
++        fit = std::min(fit, 1.0);
++    const double side = std::floor(std::min({kMaximumIcon, area.width, area.height}));
++    const ui::SizeF size = pictured ? ui::SizeF {m_pictureSize.width * fit, m_pictureSize.height * fit}
++                                    : ui::SizeF {side, side};
++    const ui::RectF box {std::round(kMargin + (area.width - size.width) / 2), std::round(top + (area.height - size.height) / 2),
++                         size.width, size.height};
++    if (pictured) {
++        m_picture->setCornerRadius(4);
++        m_picture->setGeometry(box);
++    } else {
++        m_icon->setSize(side);
++        m_icon->setGeometry(box);
++    }
++}
++
++void PreviewColumn::paint(ui::Painter& painter)
++{
++    painter.fillRect(localRect(), ui::Theme::current().secondBackground);
++    for (const Row& row : m_rows) {
++        if (row.shown)
++            painter.fillRect({kMargin, row.top, std::max(0.0, geometry().width - 2 * kMargin), 1},
++                             ui::color(ui::ColorId::HeaderSeparator));
++    }
++}
++
++void PreviewColumn::pointerPress(const ui::PointerEvent& event)
++{
++    if (event.button == ui::MouseButton::Left && onPress && m_item)
++        onPress(event.clickCount);
++    else if (event.button == ui::MouseButton::Right && onContextMenu)
++        onContextMenu(mapToWindow(event.position));
++}
++
++} // namespace fm
+diff --git a/src/views/previewcolumn.h b/src/views/previewcolumn.h
+new file mode 100644
+index 0000000..272113a
+--- /dev/null
++++ b/src/views/previewcolumn.h
+@@ -0,0 +1,84 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "core/fileitem.h"
++
++#include "base/signal.h"
++#include "ui/view.h"
++
++#include <array>
++#include <functional>
++#include <string>
++
++namespace cutefish::ui {
++class ImageView;
++class Label;
++class ThemeIcon;
++} // namespace cutefish::ui
++
++namespace fm {
++
++// The last column with one file selected: its thumbnail or icon, and what the
++// listing knows about it. Nothing is read or decoded for it here.
++class PreviewColumn : public ui::View
++{
++public:
++    static constexpr double minimumWidth = 260;
++
++    PreviewColumn();
++
++    // The kind as the list's column has it; thumbnail when the file has one.
++    void setItem(const FileItemPtr& item, const std::string& kind, bool thumbnail);
++    void setInsets(double top, double bottom);
++    bool showsPicture() const;
++
++    const FileItemPtr& item() const { return m_item; }
++
++    // A press of the left button, with the window's count of them.
++    std::function<void(int clickCount)> onPress;
++    std::function<void(ui::PointF windowPosition)> onContextMenu;
++
++    bool acceptsPointer() const override { return true; }
++
++protected:
++    void layout() override;
++    void paint(ui::Painter& painter) override;
++    void pointerPress(const ui::PointerEvent& event) override;
++
++private:
++    void loadPicture(ui::SizeF area);
++    // Whether the file's picture is bigger than the one that is there.
++    bool canGrow() const;
++
++    FileItemPtr m_item;
++    bool m_thumbnail = false;
++    double m_topInset = 0;
++    double m_bottomInset = 0;
++    // The size asked for, and the request under way. Dropped with it, one that
++    // has not started never does.
++    int m_requested = 0;
++    base::Subscription m_loading;
++    // The picture that is there, the size it was asked for in, and the file's
++    // modification time then.
++    ui::SizeF m_pictureSize;
++    int m_pictureRequest = 0;
++    int64_t m_pictureModified = 0;
++
++    ui::ThemeIcon* m_icon;
++    ui::ImageView* m_picture;
++    ui::Label* m_name;
++    ui::Label* m_details;
++    ui::Label* m_heading;
++    struct Row
++    {
++        ui::Label* title;
++        ui::Label* value;
++        bool shown = false;
++        double top = 0;
++    };
++    std::array<Row, 3> m_rows;
++};
++
++} // namespace fm
+diff --git a/tests/capture.cpp b/tests/capture.cpp
+index 39a3764..ceb99e2 100644
+--- a/tests/capture.cpp
++++ b/tests/capture.cpp
+@@ -152,6 +152,11 @@ int main(int argc, char** argv)
+     // A headless window lays out only when grabbed; what it asks for then
+     // (thumbnails, folder sizes) arrives from workers.
+     window.window().grab();
++    // The next column or the preview comes only then, and asks for its own.
++    base::Timer next;
++    next.setSingleShot(true);
++    next.onTimeout = [&] { window.window().grab(); };
++    next.start(400ms);
+     base::Timer settle;
+     settle.setSingleShot(true);
+     settle.onTimeout = [&] { app.quit(); };
+diff --git a/tests/columnview_test.cpp b/tests/columnview_test.cpp
+index 227ecf9..a188a4a 100644
+--- a/tests/columnview_test.cpp
++++ b/tests/columnview_test.cpp
+@@ -6,11 +6,13 @@
+ #include "core/preferences.h"
+ #include "core/previewkeys.h"
+ #include "core/standardfolders.h"
++#include "core/thumbnails.h"
+ #include "model/foldermodel.h"
+ #include "views/columnbrowser.h"
+ #include "views/folderpage.h"
+ #include "views/listview.h"
+ #include "views/previewclient.h"
++#include "views/previewcolumn.h"
+ 
+ #include "base/dbus.h"
+ #include "base/process.h"
+@@ -19,6 +21,7 @@
+ #include "ui/clipboard.h"
+ #include "ui/drag.h"
+ #include "ui/keys.h"
++#include "ui/label.h"
+ #include "ui/test_input.h"
+ #include "ui/window.h"
+ 
+@@ -1821,3 +1824,220 @@ TEST_F(ColumnBrowserTest, AnotherViewTakesTheNameBeingTyped)
+     EXPECT_TRUE(until([this] { return std::filesystem::exists(m_top + "/renamed.txt"); }));
+     EXPECT_FALSE(std::filesystem::exists(m_top + "/file.txt"));
+ }
++
++namespace {
++
++class FilePreviewTest : public ColumnBrowserTest
++{
++protected:
++    void TearDown() override
++    {
++        ColumnBrowserTest::TearDown();
++        fm::Preferences::instance().setShowPreview(true);
++    }
++
++    fm::PreviewColumn* preview()
++    {
++        const auto found = named(m_page, "previewColumn");
++        return found.empty() ? nullptr : static_cast<fm::PreviewColumn*>(found.front());
++    }
++
++    std::string text(const std::string& name)
++    {
++        const auto found = named(preview(), name);
++        return found.empty() ? std::string() : static_cast<ui::Label*>(found.front())->text();
++    }
++};
++
++} // namespace
++
++TEST_F(FilePreviewTest, FollowsTheSelectedFile)
++{
++    const std::string file = m_top + "/file.txt";
++    EXPECT_EQ(preview(), nullptr);
++    selectInTop("file.txt");
++    ASSERT_TRUE(until([this] { return preview() != nullptr; }));
++    m_window.grab();
++    // After the last column, over the rest of the window.
++    const double left = preview()->mapToWindow({}).x;
++    EXPECT_EQ(left, column(m_top)->mapToWindow({}).x + fm::ColumnBrowser::columnWidth);
++    EXPECT_EQ(left + preview()->geometry().width, 2000);
++    EXPECT_EQ(text("previewName"), "file.txt");
++    EXPECT_TRUE(text("previewDetails").ends_with(" – " + fm::formatSize(5))) << text("previewDetails");
++    EXPECT_FALSE(preview()->showsPicture());
++    int dates = 0;
++    for (ui::View* date : named(preview(), "previewDate"))
++        dates += date->isVisible() && !static_cast<ui::Label*>(date)->text().empty();
++    EXPECT_GE(dates, 2);
++
++    // Written to, it says so.
++    ASSERT_TRUE(fmtest::writeFile(file, std::string(3000, 'x')));
++    EXPECT_TRUE(until([this] { return text("previewDetails").ends_with(fm::formatSize(3000)); }));
++
++    // The same column for the next file, none for a folder or two files.
++    fm::PreviewColumn* const shown = preview();
++    selectInTop("n10");
++    EXPECT_TRUE(until([this] { return text("previewName") == "n10"; }));
++    EXPECT_EQ(preview(), shown);
++    selectInTop("beta");
++    EXPECT_TRUE(until([this] { return column(m_top + "/beta") && !preview(); }));
++    selectInTop("n10");
++    EXPECT_TRUE(until([this] { return preview() && !column(m_top + "/beta"); }));
++    m_page->model().selectUrlsWhenListed({m_top + "/n10", m_top + "/n11"});
++    EXPECT_TRUE(until([this] { return !preview(); }));
++}
++
++TEST_F(FilePreviewTest, CanBeTurnedOff)
++{
++    fm::Preferences::instance().setShowPreview(false);
++    selectInTop("file.txt");
++    fmtest::runFor(s_app->loop(), 300);
++    EXPECT_EQ(preview(), nullptr);
++    fm::Preferences::instance().setShowPreview(true);
++    EXPECT_TRUE(until([this] { return preview() != nullptr; }));
++    fm::Preferences::instance().setShowPreview(false);
++    EXPECT_TRUE(until([this] { return preview() == nullptr; }));
++}
++
++TEST_F(FilePreviewTest, ShowsTheThumbnail)
++{
++    if (!fm::thumbnails::canThumbnail("image/png"))
++        GTEST_SKIP() << "no thumbnails here";
++    ui::Bitmap red(300, 200, ui::Bitmap::Format::Argb32Premultiplied);
++    red.fill(0xffff0000);
++    ASSERT_TRUE(red.savePng(m_top + "/a picture.png"));
++    selectInTop("alpha");
++    ASSERT_TRUE(until([this] { return m_page->model().rowForUrl(base::url::fromLocalFile(m_top + "/a picture.png")) >= 0; }));
++    selectInTop("a picture.png");
++    EXPECT_TRUE(until([this] { return preview() && preview()->showsPicture(); }));
++    const ui::Image frame = m_window.grab();
++    const int left = int(preview()->mapToWindow({}).x);
++    int painted = 0;
++    for (int x = left; x < frame.width(); ++x)
++        painted += frame.pixel(x, 100) == ui::Color::rgb(0xff0000);
++    EXPECT_GT(painted, 50);
++    // Not the last one's for a file without any.
++    selectInTop("n10");
++    EXPECT_TRUE(until([this] { return text("previewName") == "n10" && !preview()->showsPicture(); }));
++}
++
++TEST_F(FilePreviewTest, DividerResizesTheColumnBeforeIt)
++{
++    selectInTop("file.txt");
++    ASSERT_TRUE(until([this] { return preview() != nullptr; }));
++    m_window.grab();
++    const ui::PointF start = preview()->mapToWindow({3, 200});
++    ui::TestInput::movePointer(m_window, start);
++    ui::TestInput::press(m_window, start);
++    ui::TestInput::movePointer(m_window, {start.x + 40, start.y});
++    m_window.grab();
++    ui::TestInput::release(m_window, {start.x + 40, start.y});
++    m_window.grab();
++    EXPECT_EQ(preview()->mapToWindow({3, 200}).x, start.x + 40);
++}
++
++// In a narrow window the first click brings the preview under the pointer.
++TEST_F(FilePreviewTest, SecondPressOnThePreviewOpensTheFile)
++{
++    const std::string file = m_top + "/run.desktop";
++    ASSERT_TRUE(fmtest::writeFile(file, "[Desktop Entry]\nType=Application\nName=Run\nExec=true\n"));
++    selectInTop("alpha");
++    ASSERT_TRUE(until([&] { return m_page->model().rowForUrl(base::url::fromLocalFile(file)) >= 0; }));
++    selectInTop("run.desktop");
++    ASSERT_TRUE(until([this] { return preview() != nullptr; }));
++    m_window.grab();
++    const ui::PointF point = preview()->mapToWindow({100, 100});
++    ui::TestInput::movePointer(m_window, point);
++    ui::TestInput::click(m_window, point);
++    ui::TestInput::click(m_window, point);
++    EXPECT_TRUE(until([this] { return !m_host.launched.empty(); }));
++    EXPECT_EQ(m_host.launched, std::vector<std::string> {file});
++}
++
++TEST_F(FilePreviewTest, PressesOnSomethingElseDoNotOpenTheFile)
++{
++    const std::string contents = "[Desktop Entry]\nType=Application\nName=Run\nExec=true\n";
++    const std::string second = m_top + "/second.desktop";
++    ASSERT_TRUE(fmtest::writeFile(m_top + "/first.desktop", contents));
++    ASSERT_TRUE(fmtest::writeFile(second, contents));
++    selectInTop("alpha");
++    ASSERT_TRUE(until([&] {
++        return m_page->model().rowForUrl(base::url::fromLocalFile(m_top + "/first.desktop")) >= 0
++            && m_page->model().rowForUrl(base::url::fromLocalFile(second)) >= 0;
++    }));
++    selectInTop("first.desktop");
++    ASSERT_TRUE(until([this] { return preview() != nullptr; }));
++    m_window.grab();
++
++    // The divider, then the preview right beside it.
++    const ui::PointF divider = preview()->mapToWindow({4, 200});
++    const ui::PointF beside = preview()->mapToWindow({7, 200});
++    ui::TestInput::click(m_window, divider);
++    ui::TestInput::click(m_window, beside);
++    fmtest::runFor(s_app->loop(), 450);
++    EXPECT_TRUE(m_host.launched.empty());
++
++    // Another file's preview by the second press.
++    ui::TestInput::click(m_window, beside);
++    selectInTop("second.desktop");
++    ASSERT_TRUE(until([this] { return preview() && preview()->item()->name == "second.desktop"; }));
++    ui::TestInput::click(m_window, beside);
++    fmtest::runFor(s_app->loop(), 450);
++    EXPECT_TRUE(m_host.launched.empty());
++
++    // Two on it do, whatever the one before them was on.
++    ui::TestInput::click(m_window, divider);
++    ui::TestInput::click(m_window, beside);
++    ui::TestInput::click(m_window, beside);
++    EXPECT_TRUE(until([this] { return !m_host.launched.empty(); }));
++    EXPECT_EQ(m_host.launched, std::vector<std::string> {second});
++}
++
++TEST_F(FilePreviewTest, PictureGoesWithTheFileItWasOf)
++{
++    if (!fm::thumbnails::canThumbnail("image/png"))
++        GTEST_SKIP() << "no thumbnails here";
++    const std::string file = m_top + "/a picture.png";
++    ui::Bitmap red(300, 200, ui::Bitmap::Format::Argb32Premultiplied);
++    red.fill(0xffff0000);
++    ASSERT_TRUE(red.savePng(file));
++    selectInTop("alpha");
++    ASSERT_TRUE(until([&] { return m_page->model().rowForUrl(base::url::fromLocalFile(file)) >= 0; }));
++    selectInTop("a picture.png");
++    ASSERT_TRUE(until([this] { return preview() && preview()->showsPicture(); }));
++    // Still a PNG by its first bytes, but none that can be read.
++    ASSERT_TRUE(fmtest::writeFile(file, "\x89PNG\r\n\x1a\nnothing"));
++    std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(10));
++    EXPECT_TRUE(until([this] { return !preview()->showsPicture(); }));
++    EXPECT_EQ(preview()->item()->name, "a picture.png");
++    // And back.
++    ASSERT_TRUE(red.savePng(file));
++    std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(20));
++    EXPECT_TRUE(until([this] { return preview()->showsPicture(); }));
++}
++
++TEST_F(FilePreviewTest, AsksForThePictureInTheSizeShown)
++{
++    if (!fm::thumbnails::canThumbnail("image/png"))
++        GTEST_SKIP() << "no thumbnails here";
++    const std::string file = m_top + "/a picture.png";
++    ui::Bitmap red(2000, 1500, ui::Bitmap::Format::Argb32Premultiplied);
++    red.fill(0xffff0000);
++    ASSERT_TRUE(red.savePng(file));
++    selectInTop("alpha");
++    ASSERT_TRUE(until([&] { return m_page->model().rowForUrl(base::url::fromLocalFile(file)) >= 0; }));
++    selectInTop("a picture.png");
++    ASSERT_TRUE(until([this] { return preview() && preview()->showsPicture(); }));
++    const auto made = [&](int size) {
++        return !fm::thumbnails::cached(file, preview()->item()->modified, size, size).isNull();
++    };
++    // Room for one far wider than the window is high.
++    ASSERT_GT(preview()->geometry().width, 1100);
++    fmtest::runFor(s_app->loop(), 300);
++    m_window.grab();
++    fmtest::runFor(s_app->loop(), 300);
++    EXPECT_FALSE(made(1024));
++    // In a higher window it is shown bigger.
++    m_window.resize({2000, 1000});
++    EXPECT_TRUE(until([&] { return made(1024); }));
++}
+diff --git a/tests/header_test.cpp b/tests/header_test.cpp
+index bcb237d..0a1211d 100644
+--- a/tests/header_test.cpp
++++ b/tests/header_test.cpp
+@@ -444,6 +444,16 @@ TEST(HeaderTest, DigitsChooseTheView)
+     EXPECT_TRUE(page->view()->isRenaming());
+     page->view()->cancelRename();
+ 
++    // The preview is the columns' alone.
++    const auto togglePreview = [&] { ui::TestInput::typeKey(window, 'p', ui::ControlModifier | ui::ShiftModifier); };
++    togglePreview();
++    EXPECT_TRUE(preferences.showPreview());
++    digit('3');
++    togglePreview();
++    EXPECT_FALSE(preferences.showPreview());
++    togglePreview();
++    EXPECT_TRUE(preferences.showPreview());
++
+     // The trash has a list in place of the columns, which stay chosen.
+     preferences.setViewMethod(fm::Preferences::Columns);
+     folderWindow.currentPage()->openUrl("trash:/");
