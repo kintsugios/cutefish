@@ -13,8 +13,9 @@ This repository holds no Cutefish sources, only:
 
 ## Build
 
-Every push to `main` builds on our build server. The `.deb` files end up
-there in `output` below `STORE`. A project is only
+This branch is older and no longer built automatically: the current packages
+come from the branch [`look`](https://github.com/kintsugios/cutefish/tree/look).
+The `.deb` files end up in `output` below `STORE`. A project is only
 compiled again if its commit, its patches or a project before it changed; the
 first build compiles Skia and takes the longest.
 
