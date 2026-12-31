@@ -272,10 +272,11 @@ stays away.
   download is complete. A file held over a folder for a moment opens it in the file
   manager. The space bar shows the current item in Quick Look.
 - Folders are read on threads of their volume, so a dead network mount holds up nothing
-  but its own stack.
+  but its own stack. A link to a network volume shows without being followed.
 - The compositor decodes no file, only what is in the thumbnail cache. What is missing
   there it asks the file manager for (`filemanager/0110-thumbnails-for-the-dock.patch`),
-  but not for files on a server.
+  but not for files on a server. Images and fonts of more than 64 MB or 100 megapixels
+  get none this way.
 - A launcher shows with an icon of the theme, never with a picture it names by its path:
   anybody can put one into the downloads. A path that cannot be looked at ended the whole
   session, for any launcher, until `cutefish-toolkit/0003-icons-that-cannot-be-looked-at.patch`.

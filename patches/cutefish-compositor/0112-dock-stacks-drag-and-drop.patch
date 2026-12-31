@@ -7,7 +7,7 @@ what went wrong. Items can be dragged out of an open folder.
 Needs 0111-dock-stacks-fan-and-list.patch before it.
 
 diff --git a/po/de.po b/po/de.po
-index d243291..e5c5d95 100644
+index d243291..8091bcf 100644
 --- a/po/de.po
 +++ b/po/de.po
 @@ -934,6 +934,26 @@ msgstr "Im Dateimanager zeigen"
@@ -15,8 +15,8 @@ index d243291..e5c5d95 100644
  msgstr "„{name}“ öffnen"
  
 +#: src/shell/dock/dock_stacks.cpp
-+msgid "The volume does not respond."
-+msgstr "Das Volume antwortet nicht."
++msgid "The volume “{name}” does not respond."
++msgstr "Das Volume „{name}“ antwortet nicht."
 +
 +#: src/shell/dock/dock_stacks.cpp
 +msgid "“{name}” cannot be found."
@@ -38,74 +38,175 @@ index d243291..e5c5d95 100644
  msgid "Open in File Manager"
  msgstr "Im Dateimanager öffnen"
 diff --git a/src/shell/dock/dock_stacks.cpp b/src/shell/dock/dock_stacks.cpp
-index 38bc6a6..bbaa24a 100644
+index 2563446..cdbd2ef 100644
 --- a/src/shell/dock/dock_stacks.cpp
 +++ b/src/shell/dock/dock_stacks.cpp
-@@ -455,4 +455,164 @@ void DockStacks::openInFileManager(const std::string &path)
+@@ -113,6 +113,7 @@ static constexpr std::chrono::milliseconds kDownloadsWait(500);
+ static constexpr int kDownloadsTries = 120;
+ // Longer than this, and what was clicked is no longer expected to open.
+ static constexpr std::chrono::seconds kPatience(10);
++static constexpr size_t kMostProblems = 5;
+ 
+ static const StandardFolder *standardFolder(const std::string &path)
+ {
+@@ -465,4 +466,266 @@ void DockStacks::openInFileManager(const std::string &path)
      fileManager.send("openFiles", std::vector<std::string> {path});
  }
  
 +static constexpr const char *kOperations = "org.cutefish.FileOperations";
 +
++// What a drop has to know of the files comes from threads of the volume each is
++// on, so a dead one is told of by its name and holds up nothing else.
 +void DockStacks::drop(const std::string &folder, const std::vector<std::string> &paths, bool copy)
 +{
 +    if (!m_bus)
 +        return;
 +    const int number = m_nextDrop++;
-+    auto wait = std::make_unique<base::Timer>();
-+    wait->setSingleShot(true);
-+    wait->onTimeout = [this, number, folder] {
-+        tell(folder, tr("The volume does not respond."));
-+        m_drops.erase(number);
-+    };
-+    wait->start(kPatience);
-+    m_drops[number] = std::move(wait);
-+    const bool started = runOnFolderThread(folder, [this, number, folder, paths, copy,
-+                                                    alive = std::weak_ptr<bool>(m_alive),
-+                                                    loop = base::EventLoop::current()->handle()] {
++    auto entry = std::make_unique<Drop>();
++    entry->folder = folder;
++    entry->copy = copy;
++    m_drops[number] = std::move(entry);
++    const Mount volume = mountOf(folder);
++    waitFor(number, {volume});
++    runOnThreadOf(volume, [this, number, folder, paths, volume, alive = std::weak_ptr<bool>(m_alive),
++                           loop = base::EventLoop::current()->handle()] {
 +        std::error_code error;
-+        std::string problem;
-+        std::vector<std::string> moved;
-+        std::vector<std::string> copied;
-+        const std::filesystem::path target = std::filesystem::canonical(folder, error);
-+        struct stat into;
-+        const bool there = !error && stat(target.c_str(), &into) == 0;
-+        if (!there)
-+            problem = tr("The folder cannot be found.");
-+        for (const std::string &path : there ? paths : std::vector<std::string>()) {
-+            struct stat st;
-+            const std::filesystem::path parent =
-+                    std::filesystem::canonical(std::filesystem::path(saved_stacks::cleanPath(path)).parent_path(), error);
-+            if (error || lstat(path.c_str(), &st) != 0) {
-+                problem = i18n::format(tr("“{name}” cannot be found."),
-+                                       {{"name", std::filesystem::path(path).filename().string()}});
-+                continue;
-+            }
-+            const std::filesystem::path source = parent / std::filesystem::path(saved_stacks::cleanPath(path)).filename();
-+            const auto [end, rest] = std::mismatch(source.begin(), source.end(), target.begin(), target.end());
-+            if (end == source.end()) {
-+                problem = tr("A folder cannot be put into itself.");
-+                continue;
-+            }
-+            // There already.
-+            if (parent == target && !copy)
-+                continue;
-+            (copy || st.st_dev != into.st_dev ? copied : moved).push_back(base::url::fromLocalFile(path));
-+        }
-+        loop.post([this, alive, number, folder, moved, copied, problem] {
-+            // Given up already.
-+            if (alive.expired() || !m_drops.erase(number))
++        const std::string target = std::filesystem::canonical(folder, error).string();
++        struct stat st;
++        const bool there = !error && stat(target.c_str(), &st) == 0;
++        loop.post([this, number, paths, volume, alive, there, target, device = there ? uint64_t(st.st_dev) : 0] {
++            if (alive.expired() || !answered(number, volume, {}))
 +                return;
-+            if (!problem.empty())
-+                tell(folder, problem);
-+            transfer(folder, moved, true);
-+            transfer(folder, copied, false);
++            if (there) {
++                lookAtSources(number, paths, target, device);
++                return;
++            }
++            m_drops[number]->problems.push_back(tr("The folder cannot be found."));
++            endDrop(number);
 +        });
 +    });
-+    if (!started) {
-+        m_drops.erase(number);
-+        tell(folder, {});
++}
++
++namespace {
++
++struct Sources {
++    std::vector<std::string> moved;
++    std::vector<std::string> copied;
++    std::vector<std::string> problems;
++};
++
++} // namespace
++
++// On a thread of their volume.
++static Sources sortSources(const std::vector<std::string> &paths, const std::filesystem::path &target, uint64_t device,
++                           bool copy)
++{
++    Sources sources;
++    for (const std::string &path : paths) {
++        std::error_code error;
++        struct stat st;
++        const std::filesystem::path given = saved_stacks::cleanPath(path);
++        const std::filesystem::path parent = std::filesystem::canonical(given.parent_path(), error);
++        if (error || lstat(given.c_str(), &st) != 0) {
++            sources.problems.push_back(
++                    i18n::format(tr("“{name}” cannot be found."), {{"name", shownName(given.filename().string())}}));
++            continue;
++        }
++        const std::filesystem::path source = parent / given.filename();
++        const auto [end, rest] = std::mismatch(source.begin(), source.end(), target.begin(), target.end());
++        if (end == source.end()) {
++            sources.problems.push_back(tr("A folder cannot be put into itself."));
++            continue;
++        }
++        // There already.
++        if (parent == target && !copy)
++            continue;
++        (copy || st.st_dev != device ? sources.copied : sources.moved).push_back(base::url::fromLocalFile(path));
 +    }
++    return sources;
++}
++
++void DockStacks::lookAtSources(int number, const std::vector<std::string> &paths, const std::string &target,
++                               uint64_t device)
++{
++    const MountTable mounts;
++    std::vector<std::pair<Mount, std::vector<std::string>>> volumes;
++    for (const std::string &path : paths) {
++        const Mount volume = mounts.mountOf(path, false);
++        auto it = std::find_if(volumes.begin(), volumes.end(), [&volume](const auto &other) {
++            return other.first == volume;
++        });
++        if (it == volumes.end())
++            it = volumes.emplace(it, volume, std::vector<std::string>());
++        it->second.push_back(path);
++    }
++    std::vector<Mount> waiting;
++    for (const auto &volume : volumes)
++        waiting.push_back(volume.first);
++    waitFor(number, waiting);
++    const bool copy = m_drops[number]->copy;
++    for (const auto &[volume, files] : volumes) {
++        runOnThreadOf(volume, [this, number, volume = volume, files = files, target, device, copy,
++                               alive = std::weak_ptr<bool>(m_alive), loop = base::EventLoop::current()->handle()] {
++            const Sources sources = sortSources(files, target, device, copy);
++            loop.post([this, number, volume, alive, sources] {
++                if (alive.expired())
++                    return;
++                const Drop *drop = answered(number, volume, sources.problems);
++                if (!drop)
++                    return;
++                transfer(drop->folder, sources.moved, true);
++                transfer(drop->folder, sources.copied, false);
++                if (drop->waiting.empty())
++                    endDrop(number);
++            });
++        });
++    }
++}
++
++void DockStacks::waitFor(int number, const std::vector<Mount> &volumes)
++{
++    Drop &drop = *m_drops[number];
++    drop.waiting = volumes;
++    drop.wait.setSingleShot(true);
++    drop.wait.onTimeout = [this, number] {
++        Drop &drop = *m_drops[number];
++        for (const Mount &volume : drop.waiting) {
++            const std::string name = std::filesystem::path(volume.point).filename().string();
++            drop.problems.push_back(i18n::format(tr("The volume “{name}” does not respond."),
++                                                 {{"name", name.empty() ? volume.point : shownName(name)}}));
++        }
++        endDrop(number);
++    };
++    drop.wait.start(kPatience);
++}
++
++DockStacks::Drop *DockStacks::answered(int number, const Mount &volume, const std::vector<std::string> &problems)
++{
++    const auto it = m_drops.find(number);
++    if (it == m_drops.end())
++        return nullptr;
++    std::erase(it->second->waiting, volume);
++    it->second->problems.insert(it->second->problems.end(), problems.begin(), problems.end());
++    return it->second.get();
++}
++
++// All that went wrong at once, but no more than can be read.
++void DockStacks::endDrop(int number)
++{
++    const auto drop = std::move(m_drops.extract(number).mapped());
++    if (drop->problems.empty())
++        return;
++    std::vector<std::string> lines;
++    for (const std::string &problem : drop->problems) {
++        if (std::find(lines.begin(), lines.end(), problem) == lines.end())
++            lines.push_back(problem);
++    }
++    if (lines.size() > kMostProblems) {
++        lines.resize(kMostProblems - 1);
++        lines.push_back("…");
++    }
++    tell(drop->folder, base::strings::join(lines, "\n"));
 +}
 +
 +void DockStacks::transfer(const std::string &folder, const std::vector<std::string> &uris, bool move)
@@ -194,6 +295,15 @@ index 38bc6a6..bbaa24a 100644
 +        tell(transfer.mapped().folder, text != outcome.end() ? text->second.value<std::string>({}) : std::string());
 +}
 +
++// The text of a notification is markup, in which a file's name could be a link.
++static std::string escaped(const std::string &text)
++{
++    std::string markup;
++    for (const char c : text)
++        markup += c == '&' ? "&amp;" : c == '<' ? "&lt;" : c == '>' ? "&gt;" : std::string(1, c);
++    return markup;
++}
++
 +void DockStacks::tell(const std::string &folder, const std::string &reason)
 +{
 +    const int row = indexOf(folder);
@@ -201,13 +311,13 @@ index 38bc6a6..bbaa24a 100644
 +    const base::dbus::Proxy notifications(m_bus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
 +                                          "org.freedesktop.Notifications");
 +    notifications.send("Notify", std::string(), uint32_t(0), std::string("system-file-manager"),
-+                       i18n::format(tr("Could not put everything into “{name}”"), {{"name", name}}), reason,
++                       i18n::format(tr("Could not put everything into “{name}”"), {{"name", name}}), escaped(reason),
 +                       std::vector<std::string>(), base::dbus::VariantMap(), int32_t(-1));
 +}
 +
  } // namespace cutefish::shell
 diff --git a/src/shell/dock/dock_stacks.h b/src/shell/dock/dock_stacks.h
-index 6cfdf24..f962c3d 100644
+index 35687df..23c708d 100644
 --- a/src/shell/dock/dock_stacks.h
 +++ b/src/shell/dock/dock_stacks.h
 @@ -7,6 +7,7 @@
@@ -226,7 +336,7 @@ index 6cfdf24..f962c3d 100644
  #include "shell/dock/stack_contents.h"
  
  namespace cutefish::shell {
-@@ -95,6 +97,10 @@ public:
+@@ -101,6 +103,10 @@ public:
      // Selected in the folder it is in.
      void showInFileManager(const std::string &path);
      void openInFileManager(const std::string &path);
@@ -237,10 +347,18 @@ index 6cfdf24..f962c3d 100644
  
  private:
      struct Row {
-@@ -103,6 +109,15 @@ private:
+@@ -109,6 +115,23 @@ private:
          base::Subscription changed;
      };
      struct Opening;
++    struct Drop {
++        std::string folder;
++        bool copy = false;
++        // The volumes that have not answered yet, and an end to waiting.
++        std::vector<Mount> waiting;
++        base::Timer wait;
++        std::vector<std::string> problems;
++    };
 +    // A running transfer of the file manager's service.
 +    struct Transfer {
 +        std::string folder;
@@ -253,10 +371,15 @@ index 6cfdf24..f962c3d 100644
  
      void setStacks(std::vector<DockStack> stacks);
      bool insert(DockStack stack, int row);
-@@ -113,6 +128,11 @@ private:
+@@ -119,6 +142,16 @@ private:
      void save();
      static Opening look(const std::string &path);
      void open(const std::string &path, const Opening &opening);
++    void waitFor(int drop, const std::vector<Mount> &volumes);
++    // Null for a drop that is over.
++    Drop *answered(int drop, const Mount &volume, const std::vector<std::string> &problems);
++    void endDrop(int drop);
++    void lookAtSources(int drop, const std::vector<std::string> &paths, const std::string &target, uint64_t device);
 +    void transfer(const std::string &folder, const std::vector<std::string> &uris, bool move);
 +    void follow(const std::string &folder, const std::string &task);
 +    void ended(const std::string &task, const base::dbus::VariantMap &outcome);
@@ -265,12 +388,12 @@ index 6cfdf24..f962c3d 100644
  
      base::dbus::Connection *m_bus;
      Applications &m_applications;
-@@ -125,6 +145,11 @@ private:
+@@ -132,6 +165,11 @@ private:
      int m_downloadsTries = 0;
      // Of the item clicked last; one before it no longer opens.
      int m_opening = 0;
-+    // Drops whose files are still being looked at, each with an end to that.
-+    std::map<int, std::unique_ptr<base::Timer>> m_drops;
++    // Drops whose files are still being looked at.
++    std::map<int, std::unique_ptr<Drop>> m_drops;
 +    int m_nextDrop = 0;
 +    PendingCalls m_calls;
 +    std::map<std::string, Transfer> m_transfers;
@@ -335,13 +458,14 @@ index f3e5f4a..6dd53dd 100644
      void openStackList(DockIcon *icon, bool waits);
      static void addStackListEntries(ui::Menu &menu, DockStacks &stacks, const std::shared_ptr<StackContents> &contents);
 diff --git a/src/shell/dock/dock_window_interaction.cpp b/src/shell/dock/dock_window_interaction.cpp
-index 55cb5fe..c5ee248 100644
+index 55cb5fe..01c7e89 100644
 --- a/src/shell/dock/dock_window_interaction.cpp
 +++ b/src/shell/dock/dock_window_interaction.cpp
-@@ -6,8 +6,10 @@
+@@ -6,8 +6,11 @@
  
  #include <algorithm>
  #include <cmath>
++#include <map>
 +#include <memory>
  
  #include "base/dbus.h"
@@ -349,7 +473,7 @@ index 55cb5fe..c5ee248 100644
  #include "base/i18n.h"
  #include "base/mime_database.h"
  #include "base/strings.h"
-@@ -15,7 +17,7 @@
+@@ -15,7 +18,7 @@
  #include "compositor/menu_model.h"
  #include "input/drag.h"
  #include "input/seat.h"
@@ -358,7 +482,7 @@ index 55cb5fe..c5ee248 100644
  #include "shell/dock/dock.h"
  #include "shell/dock/dock_icon.h"
  #include "shell/dock/dock_presentation.h"
-@@ -312,7 +314,7 @@ void DockWindow::popupMenu(DockIcon *icon, std::unique_ptr<ui::Menu> menu)
+@@ -312,7 +315,7 @@ void DockWindow::popupMenu(DockIcon *icon, std::unique_ptr<ui::Menu> menu)
  
  void DockWindow::iconDragRequested(DockIcon *icon)
  {
@@ -367,7 +491,7 @@ index 55cb5fe..c5ee248 100644
          return;
      hideTooltip();
      icon->releasePress();
-@@ -325,9 +327,10 @@ void DockWindow::iconDragRequested(DockIcon *icon)
+@@ -325,9 +328,10 @@ void DockWindow::iconDragRequested(DockIcon *icon)
      drag.kind = icon->kind();
      drag.key = icon->key();
      drag.window = icon->windowId();
@@ -380,7 +504,7 @@ index 55cb5fe..c5ee248 100644
      source.data = [key = drag.key](const std::string &) { return key; };
      source.actions = ui::MoveAction;
      source.icon = std::move(image);
-@@ -386,16 +389,22 @@ double DockWindow::distanceOffDock(const base::PointF &position) const
+@@ -386,16 +390,22 @@ double DockWindow::distanceOffDock(const base::PointF &position) const
  void DockWindow::onDragStarted()
  {
      input::DragController *drag = m_shell->seat()->drag();
@@ -405,7 +529,7 @@ index 55cb5fe..c5ee248 100644
      m_applications->beginDrag(m_dock->applications().indexOf(m_drag->key));
      if (!m_drop.anchored)
          anchorApplicationArea();
-@@ -403,12 +412,14 @@ void DockWindow::onDragStarted()
+@@ -403,12 +413,14 @@ void DockWindow::onDragStarted()
  
  void DockWindow::onDragMoved(const base::PointF &location)
  {
@@ -425,7 +549,7 @@ index 55cb5fe..c5ee248 100644
      const double distance = distanceOffDock(location);
      const double thickness = m_metrics.thickness();
      if (distance > thickness * 1.5)
-@@ -436,14 +447,19 @@ void DockWindow::onDragEnded()
+@@ -436,14 +448,19 @@ void DockWindow::onDragEnded()
      if (own && drag->isReturning()) {
          m_drag->removes = false;
          m_drag->returning = true;
@@ -446,7 +570,7 @@ index 55cb5fe..c5ee248 100644
      updateDropGap();
      resetDropTarget();
      if (!m_drag) {
-@@ -459,11 +475,18 @@ void DockWindow::finishIconDrag()
+@@ -459,11 +476,18 @@ void DockWindow::finishIconDrag()
      const IconDrag drag = *m_drag;
      m_drag.reset();
      DockIcon *icon = drag.kind == DockIcon::Kind::Application ? applicationIcon(drag.key)
@@ -465,7 +589,7 @@ index 55cb5fe..c5ee248 100644
      if (drag.kind != DockIcon::Kind::Application)
          return;
      m_applications->endDrag();
-@@ -492,6 +515,7 @@ void DockWindow::dropEnter(ui::DropOffer *offer, const ui::PointF &position)
+@@ -492,6 +516,7 @@ void DockWindow::dropEnter(ui::DropOffer *offer, const ui::PointF &position)
      m_drop.desktop = offer->hasMimeType(kDesktopMime);
      m_drop.window = offer->hasMimeType(kWindowMime);
      m_drop.files = offer->hasMimeType("text/uri-list");
@@ -473,7 +597,7 @@ index 55cb5fe..c5ee248 100644
      const auto readId = [this, offer](const char *mime, bool desktop) {
          offer->read(mime, [this, alive = m_alive, generation = m_drop.generation, desktop](std::string data) {
              if (!*alive || generation != m_drop.generation)
-@@ -510,7 +534,7 @@ void DockWindow::dropEnter(ui::DropOffer *offer, const ui::PointF &position)
+@@ -510,7 +535,7 @@ void DockWindow::dropEnter(ui::DropOffer *offer, const ui::PointF &position)
          readId(kApplicationMime, false);
      if (m_drop.desktop)
          readId(kDesktopMime, true);
@@ -482,7 +606,7 @@ index 55cb5fe..c5ee248 100644
          offer->read("text/uri-list", [this, alive = m_alive, generation = m_drop.generation](std::string data) {
              if (!*alive || generation != m_drop.generation)
                  return;
-@@ -525,17 +549,25 @@ void DockWindow::dropEnter(ui::DropOffer *offer, const ui::PointF &position)
+@@ -525,17 +550,40 @@ void DockWindow::dropEnter(ui::DropOffer *offer, const ui::PointF &position)
              m_drop.paths = paths;
              // Typing reads the files, which a slow mount must not make the
              // compositor wait for.
@@ -500,26 +624,41 @@ index 55cb5fe..c5ee248 100644
 +            if (paths.empty() || m_drop.typing)
 +                return;
 +            m_drop.typing = std::make_shared<bool>(true);
-+            const auto typed = [this, typing = std::weak_ptr<bool>(m_drop.typing)](std::vector<std::string> types) {
++            const auto found = std::make_shared<std::vector<std::string>>();
++            const auto typed = [this, found, count = paths.size(),
++                                typing = std::weak_ptr<bool>(m_drop.typing)](const std::vector<std::string> &types) {
 +                if (typing.expired())
 +                    return;
-+                m_drop.fileTypes = std::move(types);
++                found->insert(found->end(), types.begin(), types.end());
++                if (found->size() < count)
++                    return;
++                m_drop.fileTypes = *found;
 +                if (m_drop.offer)
 +                    dropMove(m_drop.position);
 +            };
-+            runOnFolderThread(paths.front(), [paths, typed, loop = base::EventLoop::current()->handle()] {
-+                std::vector<std::string> types;
-+                for (const std::string &path : paths)
-+                    types.push_back(base::mime::typeForFile(path));
-+                loop.post([typed, types] { typed(types); });
-+            });
++            const MountTable mounts;
++            std::map<std::string, std::pair<Mount, std::vector<std::string>>> volumes;
++            for (const std::string &path : paths) {
++                const Mount volume = mounts.mountOf(path);
++                auto &files = volumes[volume.point];
++                files.first = volume;
++                files.second.push_back(path);
++            }
++            for (const auto &[point, files] : volumes) {
++                runOnThreadOf(files.first, [paths = files.second, typed, loop = base::EventLoop::current()->handle()] {
++                    std::vector<std::string> types;
++                    for (const std::string &path : paths)
++                        types.push_back(base::mime::typeForFile(path));
++                    loop.post([typed, types] { typed(types); });
++                });
++            }
 +            // A folder takes them without their types.
 +            if (m_drop.offer)
 +                dropMove(m_drop.position);
          });
      }
      dropMove(position);
-@@ -560,12 +592,15 @@ uint32_t DockWindow::dropMove(const ui::PointF &position)
+@@ -560,12 +608,15 @@ uint32_t DockWindow::dropMove(const ui::PointF &position)
          updateDropGap();
      }
      setDropHovered(iconAt(position));
@@ -535,7 +674,7 @@ index 55cb5fe..c5ee248 100644
      if (opener)
          return ui::CopyAction;
      if (m_drop.hovered == m_trash && m_drop.files && m_drop.offer)
-@@ -585,6 +620,11 @@ void DockWindow::dropLeave()
+@@ -585,6 +636,11 @@ void DockWindow::dropLeave()
          m_drop.hasLastAlong = false;
          updateDropGap();
      }
@@ -547,7 +686,7 @@ index 55cb5fe..c5ee248 100644
      m_drop.offer = nullptr;
  }
  
-@@ -626,6 +666,8 @@ uint32_t DockWindow::dropAt(const ui::PointF &position)
+@@ -626,6 +682,8 @@ uint32_t DockWindow::dropAt(const ui::PointF &position)
              resize(true);
              announceGeometry();
          }
@@ -556,7 +695,7 @@ index 55cb5fe..c5ee248 100644
      } else if (DockIcon *opener = fileDropApplication()) {
          if (m_dock->applications().openFiles(opener->key(), m_drop.paths))
              action = ui::CopyAction;
-@@ -807,7 +849,8 @@ void DockWindow::updateDropSlot()
+@@ -807,7 +865,8 @@ void DockWindow::updateDropSlot()
  
  void DockWindow::updateDropGap()
  {
@@ -891,10 +1030,10 @@ index deaf780..5045c88 100644
  
  } // namespace cutefish::shell
 diff --git a/tests/shell/dock_stacks_test.cpp b/tests/shell/dock_stacks_test.cpp
-index e5f433f..798e2fa 100644
+index e301824..80e788f 100644
 --- a/tests/shell/dock_stacks_test.cpp
 +++ b/tests/shell/dock_stacks_test.cpp
-@@ -519,3 +519,80 @@ TEST_F(DockStacksTest, AnItemOpensAsInTheFileManager)
+@@ -573,3 +573,130 @@ TEST_F(DockStacksTest, AnItemOpensAsInTheFileManager)
      test::processPendingEvents();
      EXPECT_TRUE(services.calls.empty());
  }
@@ -944,7 +1083,7 @@ index e5f433f..798e2fa 100644
 +    directory.write("a b.txt", "x");
 +    const std::string outside = directory.filePath("a b.txt");
 +    // Not what is there already, nor a folder into itself, nor what is gone;
-+    // the last one that is a mistake is told.
++    // the mistakes are told at once.
 +    stacks->drop(folder, {outside, folder + "/inside.txt", folder, directory.filePath("gone")}, false);
 +    ASSERT_TRUE(test::runUntil([&] { return !submitted.empty(); }));
 +    EXPECT_EQ(1, submitted[0].operation);
@@ -953,7 +1092,9 @@ index e5f433f..798e2fa 100644
 +    EXPECT_EQ(2, submitted[0].policy);
 +    // It would ask for an administrator's password.
 +    EXPECT_TRUE(test::runUntil([&] { return cancelled == 1 && told.size() == 2; }));
-+    EXPECT_EQ((Names {"“gone” cannot be found.", "You do not have permission to change this folder."}), told);
++    EXPECT_EQ((Names {"A folder cannot be put into itself.\n“gone” cannot be found.",
++                      "You do not have permission to change this folder."}),
++              told);
 +
 +    // Whatever else the service says, once.
 +    told.clear();
@@ -974,6 +1115,54 @@ index e5f433f..798e2fa 100644
 +    test::processPendingEvents();
 +    EXPECT_EQ((Names {"A folder cannot be put into itself."}), told);
 +    EXPECT_EQ(2u, submitted.size());
++
++    // A name is no markup, and many are not all listed.
++    told.clear();
++    stacks->drop(folder, {directory.filePath("<a href=x>&.txt")}, false);
++    EXPECT_TRUE(test::runUntil([&] { return !told.empty(); }));
++    EXPECT_EQ((Names {"“&lt;a href=x&gt;&amp;.txt” cannot be found."}), told);
++    told.clear();
++    Names gone;
++    for (int i = 0; i < 9; ++i)
++        gone.push_back(directory.filePath("gone " + std::to_string(i)));
++    stacks->drop(folder, gone, false);
++    EXPECT_TRUE(test::runUntil([&] { return !told.empty(); }));
++    ASSERT_EQ(1u, told.size());
++    EXPECT_EQ(4, std::count(told[0].begin(), told[0].end(), '\n'));
++
++    // From a volume that does not answer, together with one that does.
++    ASSERT_NE(shell::mountOf(folder).point, shell::mountOf("/dev/shm").point);
++    const std::string away = "/dev/shm/dock-stacks-test-" + std::to_string(getpid());
++    std::ofstream(away) << "x";
++    told.clear();
++    submitted.clear();
++    {
++        const BusyVolume dead("/dev/shm");
++        stacks->drop(folder, {away, outside}, false);
++        ASSERT_TRUE(test::runUntil([&] { return submitted.size() == 1; }));
++        EXPECT_EQ((Names {base::url::fromLocalFile(outside)}), submitted[0].sources);
++        // The folder itself is still read.
++        StackContents contents(folder, StackSort::Name);
++        EXPECT_TRUE(test::runUntil([&] { return contents.state() == StackContents::State::Ready; }));
++        // Of the file that could be reached.
++        EXPECT_TRUE(test::runUntil([&] { return !told.empty(); }));
++        EXPECT_EQ((Names {"The disk is full"}), told);
++        told.clear();
++        const auto start = std::chrono::steady_clock::now();
++        while (told.empty() && std::chrono::steady_clock::now() - start < std::chrono::seconds(15))
++            test::runFor(std::chrono::milliseconds(50));
++        ASSERT_FALSE(told.empty());
++        EXPECT_EQ("The volume “shm” does not respond.", told.back());
++    }
++    // What it answers later is too late.
++    shell::waitForFolderThreads(std::chrono::seconds(5));
++    test::processPendingEvents();
++    EXPECT_EQ(1u, submitted.size());
++    // Another volume is copied from.
++    stacks->drop(folder, {away}, false);
++    ASSERT_TRUE(test::runUntil([&] { return submitted.size() == 2; }));
++    EXPECT_EQ(0, submitted[1].operation);
++    std::filesystem::remove(away);
 +}
 diff --git a/tests/shell/shell_components_test.cpp b/tests/shell/shell_components_test.cpp
 index 0234f1c..8b1c8be 100644

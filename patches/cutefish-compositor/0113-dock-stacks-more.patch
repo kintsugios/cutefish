@@ -11,43 +11,6 @@ folder still only opens as one with up to ten items.
 
 Needs 0110-thumbnails-for-the-dock.patch of the file manager for the thumbnails.
 
-diff --git a/src/shell/common/folder_threads.cpp b/src/shell/common/folder_threads.cpp
-index 87891f9..6efe071 100644
---- a/src/shell/common/folder_threads.cpp
-+++ b/src/shell/common/folder_threads.cpp
-@@ -86,8 +86,9 @@ static std::vector<Mount> readMounts(const std::string &mountTable)
-     return mounts;
- }
- 
--static bool mayHang(const std::string &type)
-+bool mayHang(const Mount &mount)
- {
-+    const std::string &type = mount.type;
-     static constexpr std::array<std::string_view, 12> types {"autofs", "nfs",  "nfs4", "cifs", "smb3",  "smbfs",
-                                                              "9p",     "ceph", "afs",  "ncpfs", "coda", "glusterfs"};
-     return type.starts_with("fuse") || std::find(types.begin(), types.end(), type) != types.end();
-@@ -128,7 +129,7 @@ Mount mountOf(const std::string &path, const std::string &mountTable)
-         }
-         const std::string here = parents.back().first + '/' + part;
-         if (const Mount *mount = at(here)) {
--            if (mayHang(mount->type))
-+            if (mayHang(*mount))
-                 return *mount;
-             parents.emplace_back(here, *mount);
-             continue;
-diff --git a/src/shell/common/folder_threads.h b/src/shell/common/folder_threads.h
-index 4b80742..33789d6 100644
---- a/src/shell/common/folder_threads.h
-+++ b/src/shell/common/folder_threads.h
-@@ -25,6 +25,8 @@ inline constexpr const char *kMountTable = "/proc/self/mountinfo";
- // The one a path leads to, links included, found without asking any that may
- // not answer.
- Mount mountOf(const std::string &path, const std::string &mountTable = kMountTable);
-+// Whether it is one of those: on a server, or answered by another process.
-+bool mayHang(const Mount &mount);
- 
- // Runs work that looks into folders on threads of the volume `path` is on: on a
- // dead network mount it never returns, and must keep neither the compositor,
 diff --git a/src/shell/components.cmake b/src/shell/components.cmake
 index 8622744..5f4561e 100644
 --- a/src/shell/components.cmake
@@ -61,11 +24,24 @@ index 8622744..5f4561e 100644
      src/shell/dock/stack_view.cpp
      src/shell/dock/stack_view.h
  )
+diff --git a/src/shell/dock/CMakeLists.txt b/src/shell/dock/CMakeLists.txt
+index f98b767..9523675 100644
+--- a/src/shell/dock/CMakeLists.txt
++++ b/src/shell/dock/CMakeLists.txt
+@@ -11,6 +11,8 @@ add_library(cutefish-shell-dock STATIC
+     minimized_windows.h
+     stack_contents.cpp
+     stack_contents.h
++    thumbnail_maker.cpp
++    thumbnail_maker.h
+     trash_monitor.cpp
+     trash_monitor.h
+ )
 diff --git a/src/shell/dock/dock_stacks.cpp b/src/shell/dock/dock_stacks.cpp
-index bbaa24a..13d51f4 100644
+index cdbd2ef..8f2290f 100644
 --- a/src/shell/dock/dock_stacks.cpp
 +++ b/src/shell/dock/dock_stacks.cpp
-@@ -129,6 +129,12 @@ static const StandardFolder *standardFolder(const std::string &path)
+@@ -139,6 +139,12 @@ static const StandardFolder *standardFolder(const std::string &path)
      return it != paths.end() ? &folders[it - paths.begin()] : nullptr;
  }
  
@@ -78,17 +54,20 @@ index bbaa24a..13d51f4 100644
  struct DockStacks::Opening {
      enum class How {
          Nothing,
-@@ -222,21 +228,46 @@ std::shared_ptr<StackContents> DockStacks::contents(int row)
+@@ -156,6 +162,7 @@ struct DockStacks::Opening {
+ DockStacks::DockStacks(base::dbus::Connection *bus, Applications &applications, ApplicationLauncher &launcher,
+                        std::string settingsPath)
+     : m_bus(bus)
++    , m_thumbnails(std::make_shared<ThumbnailMaker>(bus))
+     , m_applications(applications)
+     , m_launcher(launcher)
+     , m_settingsPath(std::move(settingsPath))
+@@ -233,21 +240,24 @@ std::shared_ptr<StackContents> DockStacks::contents(int row)
  {
      Row &entry = m_rows[size_t(row)];
      if (!entry.contents) {
 -        entry.contents = std::make_shared<StackContents>(entry.stack.path, entry.stack.sort);
-+        entry.contents = std::make_shared<StackContents>(
-+                entry.stack.path, entry.stack.sort,
-+                [this, alive = std::weak_ptr<bool>(m_alive)](const std::string &path, std::function<void(bool)> done) {
-+                    if (!alive.expired())
-+                        makeThumbnail(path, std::move(done));
-+                });
++        entry.contents = std::make_shared<StackContents>(entry.stack.path, entry.stack.sort, m_thumbnails);
          entry.changed = entry.contents->changed.connect([this, path = entry.stack.path] {
              if (const int changed = indexOf(path); changed >= 0)
                  dataChanged(changed, changed);
@@ -100,23 +79,6 @@ index bbaa24a..13d51f4 100644
  }
  
 -// A folder shown as one is left alone until it is opened.
-+// By the file manager, as nothing decodes files here.
-+void DockStacks::makeThumbnail(const std::string &path, std::function<void(bool made)> done)
-+{
-+    const base::dbus::Proxy fileManager(m_bus, "org.cutefish.FileManager", "/FileManager", "org.cutefish.FileManager");
-+    if (!fileManager.isValid())
-+        return;
-+    m_calls.track([&](std::function<void()> finished) {
-+        return fileManager.callAsync(
-+                "makeThumbnail",
-+                [done, finished](const base::dbus::Reply &reply) {
-+                    done(reply.value<bool>().value_or(false));
-+                    finished();
-+                },
-+                path);
-+    });
-+}
-+
 +// A folder shown as one is left alone until it is opened, but for the one whose
 +// icon tells of downloads.
  void DockStacks::updateContents(Row &row)
@@ -129,10 +91,10 @@ index bbaa24a..13d51f4 100644
  }
  
 diff --git a/src/shell/dock/dock_stacks.h b/src/shell/dock/dock_stacks.h
-index f962c3d..c54c8ee 100644
+index 23c708d..344f4bf 100644
 --- a/src/shell/dock/dock_stacks.h
 +++ b/src/shell/dock/dock_stacks.h
-@@ -102,11 +102,15 @@ public:
+@@ -108,11 +108,15 @@ public:
      // notification tells what went wrong.
      void drop(const std::string &folder, const std::vector<std::string> &paths, bool copy);
  
@@ -147,15 +109,15 @@ index f962c3d..c54c8ee 100644
 +        base::Subscription arrived;
      };
      struct Opening;
-     // A running transfer of the file manager's service.
-@@ -125,6 +129,7 @@ private:
-     void lookForDownloads();
-     void change(const std::string &path, const std::function<void(DockStack &stack)> &apply);
-     void updateContents(Row &row);
-+    void makeThumbnail(const std::string &path, std::function<void(bool made)> done);
-     void save();
-     static Opening look(const std::string &path);
-     void open(const std::string &path, const Opening &opening);
+     struct Drop {
+@@ -154,6 +158,7 @@ private:
+     void tell(const std::string &folder, const std::string &reason);
+ 
+     base::dbus::Connection *m_bus;
++    std::shared_ptr<ThumbnailMaker> m_thumbnails;
+     Applications &m_applications;
+     ApplicationLauncher &m_launcher;
+     std::string m_settingsPath;
 diff --git a/src/shell/dock/dock_window.cpp b/src/shell/dock/dock_window.cpp
 index 6af3f17..590e113 100644
 --- a/src/shell/dock/dock_window.cpp
@@ -172,7 +134,7 @@ index 6af3f17..590e113 100644
          for (const auto &[id, icon] : m_applicationIcons)
              icon->setCount(m_shell->badges().count(id));
 diff --git a/src/shell/dock/dock_window.h b/src/shell/dock/dock_window.h
-index 6dd53dd..8631695 100644
+index 6dd53dd..62e9ebe 100644
 --- a/src/shell/dock/dock_window.h
 +++ b/src/shell/dock/dock_window.h
 @@ -223,6 +223,8 @@ private:
@@ -184,7 +146,21 @@ index 6dd53dd..8631695 100644
      uint32_t stackDropActions() const;
      uint32_t dropOnStacks();
      void announceGeometry();
-@@ -318,6 +320,8 @@ private:
+@@ -237,6 +239,8 @@ private:
+     void stackClicked(DockIcon *icon, uint32_t modifiers);
+     void openStack(DockIcon *icon);
+     void closeStack();
++    // From Quick Look, a window of another process.
++    void returnKeyboardToStack();
+     // Off screen while one of its items is dragged; it goes when the drag ends.
+     void concealDraggedStack();
+     // As a menu, with a submenu for each folder.
+@@ -314,10 +318,13 @@ private:
+     bool m_menuOpen = false;
+     std::unique_ptr<StackPopup> m_stackPopup;
+     std::string m_openStack;
++    base::Subscription m_keyboardReturn;
+     // While the folder for a list is read.
      std::string m_listPath;
      base::Subscription m_listRead;
      base::Timer m_listWait;
@@ -194,10 +170,10 @@ index 6dd53dd..8631695 100644
      base::Subscription m_dockMenuUpdate;
      bool m_dockMenuPrepared = false;
 diff --git a/src/shell/dock/dock_window_interaction.cpp b/src/shell/dock/dock_window_interaction.cpp
-index c5ee248..8ea942c 100644
+index 01c7e89..e8fd0f4 100644
 --- a/src/shell/dock/dock_window_interaction.cpp
 +++ b/src/shell/dock/dock_window_interaction.cpp
-@@ -612,6 +612,7 @@ uint32_t DockWindow::dropMove(const ui::PointF &position)
+@@ -628,6 +628,7 @@ uint32_t DockWindow::dropMove(const ui::PointF &position)
  
  void DockWindow::dropLeave()
  {
@@ -205,7 +181,7 @@ index c5ee248..8ea942c 100644
      setDropHovered(nullptr);
      if (m_drop.inArea) {
          m_drop.inArea = false;
-@@ -630,6 +631,7 @@ void DockWindow::dropLeave()
+@@ -646,6 +647,7 @@ void DockWindow::dropLeave()
  
  uint32_t DockWindow::dropAt(const ui::PointF &position)
  {
@@ -214,18 +190,27 @@ index c5ee248..8ea942c 100644
      uint32_t action = ui::NoAction;
      if (m_drop.inArea && m_drop.entered) {
 diff --git a/src/shell/dock/dock_window_stacks.cpp b/src/shell/dock/dock_window_stacks.cpp
-index 96ef0c1..8e3c4ba 100644
+index 96ef0c1..b2aab72 100644
 --- a/src/shell/dock/dock_window_stacks.cpp
 +++ b/src/shell/dock/dock_window_stacks.cpp
-@@ -39,6 +39,7 @@ namespace cutefish::shell {
+@@ -30,6 +30,7 @@
+ #include "ui/icon.h"
+ #include "ui/menu.h"
+ #include "ui/theme.h"
++#include "wm/window_manager.h"
+ 
+ using cutefish::i18n::tr;
+ 
+@@ -39,6 +40,8 @@ namespace cutefish::shell {
  static constexpr size_t kMostRows = 500;
  static constexpr double kRowWidth = 320;
  static constexpr std::chrono::milliseconds kListWait(150);
 +static constexpr std::chrono::milliseconds kHoldToOpen(700);
++static constexpr std::chrono::milliseconds kPreviewGoes(1000);
  
  void DockWindow::rebuildStacks()
  {
-@@ -125,7 +126,8 @@ void DockWindow::openStack(DockIcon *icon)
+@@ -125,11 +128,14 @@ void DockWindow::openStack(DockIcon *icon)
          place.available = {double(area.x()), double(area.y()), double(area.width()), double(area.height())};
      }
      m_openStack = icon->key();
@@ -235,7 +220,38 @@ index 96ef0c1..8e3c4ba 100644
      m_stackPopup->onOpen = [&stacks](const std::string &path) { stacks.openItem(path); };
      m_stackPopup->onShowInFileManager = [&stacks](const std::string &path) { stacks.showInFileManager(path); };
      m_stackPopup->onOpenInFileManager = [&stacks](const std::string &path) { stacks.openInFileManager(path); };
-@@ -301,6 +303,7 @@ void DockWindow::updateStackDrop()
++    m_stackPopup->onKeyboardReturned = [this] { returnKeyboardToStack(); };
+     m_stackPopup->onClosed = [this] {
++        m_keyboardReturn.reset();
+         const std::shared_ptr<StackPopup> closed(std::move(m_stackPopup));
+         core::mainLoop()->post([closed] {});
+         m_magnifier.setHeld(false);
+@@ -243,6 +249,24 @@ void DockWindow::closeStack()
+         m_stackPopup->close();
+ }
+ 
++void DockWindow::returnKeyboardToStack()
++{
++    wm::WindowManager *manager = m_shell->windowManager();
++    manager->returnPopupKeyboard();
++    // The preview's window may go only now, and what is active next would take
++    // the keyboard.
++    m_keyboardReturn = manager->activeWindowChanged.connect(
++            [this, until = std::chrono::steady_clock::now() + kPreviewGoes](wm::Window *) {
++                core::mainLoop()->post([this, alive = m_alive, until] {
++                    if (!*alive)
++                        return;
++                    m_keyboardReturn.reset();
++                    if (m_stackPopup && std::chrono::steady_clock::now() < until)
++                        m_shell->windowManager()->returnPopupKeyboard();
++                });
++            });
++}
++
+ void DockWindow::concealDraggedStack()
+ {
+     if (!m_stackPopup || !m_stackPopup->window())
+@@ -301,6 +325,7 @@ void DockWindow::updateStackDrop()
          setDropHovered(into);
      if (into)
          into->setDropHover(true);
@@ -243,7 +259,7 @@ index 96ef0c1..8e3c4ba 100644
      if (slot == m_drop.stackSlot)
          return;
      m_drop.stackSlot = slot;
-@@ -308,6 +311,20 @@ void DockWindow::updateStackDrop()
+@@ -308,6 +333,20 @@ void DockWindow::updateStackDrop()
      updateDropGap();
  }
  
@@ -265,7 +281,7 @@ index 96ef0c1..8e3c4ba 100644
  {
      if (m_drop.stackSlot >= 0) {
 diff --git a/src/shell/dock/stack_contents.cpp b/src/shell/dock/stack_contents.cpp
-index eada4ad..45f8a49 100644
+index 1b8c876..1669554 100644
 --- a/src/shell/dock/stack_contents.cpp
 +++ b/src/shell/dock/stack_contents.cpp
 @@ -5,9 +5,11 @@
@@ -277,10 +293,10 @@ index eada4ad..45f8a49 100644
  #include <filesystem>
  #include <optional>
 +#include <set>
- #include <string_view>
  
  #include <dirent.h>
-@@ -32,6 +34,7 @@ static constexpr std::chrono::milliseconds kSettle(100);
+ #include <errno.h>
+@@ -31,6 +33,7 @@ static constexpr std::chrono::milliseconds kSettle(100);
  static constexpr std::chrono::milliseconds kRetry(2000);
  static constexpr size_t kThumbnailBatch = 8;
  static constexpr size_t kMostThumbnailRequests = 200;
@@ -288,7 +304,7 @@ index eada4ad..45f8a49 100644
  static constexpr off_t kLargestLauncher = 256 * 1024;
  static constexpr uint32_t kWatched = IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_CLOSE_WRITE | IN_ATTRIB
          | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR;
-@@ -39,6 +42,7 @@ static constexpr uint32_t kWatched = IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_
+@@ -38,6 +41,7 @@ static constexpr uint32_t kWatched = IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_
  static constexpr uint32_t kParentWatched = IN_CREATE | IN_MOVED_TO | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF
          | IN_ONLYDIR;
  static constexpr size_t kLongestName = 255;
@@ -296,7 +312,7 @@ index eada4ad..45f8a49 100644
  
  struct StackContents::Watch {
      int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-@@ -91,6 +95,31 @@ static void readLauncher(StackItem &item)
+@@ -88,6 +92,36 @@ static void readLauncher(StackItem &item)
          item.iconName = entry->icon;
  }
  
@@ -310,52 +326,69 @@ index eada4ad..45f8a49 100644
 +                            [&item](std::string_view suffix) { return item.path.ends_with(suffix); });
 +}
 +
-+// What was finished elsewhere and is only moved here is not new.
++// What was finished elsewhere and is only moved here is not new, nor is one with
++// another name.
 +static bool hasArrival(const std::vector<StackItem> &before, const std::vector<StackItem> &now)
 +{
 +    std::set<std::string_view> known;
++    std::set<uint64_t> inodes;
 +    for (const StackItem &item : before) {
-+        if (isComplete(item))
++        if (isComplete(item)) {
 +            known.insert(item.path);
++            inodes.insert(item.inode);
++        }
 +    }
 +    const auto time = std::chrono::system_clock::now() - kNew;
 +    const int64_t since = std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count();
-+    return std::any_of(now.begin(), now.end(), [&known, since](const StackItem &item) {
-+        return item.modified >= since && isComplete(item) && !known.contains(item.path);
++    return std::any_of(now.begin(), now.end(), [&known, &inodes, since](const StackItem &item) {
++        return !item.folder && item.modified >= since && isComplete(item) && !known.contains(item.path)
++                && !inodes.contains(item.inode);
 +    });
 +}
 +
  static int64_t nanoseconds(const statx_timestamp &time)
  {
      return int64_t(time.tv_sec) * 1000000000 + time.tv_nsec;
-@@ -133,9 +162,10 @@ StackContents::Listing StackContents::list(const std::string &path, StackSort so
-         row.item.folder = entry->d_type == DT_DIR;
+@@ -139,9 +173,11 @@ StackContents::Listing StackContents::list(const std::string &path, StackSort so
          struct statx info;
-         if (statx(dirfd(directory), entry->d_name, AT_NO_AUTOMOUNT,
+         if (!(row.item.away && entry->d_type == DT_DIR)
+             && statx(dirfd(directory), entry->d_name, AT_NO_AUTOMOUNT | (row.item.away ? AT_SYMLINK_NOFOLLOW : 0),
 -                  STATX_TYPE | STATX_MTIME | STATX_CTIME | STATX_BTIME, &info)
-+                  STATX_TYPE | STATX_SIZE | STATX_MTIME | STATX_CTIME | STATX_BTIME, &info)
++                  STATX_TYPE | STATX_INO | STATX_SIZE | STATX_MTIME | STATX_CTIME | STATX_BTIME, &info)
              == 0) {
              row.item.folder = S_ISDIR(info.stx_mode);
 +            row.item.empty = !row.item.folder && info.stx_size == 0;
++            row.item.inode = info.stx_ino;
              row.item.modified = nanoseconds(info.stx_mtime);
              // Linux keeps no date added. A file moved or renamed into place
              // changes its inode then, which comes closest.
-@@ -176,12 +206,13 @@ StackContents::Listing StackContents::list(const std::string &path, StackSort so
+@@ -182,17 +218,24 @@ StackContents::Listing StackContents::list(const std::string &path, StackSort so
      return listing;
  }
  
 -StackContents::StackContents(std::string path, StackSort sort)
-+StackContents::StackContents(std::string path, StackSort sort, ThumbnailMaker maker)
++StackContents::StackContents(std::string path, StackSort sort, std::shared_ptr<ThumbnailMaker> maker)
      : m_path(std::move(path))
      , m_sort(sort)
      , m_watch(std::make_shared<Watch>())
      , m_mount(mountOf(m_path))
-     , m_mountsFd(open(kMountTable, O_RDONLY | O_CLOEXEC))
+     , m_mountsFd(open(mountTablePath().c_str(), O_RDONLY | O_CLOEXEC))
 +    , m_maker(std::move(maker))
  {
      m_settle.setSingleShot(true);
      m_settle.onTimeout = [this] { refresh(); };
-@@ -311,18 +342,21 @@ void StackContents::take(Listing listing, std::chrono::nanoseconds duration)
+     m_retry.setSingleShot(true);
+     m_retry.onTimeout = [this] { refresh(); };
++    if (m_maker) {
++        m_makerAvailable = m_maker->available.connect([this] {
++            m_waitsForMaker = false;
++            makeThumbnails();
++        });
++    }
+     if (m_watch->fd >= 0)
+         m_watchId = base::EventLoop::current()->watch(m_watch->fd, EPOLLIN, [this](uint32_t) { folderTouched(); });
+     if (m_mountsFd >= 0)
+@@ -317,18 +360,21 @@ void StackContents::take(Listing listing, std::chrono::nanoseconds duration)
          return;
      }
      const bool different = listing.state != m_state || listing.items != m_items;
@@ -379,7 +412,7 @@ index eada4ad..45f8a49 100644
      if (m_thumbnails.size() > kMostThumbnailRequests)
          m_thumbnails.pop_front();
      loadThumbnails();
-@@ -339,14 +373,19 @@ void StackContents::loadThumbnails()
+@@ -345,14 +391,19 @@ void StackContents::loadThumbnails()
      }
      std::vector<std::string> paths;
      for (const ThumbnailRequest &request : *batch)
@@ -401,7 +434,7 @@ index eada4ad..45f8a49 100644
      };
      m_loadingThumbnails = runOnFolderThread(
              m_path,
-@@ -361,4 +400,37 @@ void StackContents::loadThumbnails()
+@@ -367,4 +418,42 @@ void StackContents::loadThumbnails()
              });
  }
  
@@ -412,7 +445,7 @@ index eada4ad..45f8a49 100644
 +        m_unmade.clear();
 +    if (m_asked.size() > kMostAsked)
 +        m_asked.clear();
-+    while (!m_makingThumbnail && !m_unmade.empty()) {
++    while (!m_makingThumbnail && !m_waitsForMaker && !m_unmade.empty()) {
 +        ThumbnailRequest request = std::move(m_unmade.back());
 +        m_unmade.pop_back();
 +        const auto [asked, first] = m_asked.try_emplace({request.path, request.modified}, false);
@@ -426,12 +459,17 @@ index eada4ad..45f8a49 100644
 +            continue;
 +        }
 +        m_makingThumbnail = true;
-+        m_maker(request.path, [this, alive = std::weak_ptr<bool>(m_alive), request](bool made) {
++        m_maker->make(request.path, [this, alive = std::weak_ptr<bool>(m_alive),
++                                     request](ThumbnailMaker::Answer answer) {
 +            if (alive.expired())
 +                return;
 +            m_makingThumbnail = false;
-+            m_asked[{request.path, request.modified}] = made;
-+            if (made)
++            m_waitsForMaker = answer == ThumbnailMaker::Answer::NotNow;
++            if (m_waitsForMaker)
++                m_asked.erase({request.path, request.modified});
++            else
++                m_asked[{request.path, request.modified}] = answer == ThumbnailMaker::Answer::Made;
++            if (answer != ThumbnailMaker::Answer::None)
 +                m_unmade.push_back(request);
 +            makeThumbnails();
 +        });
@@ -440,7 +478,7 @@ index eada4ad..45f8a49 100644
 +
  } // namespace cutefish::shell
 diff --git a/src/shell/dock/stack_contents.h b/src/shell/dock/stack_contents.h
-index 0f56744..ed52f40 100644
+index cf38d4e..b63eefd 100644
 --- a/src/shell/dock/stack_contents.h
 +++ b/src/shell/dock/stack_contents.h
 @@ -10,6 +10,7 @@
@@ -450,30 +488,37 @@ index 0f56744..ed52f40 100644
 +#include <map>
  #include <memory>
  #include <string>
- #include <utility>
-@@ -37,6 +38,8 @@ struct StackItem {
-     // For an icon theme without the type's own.
-     std::string genericIconName;
+ #include <string_view>
+@@ -19,6 +20,7 @@
+ #include "base/signal.h"
+ #include "base/timer.h"
+ #include "shell/common/folder_threads.h"
++#include "shell/dock/thumbnail_maker.h"
+ #include "ui/image.h"
+ 
+ namespace cutefish::shell {
+@@ -40,6 +42,10 @@ struct StackItem {
      bool folder = false;
+     // On another volume that may not answer, so nothing more is known of it.
+     bool away = false;
 +    // Nothing in it yet, as a browser first makes the file.
 +    bool empty = false;
++    // The same after a rename; 0 for none known.
++    uint64_t inode = 0;
      // In nanoseconds; another one makes the thumbnail anew.
      int64_t modified = 0;
  
-@@ -61,7 +64,11 @@ public:
+@@ -68,7 +74,8 @@ public:
          std::vector<StackItem> items;
      };
  
 -    StackContents(std::string path, StackSort sort);
-+    // Has a thumbnail made for the cache by a process that may decode files;
-+    // `done` is called with whether there is one now.
-+    using ThumbnailMaker = std::function<void(const std::string &path, std::function<void(bool made)> done)>;
-+
-+    StackContents(std::string path, StackSort sort, ThumbnailMaker maker = {});
++    // Without a maker only the thumbnails there are.
++    StackContents(std::string path, StackSort sort, std::shared_ptr<ThumbnailMaker> maker = nullptr);
      ~StackContents();
  
      StackContents(const StackContents &) = delete;
-@@ -76,18 +83,27 @@ public:
+@@ -83,18 +90,27 @@ public:
      // and goes by itself is not woken in between.
      void refresh();
  
@@ -483,7 +528,7 @@ index 0f56744..ed52f40 100644
 +    // The picture the thumbnail cache has of the file, or gets of it; `done` is
 +    // not called when there is none.
 +    void loadThumbnail(const StackItem &item, std::function<void(const ui::Image &)> done);
-+    const ThumbnailMaker &thumbnailMaker() const { return m_maker; }
++    const std::shared_ptr<ThumbnailMaker> &thumbnailMaker() const { return m_maker; }
  
      base::Signal<> changed;
 +    // A file has just come, and is complete.
@@ -505,7 +550,7 @@ index 0f56744..ed52f40 100644
  
      static void watchAndList(const std::string &path, Watch &watch, const std::atomic<bool> &cancelled,
                               Listing &listing);
-@@ -95,6 +111,7 @@ private:
+@@ -102,6 +118,7 @@ private:
      void folderTouched();
      void mountsChanged();
      void loadThumbnails();
@@ -513,11 +558,13 @@ index 0f56744..ed52f40 100644
  
      std::string m_path;
      StackSort m_sort;
-@@ -115,6 +132,12 @@ private:
+@@ -122,6 +139,14 @@ private:
      std::chrono::nanoseconds m_readTime {0};
      std::deque<ThumbnailRequest> m_thumbnails;
      bool m_loadingThumbnails = false;
-+    ThumbnailMaker m_maker;
++    std::shared_ptr<ThumbnailMaker> m_maker;
++    base::Subscription m_makerAvailable;
++    bool m_waitsForMaker = false;
 +    // The cache has none of them.
 +    std::deque<ThumbnailRequest> m_unmade;
 +    bool m_makingThumbnail = false;
@@ -572,12 +619,12 @@ index 3ddbda0..237acb5 100644
      StackFan();
      ~StackFan() override;
 diff --git a/src/shell/dock/stack_item_icon.cpp b/src/shell/dock/stack_item_icon.cpp
-index 7987857..ffe848a 100644
+index cbd22ce..31277af 100644
 --- a/src/shell/dock/stack_item_icon.cpp
 +++ b/src/shell/dock/stack_item_icon.cpp
 @@ -27,7 +27,7 @@ void StackItemIcon::setItem(const StackItem &item, const std::shared_ptr<StackCo
      m_alive = std::make_shared<bool>(true);
-     if (item.folder)
+     if (item.folder || item.away)
          return;
 -    contents->loadThumbnail(item.path, [this, alive = std::weak_ptr<bool>(m_alive)](const ui::Image &thumbnail) {
 +    contents->loadThumbnail(item, [this, alive = std::weak_ptr<bool>(m_alive)](const ui::Image &thumbnail) {
@@ -585,7 +632,7 @@ index 7987857..ffe848a 100644
              return;
          m_thumbnail = thumbnail;
 diff --git a/src/shell/dock/stack_popup.cpp b/src/shell/dock/stack_popup.cpp
-index 1909205..a41e1a6 100644
+index 1909205..b1af19f 100644
 --- a/src/shell/dock/stack_popup.cpp
 +++ b/src/shell/dock/stack_popup.cpp
 @@ -26,6 +26,8 @@ namespace cutefish::shell {
@@ -597,7 +644,7 @@ index 1909205..a41e1a6 100644
  // A folder read this fast opens at once, without a sign of loading.
  static constexpr std::chrono::milliseconds kWait(150);
  static constexpr std::chrono::milliseconds kTypingPause(1000);
-@@ -66,10 +68,11 @@ private:
+@@ -66,11 +68,17 @@ private:
  };
  
  StackPopup::StackPopup(ui::Window *parent, const StackPlace &place, std::shared_ptr<StackContents> contents,
@@ -608,9 +655,15 @@ index 1909205..a41e1a6 100644
      , m_viewWanted(view)
 +    , m_preview(bus)
  {
++    m_preview.onKey = [this](const ui::KeyEvent &event) { keyPress(event); };
++    m_preview.onKeyboardReturned = [this] {
++        if (!m_closed && onKeyboardReturned)
++            onKeyboardReturned();
++    };
      m_levels.push_back({std::move(contents), {}});
      m_changed = m_levels.back().contents->changed.connect([this] { contentsChanged(); });
-@@ -124,7 +127,7 @@ bool StackPopup::opensAsFan() const
+     m_wait.setSingleShot(true);
+@@ -124,7 +132,7 @@ bool StackPopup::opensAsFan() const
          return false;
      const int capacity = StackFan::capacity(m_place.tip.y - m_place.available.y);
      return m_viewWanted == DockStack::View::Fan ? capacity > 0
@@ -619,7 +672,7 @@ index 1909205..a41e1a6 100644
  }
  
  void StackPopup::showLevel()
-@@ -222,7 +225,7 @@ void StackPopup::contentsChanged()
+@@ -222,7 +230,7 @@ void StackPopup::contentsChanged()
  void StackPopup::enter(const StackItem &item)
  {
      const StackContents &shown = contents();
@@ -628,7 +681,7 @@ index 1909205..a41e1a6 100644
      m_changed = m_levels.back().contents->changed.connect([this] { contentsChanged(); });
      showLevel();
  }
-@@ -261,13 +264,43 @@ void StackPopup::activate(int index, uint32_t modifiers)
+@@ -261,13 +269,47 @@ void StackPopup::activate(int index, uint32_t modifiers)
          enter(item);
          return;
      }
@@ -649,12 +702,16 @@ index 1909205..a41e1a6 100644
 +// Quick Look, while it is open, is of the item the keys lead to.
  bool StackPopup::keyPress(const ui::KeyEvent &event)
 +{
++    if (m_closed || !m_view)
++        return false;
 +    if (event.key == ui::key::Escape && m_preview.isShown()) {
 +        m_preview.close();
 +        return true;
 +    }
 +    const StackItem *item = currentItem();
 +    if (event.key == ui::key::Space && m_typed.empty()) {
++        if (event.repeat)
++            return true;
 +        if (m_preview.isShown())
 +            m_preview.close();
 +        else if (item)
@@ -673,7 +730,7 @@ index 1909205..a41e1a6 100644
      const bool command = event.modifiers & (ui::SuperModifier | ui::ControlModifier);
      switch (event.key) {
 diff --git a/src/shell/dock/stack_popup.h b/src/shell/dock/stack_popup.h
-index 646c893..c08fce5 100644
+index 646c893..f5daaff 100644
 --- a/src/shell/dock/stack_popup.h
 +++ b/src/shell/dock/stack_popup.h
 @@ -13,6 +13,7 @@
@@ -697,7 +754,16 @@ index 646c893..c08fce5 100644
      ~StackPopup();
  
      StackPopup(const StackPopup &) = delete;
-@@ -88,6 +90,9 @@ private:
+@@ -63,6 +65,8 @@ public:
+     std::function<void(const std::string &path)> onOpen;
+     std::function<void(const std::string &path)> onShowInFileManager;
+     std::function<void(const std::string &path)> onOpenInFileManager;
++    // Quick Look had it.
++    std::function<void()> onKeyboardReturned;
+     // Last of all: it may destroy the popup on the next loop turn.
+     std::function<void()> onClosed;
+ 
+@@ -88,6 +92,9 @@ private:
      void later(std::function<void()> work);
      void activate(int index, uint32_t modifiers);
      bool keyPress(const ui::KeyEvent &event);
@@ -707,7 +773,7 @@ index 646c893..c08fce5 100644
      void find(const std::string &text);
      void drag(StackCell &cell, ui::PointF point);
  
-@@ -105,6 +110,7 @@ private:
+@@ -105,6 +112,7 @@ private:
      base::Timer m_wait;
      std::string m_typed;
      base::Timer m_typing;
@@ -717,10 +783,10 @@ index 646c893..c08fce5 100644
  
 diff --git a/src/shell/dock/stack_preview.cpp b/src/shell/dock/stack_preview.cpp
 new file mode 100644
-index 0000000..9fc0931
+index 0000000..d570703
 --- /dev/null
 +++ b/src/shell/dock/stack_preview.cpp
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,106 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -732,12 +798,35 @@ index 0000000..9fc0931
 +#include "base/json.h"
 +#include "base/url.h"
 +#include "shell/dock/stack_contents.h"
++#include "ui/keys.h"
 +
 +namespace cutefish::shell {
 +
 +static constexpr const char *kService = "org.cutefish.FilePreview";
 +// Tells its clients apart.
 +static constexpr const char *kSource = "dock-stack";
++
++// As the service writes them.
++static uint32_t keyFrom(int32_t code)
++{
++    switch (code) {
++    case 0x01000012:
++        return ui::key::Left;
++    case 0x01000013:
++        return ui::key::Up;
++    case 0x01000014:
++        return ui::key::Right;
++    case 0x01000015:
++        return ui::key::Down;
++    }
++    return 0;
++}
++
++static uint32_t modifiersFrom(int32_t bits)
++{
++    return (bits & 0x02000000 ? ui::ShiftModifier : 0) | (bits & 0x04000000 ? ui::ControlModifier : 0)
++            | (bits & 0x08000000 ? ui::AltModifier : 0) | (bits & 0x10000000 ? ui::SuperModifier : 0);
++}
 +
 +StackPreview::StackPreview(base::dbus::Connection *bus)
 +    : m_service(bus, kService, "/org/cutefish/FilePreview", kService)
@@ -748,6 +837,17 @@ index 0000000..9fc0931
 +        // Of one shown again since.
 +        if (!std::exchange(m_closing, false))
 +            m_shown = m_shown && message.argument<bool>().value_or(false);
++    });
++    m_keys = m_service.onSignal("Navigate", [this](const base::dbus::Message &message) {
++        std::string source;
++        int32_t key = 0;
++        int32_t modifiers = 0;
++        if (message.read(source, key, modifiers) && source == kSource && keyFrom(key) && onKey)
++            onKey({.key = keyFrom(key), .modifiers = modifiersFrom(modifiers)});
++    });
++    m_focus = m_service.onSignal("RestoreFocus", [this](const base::dbus::Message &message) {
++        if (message.argument<std::string>() == kSource && onKeyboardReturned)
++            onKeyboardReturned();
 +    });
 +}
 +
@@ -795,10 +895,10 @@ index 0000000..9fc0931
 +} // namespace cutefish::shell
 diff --git a/src/shell/dock/stack_preview.h b/src/shell/dock/stack_preview.h
 new file mode 100644
-index 0000000..ab92fa8
+index 0000000..e9c58d3
 --- /dev/null
 +++ b/src/shell/dock/stack_preview.h
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,56 @@
 +// Copyright 2026 Reion Wong <reionwong@gmail.com>
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -806,9 +906,11 @@ index 0000000..ab92fa8
 +#ifndef CUTEFISH_SHELL_DOCK_STACK_PREVIEW_H_
 +#define CUTEFISH_SHELL_DOCK_STACK_PREVIEW_H_
 +
++#include <functional>
 +#include <string>
 +
 +#include "base/dbus.h"
++#include "ui/event.h"
 +
 +namespace cutefish::shell {
 +
@@ -832,11 +934,19 @@ index 0000000..ab92fa8
 +    void update(const StackItem &item, double scale);
 +    void close();
 +
++    // The window has the keyboard, and hands on the keys that lead to another
++    // item.
++    std::function<void(const ui::KeyEvent &event)> onKey;
++    // It is closed, or about to go, and with it the keyboard.
++    std::function<void()> onKeyboardReturned;
++
 +private:
 +    void send(const char *method, const StackItem &item, double scale);
 +
 +    base::dbus::Proxy m_service;
 +    base::dbus::Match m_visibility;
++    base::dbus::Match m_keys;
++    base::dbus::Match m_focus;
 +    bool m_shown = false;
 +    // The service has yet to tell of the last close().
 +    bool m_closing = false;
@@ -845,8 +955,166 @@ index 0000000..ab92fa8
 +} // namespace cutefish::shell
 +
 +#endif // CUTEFISH_SHELL_DOCK_STACK_PREVIEW_H_
+diff --git a/src/shell/dock/thumbnail_maker.cpp b/src/shell/dock/thumbnail_maker.cpp
+new file mode 100644
+index 0000000..693ae76
+--- /dev/null
++++ b/src/shell/dock/thumbnail_maker.cpp
+@@ -0,0 +1,61 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "shell/dock/thumbnail_maker.h"
++
++#include <chrono>
++#include <utility>
++
++namespace cutefish::shell {
++
++static constexpr const char *kFileManager = "org.cutefish.FileManager";
++static constexpr std::chrono::seconds kBusy(5);
++
++ThumbnailMaker::ThumbnailMaker(base::dbus::Connection *bus)
++    : m_fileManager(bus, kFileManager, "/FileManager", kFileManager)
++{
++    m_busy.setSingleShot(true);
++    m_busy.onTimeout = [this] { available(); };
++    if (!bus)
++        return;
++    m_watch = bus->watchName(kFileManager, [this](const std::string &owner) {
++        if (std::exchange(m_running, !owner.empty()) != m_running && m_running)
++            available();
++    });
++}
++
++// An error about the file itself is a no, also when the file manager has gone
++// down with it: that one is better not asked for again.
++static bool isAboutTheService(const std::string &error)
++{
++    return error == "org.cutefish.FileManager.Error.Busy" || error == "org.freedesktop.DBus.Error.ServiceUnknown"
++            || error == "org.freedesktop.DBus.Error.NameHasNoOwner"
++            || error.starts_with("org.freedesktop.DBus.Error.Spawn.");
++}
++
++void ThumbnailMaker::make(const std::string &path, std::function<void(Answer answer)> done)
++{
++    if (!m_fileManager.isValid()) {
++        done(Answer::None);
++        return;
++    }
++    m_calls.track([&](std::function<void()> finished) {
++        return m_fileManager.callAsync(
++                "makeThumbnail",
++                [this, done, finished](const base::dbus::Reply &reply) {
++                    Answer answer = reply.value<bool>().value_or(false) ? Answer::Made : Answer::None;
++                    if (isAboutTheService(reply.error().name)) {
++                        answer = Answer::NotNow;
++                        // Else its name tells when it is back.
++                        if (m_running)
++                            m_busy.start(kBusy);
++                    }
++                    done(answer);
++                    finished();
++                },
++                path);
++    });
++}
++
++} // namespace cutefish::shell
+diff --git a/src/shell/dock/thumbnail_maker.h b/src/shell/dock/thumbnail_maker.h
+new file mode 100644
+index 0000000..1c9085b
+--- /dev/null
++++ b/src/shell/dock/thumbnail_maker.h
+@@ -0,0 +1,51 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CUTEFISH_SHELL_DOCK_THUMBNAIL_MAKER_H_
++#define CUTEFISH_SHELL_DOCK_THUMBNAIL_MAKER_H_
++
++#include <functional>
++#include <string>
++
++#include "base/dbus.h"
++#include "base/signal.h"
++#include "base/timer.h"
++#include "shell/common/pending_calls.h"
++
++namespace cutefish::shell {
++
++// Has the file manager make thumbnails for the cache, as no file is decoded
++// here.
++class ThumbnailMaker
++{
++public:
++    enum class Answer {
++        Made,
++        // There is none of this file.
++        None,
++        // Nobody there to ask, or too busy: again once `available`.
++        NotNow,
++    };
++
++    // `bus` may be null.
++    explicit ThumbnailMaker(base::dbus::Connection *bus);
++
++    ThumbnailMaker(const ThumbnailMaker &) = delete;
++    ThumbnailMaker &operator=(const ThumbnailMaker &) = delete;
++
++    void make(const std::string &path, std::function<void(Answer answer)> done);
++
++    base::Signal<> available;
++
++private:
++    base::dbus::Proxy m_fileManager;
++    base::dbus::NameWatch m_watch;
++    bool m_running = false;
++    base::Timer m_busy;
++    PendingCalls m_calls;
++};
++
++} // namespace cutefish::shell
++
++#endif // CUTEFISH_SHELL_DOCK_THUMBNAIL_MAKER_H_
+diff --git a/src/wm/window_manager.cpp b/src/wm/window_manager.cpp
+index 54aceb9..7877ee1 100644
+--- a/src/wm/window_manager.cpp
++++ b/src/wm/window_manager.cpp
+@@ -1429,6 +1429,15 @@ void WindowManager::updatePopupKeyboard()
+     }
+ }
+ 
++void WindowManager::returnPopupKeyboard()
++{
++    if (m_keyboardGrab)
++        return;
++    m_popupKeyboardRoot = nullptr;
++    m_popupKeyboardSurface = nullptr;
++    updatePopupKeyboard();
++}
++
+ bool WindowManager::isCaptureWindow(const Window *window) const
+ {
+     return window && layerFor(window) == StackingLayer::Capture;
+diff --git a/src/wm/window_manager.h b/src/wm/window_manager.h
+index b9fed23..a680654 100644
+--- a/src/wm/window_manager.h
++++ b/src/wm/window_manager.h
+@@ -136,6 +136,9 @@ public:
+     // Keyboard focus without activation, until the window is hidden or destroyed.
+     void setKeyboardGrab(Window *window);
+     Window *keyboardGrab() const { return m_keyboardGrab; }
++    // Lends the keyboard to the open popups again, which a window activated in
++    // between has taken from them.
++    void returnPopupKeyboard();
+ 
+     // Ctrl+Shift+V to a terminal, Ctrl+V elsewhere, after held keys are released.
+     void sendPaste();
 diff --git a/tests/shell/dock_stacks_test.cpp b/tests/shell/dock_stacks_test.cpp
-index 798e2fa..2eaa7e5 100644
+index 80e788f..2c00941 100644
 --- a/tests/shell/dock_stacks_test.cpp
 +++ b/tests/shell/dock_stacks_test.cpp
 @@ -2,6 +2,7 @@
@@ -857,7 +1125,16 @@ index 798e2fa..2eaa7e5 100644
  #include <atomic>
  #include <chrono>
  #include <filesystem>
-@@ -59,6 +60,9 @@ public:
+@@ -41,7 +42,7 @@ namespace {
+ class FakeServices
+ {
+ public:
+-    explicit FakeServices(dbus::Connection *bus)
++    explicit FakeServices(dbus::Connection *bus, bool fileManagerRuns = true)
+         : manager(bus, "/FileManager", "org.cutefish.FileManager")
+         , standard(bus, "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1")
+         , runtime(bus, "/AppRuntime", "org.cutefish.AppRuntime")
+@@ -59,10 +60,13 @@ public:
              calls.push_back("launch " + id + (files.empty() ? std::string() : ' ' + files.front()));
              return uint32_t(1);
          });
@@ -867,6 +1144,11 @@ index 798e2fa..2eaa7e5 100644
          EXPECT_TRUE(manager.publish());
          EXPECT_TRUE(standard.publish());
          EXPECT_TRUE(runtime.publish());
+-        EXPECT_TRUE(bus->requestName("org.cutefish.FileManager"));
++        EXPECT_TRUE(!fileManagerRuns || bus->requestName("org.cutefish.FileManager"));
+         EXPECT_TRUE(bus->requestName("org.freedesktop.FileManager1"));
+         EXPECT_TRUE(bus->requestName("org.cutefish.AppRuntime"));
+     }
 @@ -71,6 +75,7 @@ public:
      dbus::Object standard;
      dbus::Object runtime;
@@ -900,7 +1182,7 @@ index 798e2fa..2eaa7e5 100644
  } // namespace
  
  TEST_F(DockStacksTest, ListsAFolderInTheOrderAskedFor)
-@@ -368,33 +391,86 @@ TEST_F(DockStacksTest, OnlyAThumbnailOfTheFileAsItIsCounts)
+@@ -401,33 +424,134 @@ TEST_F(DockStacksTest, OnlyAThumbnailOfTheFileAsItIsCounts)
      std::filesystem::create_directories(cache);
      EXPECT_TRUE(shell::cachedThumbnail(path).isNull());
  
@@ -967,6 +1249,49 @@ index 798e2fa..2eaa7e5 100644
 +    std::filesystem::remove(thumbnail);
 +}
 +
++TEST_F(DockStacksTest, AMissingFileManagerIsAskedOnceItIsThere)
++{
++    dbus::Connection *bus = dbus::Connection::session(core::mainLoop());
++    // Kept from the tests before.
++    bus->releaseName("org.cutefish.FileManager");
++    FakeServices services(bus, false);
++    write("first.png", "not read", 1000);
++    write("second.png", "not read", 1000);
++    const std::string cache = base::paths::cacheHome() + "/thumbnails/large";
++    std::filesystem::create_directories(cache);
++    const auto thumbnail = [&](const std::string &path) { return cache + '/' + shell::thumbnailFileName(path); };
++    services.makeThumbnail = [&](const std::string &path) {
++        services.calls.push_back(std::filesystem::path(path).filename());
++        std::ofstream(thumbnail(path), std::ios::binary) << thumbnailWithTime("1000");
++        return true;
++    };
++    start("[Dock]\nStacks=name folder grid " + folder + "\n", bus);
++    const auto contents = stacks->contents(0);
++    ASSERT_TRUE(test::runUntil([&] { return contents->state() == StackContents::State::Ready; }));
++    int shown = 0;
++    const auto load = [&](size_t item) {
++        contents->loadThumbnail(contents->items().at(item),
++                                [&](const ui::Image &image) { shown += image.width() == 4; });
++    };
++    load(0);
++    test::runFor(std::chrono::milliseconds(200));
++    EXPECT_TRUE(services.calls.empty());
++    ASSERT_TRUE(bus->requestName("org.cutefish.FileManager"));
++    EXPECT_TRUE(test::runUntil([&] { return shown == 1; }));
++
++    // It goes, and comes back.
++    bus->releaseName("org.cutefish.FileManager");
++    test::runFor(std::chrono::milliseconds(50));
++    load(1);
++    test::runFor(std::chrono::milliseconds(200));
++    EXPECT_EQ(1, shown);
++    ASSERT_TRUE(bus->requestName("org.cutefish.FileManager"));
++    EXPECT_TRUE(test::runUntil([&] { return shown == 2; }));
++    EXPECT_EQ((Names {"first.png", "second.png"}), services.calls);
++    for (const shell::StackItem &item : contents->items())
++        std::filesystem::remove(thumbnail(item.path));
++}
++
 +TEST_F(DockStacksTest, OnlyAFinishedDownloadArrives)
 +{
 +    write("old.zip");
@@ -995,7 +1320,12 @@ index 798e2fa..2eaa7e5 100644
 +    ASSERT_EQ(0, utimensat(AT_FDCWD, directory.filePath("other.zip").c_str(), times, 0));
 +    std::filesystem::rename(directory.filePath("other.zip"), folder + "/other.zip");
 +    ASSERT_TRUE(changed());
-+    std::filesystem::remove(folder + "/new.zip");
++    // Neither has a new folder, nor a file with another name.
++    std::filesystem::create_directory(folder + "/New folder");
++    ASSERT_TRUE(changed());
++    std::filesystem::rename(folder + "/new.zip", folder + "/renamed.zip");
++    ASSERT_TRUE(changed());
++    std::filesystem::remove(folder + "/renamed.zip");
 +    ASSERT_TRUE(changed());
 +    EXPECT_EQ(1, arrived);
 +}
@@ -1003,7 +1333,7 @@ index 798e2fa..2eaa7e5 100644
  TEST_F(DockStacksTest, DownloadsIsThereOnceByDefault)
  {
      const std::string downloads = base::paths::userDirectory(base::paths::UserDirectory::Downloads);
-@@ -413,6 +489,12 @@ TEST_F(DockStacksTest, DownloadsIsThereOnceByDefault)
+@@ -446,6 +570,12 @@ TEST_F(DockStacksTest, DownloadsIsThereOnceByDefault)
      EXPECT_EQ(DockStack::View::Fan, stacks->at(0).view);
      EXPECT_EQ("Downloads", stacks->name(0));
      EXPECT_EQ("folder-download", stacks->iconName(0));
@@ -1017,7 +1347,7 @@ index 798e2fa..2eaa7e5 100644
      EXPECT_EQ("files", base::Settings(directory.filePath("shell.conf")).stringListValue("Dock/Pinned").front());
  
 diff --git a/tests/shell/shell_components_test.cpp b/tests/shell/shell_components_test.cpp
-index 8b1c8be..eb252ca 100644
+index 8b1c8be..19ce5ea 100644
 --- a/tests/shell/shell_components_test.cpp
 +++ b/tests/shell/shell_components_test.cpp
 @@ -12,6 +12,7 @@
@@ -1055,7 +1385,7 @@ index 8b1c8be..eb252ca 100644
      ASSERT_TRUE(test::runUntil([&] {
          frame();
          return popup->fan()->children().back()->transform().isIdentity();
-@@ -2461,6 +2471,89 @@ TEST_F(DockStackTest, ADragFromADeadVolumeKeepsNothingElseWaiting)
+@@ -2461,6 +2471,184 @@ TEST_F(DockStackTest, ADragFromADeadVolumeKeepsNothingElseWaiting)
      *dead = false;
  }
  
@@ -1133,12 +1463,107 @@ index 8b1c8be..eb252ca 100644
 +    key(KEY_ESC);
 +    EXPECT_EQ("hide", next());
 +    EXPECT_NE(nullptr, dock->openStack());
-+    key(KEY_SPACE);
-+    EXPECT_EQ("show Beta.txt", next());
++    // Held down, it is still one press.
++    input::KeyRepeatSettings repeat = seat.keyRepeatSettings();
++    repeat.enabled = true;
++    repeat.delay = repeat.interval = std::chrono::milliseconds(20);
++    seat.setKeyRepeatSettings(repeat);
++    input.onKey(at(clock += 5), KEY_SPACE, true);
++    test::runFor(std::chrono::milliseconds(200));
++    input.onKey(at(clock += 5), KEY_SPACE, false);
++    EXPECT_EQ(std::vector<std::string> {"show Beta.txt"}, calls);
++    calls.clear();
 +    key(KEY_SPACE);
 +    EXPECT_EQ("hide", next());
 +    key(KEY_ESC);
 +    EXPECT_EQ(nullptr, dock->openStack());
++    bus->releaseName("org.cutefish.FilePreview");
++}
++
++// The real one is a window that is activated, and takes the keyboard.
++TEST_F(DockStackTest, QuickLookHandsTheKeyboardBack)
++{
++    namespace dbus = base::dbus;
++    dbus::Connection *bus = dbus::Connection::session(core::mainLoop());
++    createShell(bus);
++    shell::ShellWindow application(shell.get(), wm::WindowRole::Normal);
++    application.setContentView(std::make_unique<ui::View>());
++    application.setGeometry(base::Rect(100, 100, 300, 200));
++    application.show();
++    frame();
++    const auto focused = [&](const shell::ShellWindow &window) { return seat.focusedSurface() == window.surface(); };
++    ASSERT_TRUE(focused(application));
++
++    dbus::Object service(bus, "/org/cutefish/FilePreview", "org.cutefish.FilePreview");
++    std::unique_ptr<shell::ShellWindow> preview;
++    int updates = 0;
++    int toggles = 0;
++    service.addMethod("Toggle", [&](const std::string &, const std::string &) {
++        ++toggles;
++        preview = std::make_unique<shell::ShellWindow>(shell.get(), wm::WindowRole::Normal);
++        preview->setContentView(std::make_unique<ui::View>());
++        preview->setGeometry(base::Rect(500, 100, 300, 200));
++        preview->show();
++        service.emitSignal("VisibilityChanged", true);
++    });
++    service.addMethod("Update", [&](const std::string &, const std::string &) { ++updates; });
++    service.addMethod("Release", [](const std::string &) {});
++    service.addSignal("VisibilityChanged", "b");
++    service.addSignal("Navigate", "sii");
++    service.addSignal("RestoreFocus", "s");
++    ASSERT_TRUE(service.publish());
++    ASSERT_TRUE(bus->requestName("org.cutefish.FilePreview"));
++
++    auto *dock = openStacks("name stack grid " + folder);
++    openGrid(dock);
++    const auto current = [&] { return dock->openStack() ? dock->openStack()->grid()->current() : -2; };
++    key(KEY_RIGHT);
++    const int first = current();
++    ASSERT_GE(first, 0);
++    const std::string source = "dock-stack";
++    const auto restore = [&] {
++        service.emitSignal("VisibilityChanged", false);
++        service.emitSignal("RestoreFocus", std::string("another"));
++        service.emitSignal("RestoreFocus", source);
++    };
++    for (const bool goesFirst : {false, true}) {
++        const int before = current();
++        key(KEY_SPACE);
++        ASSERT_TRUE(test::runUntil([&] {
++            frame();
++            return preview && focused(*preview);
++        }));
++        // Its own keys, of which it hands on what leads to another item.
++        key(KEY_RIGHT);
++        EXPECT_EQ(before, current());
++        updates = 0;
++        service.emitSignal("Navigate", std::string("another"), int32_t(0x01000014), int32_t(0));
++        service.emitSignal("Navigate", source, int32_t(0x01000014), int32_t(0));
++        EXPECT_TRUE(test::runUntil([&] { return updates == 1; }));
++        EXPECT_EQ(before + 1, current());
++
++        if (goesFirst) {
++            preview.reset();
++            frame();
++            EXPECT_TRUE(focused(application));
++            restore();
++        } else {
++            restore();
++            test::runFor(std::chrono::milliseconds(50));
++            preview.reset();
++        }
++        test::runFor(std::chrono::milliseconds(50));
++        frame();
++        EXPECT_FALSE(focused(application));
++        key(KEY_LEFT);
++        EXPECT_EQ(before, current());
++    }
++    EXPECT_EQ(2, toggles);
++
++    // With the stack closed the application has it again.
++    key(KEY_ESC);
++    EXPECT_EQ(nullptr, dock->openStack());
++    EXPECT_TRUE(focused(application));
 +    bus->releaseName("org.cutefish.FilePreview");
 +}
 +
