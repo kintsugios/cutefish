@@ -1,0 +1,65 @@
+diff --git a/src/ui/row_combo_box.cpp b/src/ui/row_combo_box.cpp
+index e3181cc..0521e14 100644
+--- a/src/ui/row_combo_box.cpp
++++ b/src/ui/row_combo_box.cpp
+@@ -43,6 +43,9 @@ void RowComboBox::setItems(std::vector<std::string> items)
+ 
+ void RowComboBox::setItems(std::vector<Item> items)
+ {
++    // An open list shows the old items, and its rows choose by their index.
++    if (m_menu && m_menu->isOpen() && items != m_items)
++        m_menu->close();
+     m_items = std::move(items);
+     if (m_current >= count())
+         m_current = count() - 1;
+diff --git a/src/ui/row_combo_box.h b/src/ui/row_combo_box.h
+index cf3498e..3052d96 100644
+--- a/src/ui/row_combo_box.h
++++ b/src/ui/row_combo_box.h
+@@ -29,6 +29,7 @@ public:
+         std::string text;
+         // A theme icon name; empty for none.
+         std::string icon;
++        bool operator==(const Item&) const = default;
+     };
+ 
+     explicit RowComboBox(std::vector<std::string> items = {});
+diff --git a/tests/controls_test.cpp b/tests/controls_test.cpp
+index 01a204f..2205a38 100644
+--- a/tests/controls_test.cpp
++++ b/tests/controls_test.cpp
+@@ -22,6 +22,7 @@
+ #include "ui/layout.h"
+ #include "ui/menu.h"
+ #include "ui/painter.h"
++#include "ui/row_combo_box.h"
+ #include "ui/segmented_control.h"
+ #include "ui/slider.h"
+ #include "ui/switch.h"
+@@ -375,6 +376,26 @@ TEST(ControlsTest, ComboBoxClosesItsListForNewItems)
+         EXPECT_LT(index, int(box->items().size()));
+ }
+ 
++TEST(ControlsTest, RowComboBoxClosesItsListForNewItems)
++{
++    Window window;
++    RowComboBox* box =
++        host(window, std::make_unique<RowComboBox>(std::vector<std::string>{"One", "Two", "Three"}));
++    std::vector<int> activated;
++    box->onActivated = [&activated](int index) { activated.push_back(index); };
++    TestInput::click(window, {20, 15});
++    box->setItems(std::vector<std::string>{"One", "Two", "Three"});
++    TestInput::typeKey(window, key::End);
++    TestInput::typeKey(window, key::Return);
++    EXPECT_EQ(activated, std::vector<int>{2});
++    TestInput::click(window, {20, 15});
++    box->setItems(std::vector<std::string>{"Only"});
++    TestInput::typeKey(window, key::End);
++    TestInput::typeKey(window, key::Return);
++    EXPECT_EQ(activated, std::vector<int>{2});
++    EXPECT_EQ(box->currentText(), "Only");
++}
++
+ // At its size hint the box leaves its longest item the width it is drawn at,
+ // at whole and fractional scales, hinted or not.
+ TEST(ControlsTest, ComboBoxFitsItsLongestItem)
