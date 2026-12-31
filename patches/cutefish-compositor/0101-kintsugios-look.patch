@@ -677,3 +677,135 @@ index ca3dd12..7eb4cc8 100644
      EXPECT_NEAR(400, plate.y() + plate.height() / 2.0, 0.5);
  }
  
+diff --git a/tests/shadow_controller_test.cpp b/tests/shadow_controller_test.cpp
+index f52a0b6..0d5c0dd 100644
+--- a/tests/shadow_controller_test.cpp
++++ b/tests/shadow_controller_test.cpp
+@@ -554,7 +554,7 @@ TEST_F(ShadowControllerTest, DragRestoreWithClientMarginsRestoresFloatingVisuals
+     manager.eventHandler()->onPointerMotion(base::PointF(500, 300));
+     ASSERT_TRUE(window->isRestoringFromDrag());
+     EXPECT_EQ(elevationOf(window), ShadowElevation::Active);
+-    EXPECT_EQ(visual->state().shape.radius, 14);
++    EXPECT_EQ(visual->state().shape.radius, 20);
+ 
+     const base::Size restored = window->contentBounds().size();
+     shell->acknowledgeConfigure(recorders.back()->serials.back());
+@@ -562,11 +562,11 @@ TEST_F(ShadowControllerTest, DragRestoreWithClientMarginsRestoresFloatingVisuals
+     attach(shell->rootSurface(), restored + base::Size(24, 24));
+     shell->rootSurface()->commit();
+     EXPECT_EQ(elevationOf(window), ShadowElevation::Active);
+-    EXPECT_EQ(visual->state().shape.radius, 14);
++    EXPECT_EQ(visual->state().shape.radius, 20);
+     EXPECT_TRUE(visual->state().drawOutline);
+     manager.eventHandler()->completeDrag(ToplevelEventHandler::DragResult::Success);
+     EXPECT_EQ(elevationOf(window), ShadowElevation::Active);
+-    EXPECT_EQ(visual->state().shape.radius, 14);
++    EXPECT_EQ(visual->state().shape.radius, 20);
+ }
+ 
+ TEST_F(ShadowControllerTest, BoundsChangesUpdateShadow)
+diff --git a/tests/shadow_pixel_test.cpp b/tests/shadow_pixel_test.cpp
+index 5e6146b..3dba0ad 100644
+--- a/tests/shadow_pixel_test.cpp
++++ b/tests/shadow_pixel_test.cpp
+@@ -975,8 +975,8 @@ TEST_F(ShadowPixelTest, BottomCornersAreShadowedOnlyWhenTheSilhouetteIsRounded)
+         return total;
+     };
+ 
+-    // Clients round their windows by 14 too; the compositor cannot ask them for it.
+-    EXPECT_EQ(metrics.cornerRadius, 14);
++    // Clients round their windows by 20 too; the compositor cannot ask them for it.
++    EXPECT_EQ(metrics.cornerRadius, 20);
+     EXPECT_EQ(WindowVisualStyle::radiusFor(kWindow), metrics.cornerRadius);
+ 
+     EXPECT_GT(bottomLeftWedge(Corners::all()), 0);
+diff --git a/tests/shell/screenshot_test.cpp b/tests/shell/screenshot_test.cpp
+index 2d4aee0..1a80c9b 100644
+--- a/tests/shell/screenshot_test.cpp
++++ b/tests/shell/screenshot_test.cpp
+@@ -427,7 +427,7 @@ TEST_F(ScreenshotTest, TheCrosshairCapturesOnRelease)
+     move(500, 400);
+     EXPECT_EQ(shell::CaptureOverlay::Shape::Camera, overlay()->shape());
+     EXPECT_EQ(base::Rect(400, 300, 300, 200), capture->hoveredWindow());
+-    EXPECT_EQ(14, capture->hoveredWindowRadius());
++    EXPECT_EQ(20, capture->hoveredWindowRadius());
+     ASSERT_TRUE(overlay()->window()->cursor());
+     EXPECT_FALSE(overlay()->window()->cursor()->image.isNull());
+     saved.clear();
+diff --git a/tests/shell/wallpaper_test.cpp b/tests/shell/wallpaper_test.cpp
+index 02f6866..4356058 100644
+--- a/tests/shell/wallpaper_test.cpp
++++ b/tests/shell/wallpaper_test.cpp
+@@ -604,13 +604,13 @@ TEST_F(WallpaperTest, AFractionalScaleShowsOnePictureAtTheModesPixels)
+                                std::chrono::seconds(10)));
+     ASSERT_NE(nullptr, node->picture());
+     EXPECT_EQ(pixels, node->picture()->size());
+-    EXPECT_EQ(56, node->picture()->barRows());
++    EXPECT_EQ(49, node->picture()->barRows());
+     EXPECT_EQ(node->picture(), wallpaper->cache().cached(path, pixels));
+     EXPECT_EQ(nullptr, wallpaper->cache().cached(path, {2161, 1440}));
+ 
+     // A scale change at the same pixels judges the bar again from a strip of its new height.
+     ASSERT_TRUE(apply(base::Rect(0, 0, 1440, 960), 180));
+-    ASSERT_TRUE(test::runUntil([&] { return node->picture()->barRows() == 48; }, std::chrono::seconds(10)));
++    ASSERT_TRUE(test::runUntil([&] { return node->picture()->barRows() == 42; }, std::chrono::seconds(10)));
+     EXPECT_EQ(node->picture(), wallpaper->cache().cached(path, pixels));
+ }
+ 
+diff --git a/tests/window_visual_pixel_test.cpp b/tests/window_visual_pixel_test.cpp
+index 16eaba0..73d1995 100644
+--- a/tests/window_visual_pixel_test.cpp
++++ b/tests/window_visual_pixel_test.cpp
+@@ -322,7 +322,7 @@ TEST_F(WindowVisualPixelTest, ResizeGeometryAndBufferCommitsKeepRoundedCorners)
+                 const auto state = wm::WindowVisualController::evaluate(*window);
+                 const auto *visual = static_cast<scene::WindowVisualNode *>(window->visualNode());
+                 EXPECT_EQ(visual->state().shape.bounds, state.shape.bounds);
+-                EXPECT_EQ(visual->state().shape.radius, 14);
++                EXPECT_EQ(visual->state().shape.radius, 20);
+                 const auto bounds =
+                         state.shape.bounds.translated(window->bounds().topLeft()).toEnclosingRect();
+                 const auto image = pixels();
+diff --git a/tests/window_visual_test.cpp b/tests/window_visual_test.cpp
+index 4625dcb..7565f16 100644
+--- a/tests/window_visual_test.cpp
++++ b/tests/window_visual_test.cpp
+@@ -86,7 +86,7 @@ TEST(WindowVisualPolicy, OwnershipGeometryStateAndActivation)
+     EXPECT_TRUE(window->frameInsets().isNull());
+     EXPECT_TRUE(state().clipContent);
+     EXPECT_TRUE(state().drawOutline);
+-    EXPECT_EQ(state().shape.radius, 14);
++    EXPECT_EQ(state().shape.radius, 20);
+     EXPECT_EQ(state().outlineWidthPx, 1.0);
+     EXPECT_FLOAT_EQ(state().outlineColor.a, decoration::WindowVisualStyle().activeOutline.a);
+     const auto inactive = state().outlineColor;
+@@ -108,7 +108,7 @@ TEST(WindowVisualPolicy, OwnershipGeometryStateAndActivation)
+     EXPECT_EQ(window->frameInsets().bottom, 0);
+     EXPECT_EQ(window->bounds().width(), content.width());
+     window->maximize();
+-    EXPECT_EQ(state().shape.radius, 14);
++    EXPECT_EQ(state().shape.radius, 20);
+     EXPECT_TRUE(state().drawOutline);
+     window->restore();
+     window->setFullscreen(true);
+@@ -116,7 +116,7 @@ TEST(WindowVisualPolicy, OwnershipGeometryStateAndActivation)
+     EXPECT_FALSE(state().drawOutline);
+     EXPECT_TRUE(state().clipContent);
+     window->setFullscreen(false);
+-    EXPECT_EQ(state().shape.radius, 14);
++    EXPECT_EQ(state().shape.radius, 20);
+     EXPECT_TRUE(state().drawOutline);
+     window->setDecorated(false);
+     EXPECT_EQ(state().mode, Mode::ServerExterior);
+diff --git a/tests/window_visual_toolkit_test.cpp b/tests/window_visual_toolkit_test.cpp
+index 2629cba..52762e2 100644
+--- a/tests/window_visual_toolkit_test.cpp
++++ b/tests/window_visual_toolkit_test.cpp
+@@ -387,7 +387,7 @@ void acceptClient(const std::string &program, std::vector<std::string> arguments
+     EXPECT_EQ(window->isDecorated(), expected == scene::WindowVisualMode::ServerFrame);
+     EXPECT_TRUE(state.clipContent);
+     EXPECT_TRUE(state.drawOutline);
+-    EXPECT_EQ(state.shape.radius, 14);
++    EXPECT_EQ(state.shape.radius, 20);
+     EXPECT_NE(shadowController.shadowForWindow(window)->elevation(), wm::ShadowElevation::None);
+     if (expected == scene::WindowVisualMode::ServerExterior) {
+         EXPECT_TRUE(window->frameInsets().isNull());
