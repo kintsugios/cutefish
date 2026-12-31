@@ -255,7 +255,7 @@ With `SETTINGS_TEST_PRINTER` set they also change a real CUPS: only in a contain
 
 ## Folders in the Dock
 
-A folder in the dock opens as a stack, as on macOS (`0110` to `0112`, asked for in
+A folder in the dock opens as a stack, as on macOS (`0110` to `0113`, asked for in
 cutefishos/cutefish-compositor#78). It stands right of the divider, with the
 minimised windows and the Trash. "Downloads" is there at first; once removed it
 stays away.
@@ -265,17 +265,26 @@ stays away.
   grid scrolls, and folders open inside it. Arrows, Return, Escape and typing a name
   work.
 - **Fan and list** (`0111`): "Automatic" is a fan as long as everything fits, at most
-  ten items, else the grid. A dock at the side has no fan.
+  ten items, else the grid. One chosen as a fan is as tall as the screen allows. A dock at the side has no fan.
 - **Drag and drop** (`0112`): folders come to the dock, change places and leave it by
   dragging. Files dropped on one go into the folder, items can be dragged out.
-- Folders are read on threads of their own, so a dead network mount holds up nothing
-  but its own stack. Pictures are only those the file manager has made already; the
-  compositor never decodes a file.
+- **What is new, and a closer look** (`0113`): the icon of "Downloads" bounces when a
+  download is complete. A file held over a folder for a moment opens it in the file
+  manager. The space bar shows the current item in Quick Look.
+- Folders are read on threads of their volume, so a dead network mount holds up nothing
+  but its own stack.
+- The compositor decodes no file, only what is in the thumbnail cache. What is missing
+  there it asks the file manager for (`filemanager/0110-thumbnails-for-the-dock.patch`),
+  but not for files on a server.
+- A launcher shows with an icon of the theme, never with a picture it names by its path:
+  anybody can put one into the downloads. A path that cannot be looked at ended the whole
+  session, for any launcher, until `cutefish-toolkit/0003-icons-that-cannot-be-looked-at.patch`.
 - Files open with their default application. Programs, and launchers that are not
   installed, are only shown in the file manager, which asks before it runs one.
 - Dropped files are moved by the file manager's service (`org.cutefish.FileOperations`),
-  which keeps both of two files with one name. Nothing asks to replace, and nothing
-  shows progress or errors. What needs an administrator is refused.
+  which keeps both of two files with one name. A notification tells what went wrong.
+  Nothing asks to replace and nothing shows progress, as the service leaves both to
+  whoever gave it the files. What needs an administrator is refused.
 - Settings: `Dock/Stacks` in `shell.conf`, a list of entries such as
   `added stack fan /home/user/Downloads`.
 
