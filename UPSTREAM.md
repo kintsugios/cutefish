@@ -52,6 +52,7 @@ to this section, with the reason given.
 
 Not submitted yet:
 
+- a window that stays away when EGL reads its first configure (`cutefish-toolkit/0102`): with tests, ready to submit
 - resize edges on other desktops (`cutefish-toolkit/0002`): needs a rebase and a test first
 - the search (`cutefish-compositor/0105`): not as it is, as Cutefish doesn't want it [inside the compositor](https://github.com/cutefishos/cutefish-compositor/pull/89)
 

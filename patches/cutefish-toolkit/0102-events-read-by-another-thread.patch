@@ -1,0 +1,252 @@
+A window could stay away for good when a program started: while the thread that
+initialises EGL waits for its own answers it also reads the events of the main
+thread off the socket. When it did so after the main thread had looked for the
+last time and before that one slept, the window's first configure stayed in the
+queue and nothing woke the loop. Seen in the live system, where in about one of
+twenty cold starts the installer ran without a window. The loop now counts as a
+reader of the display while it waits, as libwayland asks for.
+
+diff --git a/src/base/event_loop.cpp b/src/base/event_loop.cpp
+index 40d6ebf..0c238c0 100644
+--- a/src/base/event_loop.cpp
++++ b/src/base/event_loop.cpp
+@@ -280,6 +280,18 @@ void EventLoop::removePrepareHook(int id)
+     std::erase_if(m_prepareHooks, [id](const auto& hook) { return hook.first == id; });
+ }
+ 
++int EventLoop::addWaitHook(std::function<bool()> begin, Task end)
++{
++    const int id = m_nextId++;
++    m_waitHooks.push_back({id, std::move(begin), std::move(end)});
++    return id;
++}
++
++void EventLoop::removeWaitHook(int id)
++{
++    std::erase_if(m_waitHooks, [id](const auto& hook) { return hook.id == id; });
++}
++
+ int EventLoop::run()
+ {
+     const AutoReset<EventLoop*> running(s_running, this);
+@@ -330,9 +342,20 @@ void EventLoop::runPrepareHooks()
+ 
+ bool EventLoop::dispatchEvents(int timeout)
+ {
++    size_t begun = 0;
++    while (timeout != 0 && begun < m_waitHooks.size()) {
++        if (m_waitHooks[begun].begin())
++            ++begun;
++        else
++            timeout = 0;
++    }
+     epoll_event events[32];
+     const int count = epoll_wait(m_epoll, events, 32, timeout);
++    const int error = errno;
++    while (begun > 0)
++        m_waitHooks[--begun].end();
+     if (count < 0) {
++        errno = error;
+         if (errno == EINTR)
+             return true;
+         perror("epoll_wait");
+diff --git a/src/base/event_loop.h b/src/base/event_loop.h
+index f8e7854..99cace0 100644
+--- a/src/base/event_loop.h
++++ b/src/base/event_loop.h
+@@ -81,6 +81,12 @@ public:
+     int addPrepareHook(Task hook);
+     void removePrepareHook(int id);
+ 
++    // Around every wait that blocks, with nothing run in between. When
++    // `begin` returns false there is work already: the loop goes round
++    // without waiting, and `end` is not called.
++    int addWaitHook(std::function<bool()> begin, Task end);
++    void removeWaitHook(int id);
++
+     int run();
+     void quit(int exitCode = 0);
+     // For a loop run inside another one, which run() does not return from:
+@@ -141,6 +147,13 @@ private:
+     std::unordered_map<int, std::shared_ptr<Watch>> m_watches;
+     std::unordered_map<int, std::shared_ptr<TimerEntry>> m_timers;
+     std::vector<std::pair<int, Task>> m_prepareHooks;
++    struct WaitHook
++    {
++        int id = 0;
++        std::function<bool()> begin;
++        Task end;
++    };
++    std::vector<WaitHook> m_waitHooks;
+     std::vector<Task> m_destroyHooks;
+     std::mutex m_postedMutex;
+     std::vector<Task> m_posted;
+diff --git a/src/wayland/connection.cpp b/src/wayland/connection.cpp
+index ecc3956..2fafbbd 100644
+--- a/src/wayland/connection.cpp
++++ b/src/wayland/connection.cpp
+@@ -9,6 +9,7 @@
+ #include <cstring>
+ #include <fcntl.h>
+ #include <linux/input-event-codes.h>
++#include <poll.h>
+ #include <sys/epoll.h>
+ #include <sys/mman.h>
+ #include <time.h>
+@@ -706,6 +707,8 @@ Connection::~Connection()
+         m_loop.unwatch(m_watch);
+     if (m_hook)
+         m_loop.removePrepareHook(m_hook);
++    if (m_waitHook)
++        m_loop.removeWaitHook(m_waitHook);
+     for (const Output& output : m_outputs)
+         releaseOutput(output);
+     if (m_outputManager)
+@@ -832,6 +835,19 @@ bool Connection::initialize()
+         wl_display_dispatch_pending(m_display);
+         wl_display_flush(m_display);
+     });
++    // The loop counts as a reader while it waits. A thread reading for a queue
++    // of its own, such as the one that initialises EGL, could otherwise take
++    // our events off the socket after the hook above has looked, and the loop
++    // would sleep on with, say, a window's first configure in its queue.
++    m_waitHook = m_loop.addWaitHook([this] { return wl_display_prepare_read(m_display) == 0; },
++                                    [this] {
++                                        pollfd ready {wl_display_get_fd(m_display), POLLIN, 0};
++                                        // The watch reports an error, and dispatches.
++                                        if (::poll(&ready, 1, 0) > 0)
++                                            wl_display_read_events(m_display);
++                                        else
++                                            wl_display_cancel_read(m_display);
++                                    });
+     return true;
+ }
+ 
+@@ -843,6 +859,8 @@ void Connection::handleConnectionLost()
+     m_watch = 0;
+     m_loop.removePrepareHook(m_hook);
+     m_hook = 0;
++    m_loop.removeWaitHook(m_waitHook);
++    m_waitHook = 0;
+     m_lost = true;
+     fprintf(stderr, "cutefish-toolkit: lost the Wayland connection\n");
+     m_loop.quit(1);
+diff --git a/src/wayland/connection.h b/src/wayland/connection.h
+index 5889c59..64c276b 100644
+--- a/src/wayland/connection.h
++++ b/src/wayland/connection.h
+@@ -299,6 +299,7 @@ private:
+     int m_watch = 0;
+     bool m_lost = false;
+     int m_hook = 0;
++    int m_waitHook = 0;
+ };
+ 
+ } // namespace cutefish::ui::wayland
+diff --git a/tests/wayland/connection_test.cpp b/tests/wayland/connection_test.cpp
+index 174f6f3..43fdb6b 100644
+--- a/tests/wayland/connection_test.cpp
++++ b/tests/wayland/connection_test.cpp
+@@ -7,6 +7,8 @@
+ #include <sys/socket.h>
+ 
+ #include <atomic>
++#include <chrono>
++#include <functional>
+ #include <memory>
+ #include <thread>
+ #include <vector>
+@@ -120,3 +122,93 @@ TEST(ConnectionTest, LostConnectionEndsRun)
+     compositor.reset();
+     EXPECT_EQ(loop.run(), 1);
+ }
++
++namespace {
++
++// Ends run() after a while: with a task, which wakes a loop that sleeps. That
++// loop then finds the event it slept over, too, so the test asks hasBarked().
++class Watchdog
++{
++public:
++    explicit Watchdog(base::EventLoop& loop)
++        : m_thread([this, &loop] {
++            for (int i = 0; i < 100 && !m_done; ++i)
++                std::this_thread::sleep_for(std::chrono::milliseconds(50));
++            if (!m_done) {
++                m_barked = true;
++                loop.post([&loop] { loop.quit(1); });
++            }
++        })
++    {
++    }
++
++    ~Watchdog()
++    {
++        m_done = true;
++        m_thread.join();
++    }
++
++    bool hasBarked() const { return m_barked; }
++
++private:
++    std::atomic<bool> m_done{false};
++    std::atomic<bool> m_barked{false};
++    std::thread m_thread;
++};
++
++} // namespace
++
++// Another queue's reader takes our event off the socket just before the loop
++// waits: the descriptor is no longer readable then.
++TEST(ConnectionTest, AnEventReadForAnotherQueueBeforeTheWaitIsDispatched)
++{
++    auto compositor = std::make_unique<FakeCompositor>();
++    base::EventLoop loop;
++    std::unique_ptr<wayland::Connection> connection = wayland::Connection::openFd(loop, compositor->clientFd);
++    ASSERT_TRUE(connection);
++    wl_display* display = connection->display();
++    wl_event_queue* queue = wl_display_create_queue(display);
++    const int hook = loop.addPrepareHook([&] { wl_display_roundtrip_queue(display, queue); });
++
++    connection->sync([&] { loop.quit(0); });
++    {
++        Watchdog watchdog(loop);
++        EXPECT_EQ(loop.run(), 0);
++        EXPECT_FALSE(watchdog.hasBarked());
++    }
++    loop.removePrepareHook(hook);
++    wl_event_queue_destroy(queue);
++}
++
++// The same from a thread, at any moment, as while EGL is initialised.
++TEST(ConnectionTest, AReadingThreadLeavesNoEventBehind)
++{
++    auto compositor = std::make_unique<FakeCompositor>();
++    base::EventLoop loop;
++    std::unique_ptr<wayland::Connection> connection = wayland::Connection::openFd(loop, compositor->clientFd);
++    ASSERT_TRUE(connection);
++    wl_display* display = connection->display();
++    std::atomic<bool> stop{false};
++    std::thread reader([&] {
++        wl_event_queue* queue = wl_display_create_queue(display);
++        while (!stop && wl_display_roundtrip_queue(display, queue) >= 0) { }
++        wl_event_queue_destroy(queue);
++    });
++
++    int left = 300;
++    std::function<void()> next = [&] {
++        if (--left == 0)
++            loop.quit(0);
++        else
++            connection->sync(next);
++    };
++    connection->sync(next);
++    {
++        Watchdog watchdog(loop);
++        EXPECT_EQ(loop.run(), 0);
++        EXPECT_FALSE(watchdog.hasBarked());
++    }
++    EXPECT_EQ(left, 0);
++    stop = true;
++    reader.join();
++}
