@@ -187,8 +187,8 @@ Shortcuts come from `patches/settings/0103`.
   again, so it is offered as "Relaunch". After five quick relaunches the session
   gives up on it until the next login; changing that needs `cutefish-core`. An
   application without a window is not listed.
-- The menu of the desktop has only "Hide Others" (`0109`). Upstream also shows "Hide"
-  and "Quit" there, always greyed out (cutefishos/filemanager#68).
+- The menu of the desktop has only "Hide Others". That was a patch of ours, and
+  upstream has taken it over.
 
 The tests are `accelerator_switching_test`, `accelerator_dispatch_test`,
 `menu_shortcut_test`, `app_menus_test` and `force_quit_test`.
