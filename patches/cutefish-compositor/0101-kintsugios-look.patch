@@ -8,8 +8,11 @@ The menu bar is 28 pixels high instead of 32, windows have rounder corners (20
 instead of 14), and the dock is tighter: 8 pixels between icons instead of 16,
 and 74 instead of 86 pixels thick at the default icon size.
 
-Needs 0001-menu-bar-on-every-screen.patch before it. The upstream tests of these
-sizes still expect the old numbers.
+The dock hands its metrics on to the icons even when they are the ones it starts
+with. The icons start with upstream's 16 pixels between them, and at the default
+size kept these. The tests of these sizes expect the new numbers.
+
+Needs 0001-menu-bar-on-every-screen.patch before it.
 
 diff --git a/src/decoration/window_visual_style.cpp b/src/decoration/window_visual_style.cpp
 index 041cd01..f643b95 100644
@@ -105,6 +108,31 @@ index 40217ac..21e4e22 100644
  
      static DrawnDockMetrics of(const DockMetrics &metrics)
      {
+diff --git a/src/shell/dock/dock_window_layout.cpp b/src/shell/dock/dock_window_layout.cpp
+index b9a9317..e7af446 100644
+--- a/src/shell/dock/dock_window_layout.cpp
++++ b/src/shell/dock/dock_window_layout.cpp
+@@ -135,13 +135,14 @@ void DockWindow::updateMetrics(bool animate)
+         m_fromEnds = m_metrics.iconSize + 2 * m_metrics.lengthPadding;
+         m_fromMetrics = animate ? m_drawn : DrawnDockMetrics::of(metrics);
+         m_metrics = metrics;
+-        m_applications->setPitch(metrics.pitch(), animate);
+-        m_minimized->setPitch(metrics.pitch(), animate);
+-        m_applications->setItemSize(metrics.iconSize);
+-        m_minimized->setItemSize(metrics.iconSize);
+-        if (!animate)
+-            m_fromEnds = -1;
+     }
++    // The first time too, when the metrics are the ones the dock starts with.
++    m_applications->setPitch(metrics.pitch(), animate);
++    m_minimized->setPitch(metrics.pitch(), animate);
++    m_applications->setItemSize(metrics.iconSize);
++    m_minimized->setItemSize(metrics.iconSize);
++    if (changed && !animate)
++        m_fromEnds = -1;
+     m_applications->setSection(applications.pinnedCount(), metrics.sectionExtent(), animate);
+ }
+ 
 diff --git a/src/shell/menubar/app_menus_model.cpp b/src/shell/menubar/app_menus_model.cpp
 index 6bb57c1..2448454 100644
 --- a/src/shell/menubar/app_menus_model.cpp
@@ -246,3 +274,147 @@ index 527afdd..e9da3ae 100644
      static constexpr int kGradientHeight = kBarHeight * 3;
  
      struct Sample {
+diff --git a/tests/shell/shell_components_test.cpp b/tests/shell/shell_components_test.cpp
+index a8672b7..c179878 100644
+--- a/tests/shell/shell_components_test.cpp
++++ b/tests/shell/shell_components_test.cpp
+@@ -426,23 +426,23 @@ TEST_F(ShellComponentsTest, TheDockSitsAlongTheBottomOnItsGlassAndReservesItsStr
+     ASSERT_NE(nullptr, window);
+     EXPECT_EQ(wm::WindowRole::Dock, window->role());
+     EXPECT_EQ(wm::FocusPolicy::NoFocus, window->focusPolicy());
+-    // 86 thick, over the 5 px gap to the edge and 3 past the far side for the bounce.
+-    EXPECT_EQ(base::Rect(5, 960 - 86 - 5 - 3, 1430, 94), window->bounds());
+-    EXPECT_EQ(base::Rect(0, kMenuBar, 1440, 960 - kMenuBar - 92), manager.workAreaFor(nullptr));
++    // 74 thick, over the 5 px gap to the edge and 10 past the far side for the bounce.
++    EXPECT_EQ(base::Rect(5, 960 - 74 - 5 - 10, 1430, 89), window->bounds());
++    EXPECT_EQ(base::Rect(0, kMenuBar, 1440, 960 - kMenuBar - 80), manager.workAreaFor(nullptr));
+ 
+-    // Launchpad and two pins a pitch of 70 each, the divider's 24, then the
++    // Launchpad and two pins a pitch of 62 each, the divider's 16, then the
+     // trash and the two end paddings.
+-    const int length = 3 * 70 + 24 + 54 + 2 * 16;
++    const int length = 3 * 62 + 16 + 54 + 2 * 10;
+     const base::Rect panel = dock->panelRect();
+     EXPECT_EQ(length, panel.width());
+-    EXPECT_EQ(86, panel.height());
++    EXPECT_EQ(74, panel.height());
+     EXPECT_EQ(int(std::floor((1430 - length) / 2.0)), panel.x());
+-    EXPECT_EQ(3, panel.y());
+-    EXPECT_EQ(panel.translated(5, 960 - 86 - 5 - 3), dock->primaryGeometry());
++    EXPECT_EQ(10, panel.y());
++    EXPECT_EQ(panel.translated(5, 960 - 74 - 5 - 10), dock->primaryGeometry());
+ 
+     const compositor::Surface *surface = dock->window()->surface();
+     EXPECT_EQ(panel, surface->backgroundBlurRect());
+-    EXPECT_EQ(28, surface->backgroundBlurRadius());
++    EXPECT_EQ(24, surface->backgroundBlurRadius());
+     const render::GlassParams glass = surface->glass();
+     EXPECT_TRUE(glass.enabled);
+     EXPECT_FLOAT_EQ(1.0f, glass.blurSigma);
+@@ -475,17 +475,17 @@ TEST_F(ShellComponentsTest, TheDockSitsAlongTheBottomOnItsGlassAndReservesItsStr
+     EXPECT_FALSE(surface->inputRegion()->contains(base::Point(panel.x(), panel.y())));
+     EXPECT_FALSE(surface->inputRegion()->contains(base::Point(2, 40)));
+     EXPECT_FALSE(surface->inputRegion()->contains(base::Point(panel.x() + panel.width() / 2, panel.y() - 1)));
+-    EXPECT_TRUE(surface->inputRegion()->contains(base::Point(panel.x(), 92)));
+-    EXPECT_FALSE(surface->inputRegion()->contains(base::Point(panel.x() - 1, 92)));
+-    EXPECT_EQ(91.0, dock->icons()[1]->geometry().height);
++    EXPECT_TRUE(surface->inputRegion()->contains(base::Point(panel.x(), 87)));
++    EXPECT_FALSE(surface->inputRegion()->contains(base::Point(panel.x() - 1, 87)));
++    EXPECT_EQ(79.0, dock->icons()[1]->geometry().height);
+ 
+     const auto icons = dock->icons();
+     ASSERT_EQ(4u, icons.size());
+     for (size_t i = 1; i + 1 < icons.size(); ++i)
+-        EXPECT_EQ(70, icons[i]->geometry().x - icons[i - 1]->geometry().x);
++        EXPECT_EQ(62, icons[i]->geometry().x - icons[i - 1]->geometry().x);
+     EXPECT_EQ(shell::DockIcon::Kind::Trash, icons.back()->kind());
+-    EXPECT_EQ(19, dock->divider().y());
+-    EXPECT_EQ(48, dock->divider().height());
++    EXPECT_EQ(17, dock->divider().y());
++    EXPECT_EQ(41, dock->divider().height());
+ }
+ 
+ TEST_F(ShellComponentsTest, TheDockedStyleSitsFlushOnEachEdgeWithInnerCornersOnly)
+@@ -497,11 +497,11 @@ TEST_F(ShellComponentsTest, TheDockedStyleSitsFlushOnEachEdgeWithInnerCornersOnl
+ 
+     // Bottom: flush with the screen edge, no edge gap, blur extended below.
+     EXPECT_EQ(0, dock->edgeGap());
+-    EXPECT_EQ(base::Rect(0, 960 - 86 - 3, 1440, 89), window->bounds());
+-    EXPECT_EQ(base::Rect(0, kMenuBar, 1440, 960 - kMenuBar - 87), manager.workAreaFor(nullptr));
++    EXPECT_EQ(base::Rect(0, 960 - 74 - 10, 1440, 84), window->bounds());
++    EXPECT_EQ(base::Rect(0, kMenuBar, 1440, 960 - kMenuBar - 75), manager.workAreaFor(nullptr));
+     const base::Rect bottomPanel = dock->panelRect();
+-    EXPECT_EQ(89, bottomPanel.bottom());
+-    EXPECT_EQ(20, surface->backgroundBlurRadius());
++    EXPECT_EQ(84, bottomPanel.bottom());
++    EXPECT_EQ(17, surface->backgroundBlurRadius());
+     const base::Rect bottomBlur = surface->backgroundBlurRect();
+     EXPECT_EQ(bottomPanel.left(), bottomBlur.left());
+     EXPECT_EQ(bottomPanel.right(), bottomBlur.right());
+@@ -535,12 +535,12 @@ TEST_F(ShellComponentsTest, TheDockedStyleSitsFlushOnEachEdgeWithInnerCornersOnl
+     dock->dock().settings().setDirection(shell::DockSettings::Bottom);
+     dock->dock().settings().setStyle(shell::DockSettings::Floating);
+     EXPECT_EQ(5, dock->edgeGap());
+-    EXPECT_EQ(28, surface->backgroundBlurRadius());
++    EXPECT_EQ(24, surface->backgroundBlurRadius());
+     EXPECT_EQ(dock->panelRect(), surface->backgroundBlurRect());
+-    EXPECT_EQ(base::Rect(0, kMenuBar, 1440, 960 - kMenuBar - 92), manager.workAreaFor(nullptr));
++    EXPECT_EQ(base::Rect(0, kMenuBar, 1440, 960 - kMenuBar - 80), manager.workAreaFor(nullptr));
+ 
+     dock->dock().settings().setStyle(shell::DockSettings::Docked);
+-    EXPECT_EQ(base::Rect(0, kMenuBar, 1440, 960 - kMenuBar - 87), manager.workAreaFor(nullptr));
++    EXPECT_EQ(base::Rect(0, kMenuBar, 1440, 960 - kMenuBar - 75), manager.workAreaFor(nullptr));
+ }
+ 
+ TEST_F(ShellComponentsTest, ALaunchingDockIconBouncesOnceIntoItsRoomWithItsTooltip)
+@@ -781,10 +781,10 @@ TEST_F(ShellComponentsTest, TheDockMagnifiesUnderThePointerAndKeepsItsRestGeomet
+     frame();
+ 
+     wm::Window *window = dock->window()->wmWindow();
+-    const int across = 16 + 128 + 19 + 5;
++    const int across = 11 + 128 + 19 + 5;
+     EXPECT_EQ(base::Rect(0, 960 - across, 1440, across), window->bounds());
+-    EXPECT_EQ(86 + 3 + 5, window->edgeReach());
+-    EXPECT_EQ(base::Rect(0, kMenuBar, 1440, 960 - kMenuBar - 92), manager.workAreaFor(nullptr));
++    EXPECT_EQ(74 + 10 + 5, window->edgeReach());
++    EXPECT_EQ(base::Rect(0, kMenuBar, 1440, 960 - kMenuBar - 80), manager.workAreaFor(nullptr));
+ 
+     const base::Rect rest = dock->panelRect();
+     const base::Rect primary = dock->primaryGeometry();
+@@ -828,7 +828,7 @@ TEST_F(ShellComponentsTest, TheDockMagnifiesUnderThePointerAndKeepsItsRestGeomet
+         return ui::RectF {icon->geometry().x + rect.x, icon->geometry().y + rect.y, rect.width, rect.height};
+     };
+     const double restGap = (slots[2].x + rects[2].x) - (slots[1].x + rects[1].right());
+-    EXPECT_EQ(16, restGap);
++    EXPECT_EQ(8, restGap);
+     for (size_t i = 1; i < 3; ++i)
+         EXPECT_NEAR(restGap, drawnIcon(icons[i]).x - drawnIcon(icons[i - 1]).right(), 1e-9) << i;
+     for (size_t i = 1; i < 3; ++i)
+@@ -851,7 +851,7 @@ TEST_F(ShellComponentsTest, TheDockMagnifiesUnderThePointerAndKeepsItsRestGeomet
+     EXPECT_GT(magnifiedTarget.width(), target.width());
+     EXPECT_GT(magnifiedTarget.height(), target.height());
+     EXPECT_EQ(magnifiedTarget.bottom(), target.bottom());
+-    EXPECT_EQ(base::Rect(0, kMenuBar, 1440, 960 - kMenuBar - 92), manager.workAreaFor(nullptr));
++    EXPECT_EQ(base::Rect(0, kMenuBar, 1440, 960 - kMenuBar - 80), manager.workAreaFor(nullptr));
+ 
+     EXPECT_TRUE(takesInput(dock, {int(centre.x()) - bounds.x(), above}));
+     EXPECT_EQ(rest.y() - (96 - 54), dock->window()->surface()->inputRegion()->boundingRect().y());
+diff --git a/tests/shell/shell_style_components_test.cpp b/tests/shell/shell_style_components_test.cpp
+index ca3dd12..7eb4cc8 100644
+--- a/tests/shell/shell_style_components_test.cpp
++++ b/tests/shell/shell_style_components_test.cpp
+@@ -334,11 +334,11 @@ TEST_F(ShellStyleComponentsTest, TheDockLoadsItsSavedEdgeDuringTheLoginDisplayRe
+     frame();
+ 
+     ASSERT_NE(nullptr, dock->window()->wmWindow());
+-    EXPECT_EQ(base::Rect(0, 32, 67, 736), dock->window()->wmWindow()->bounds());
+-    EXPECT_EQ(base::Rect(66, 32, 1300, 736), manager.workAreaForOutput(screen));
++    EXPECT_EQ(base::Rect(0, 32, 63, 736), dock->window()->wmWindow()->bounds());
++    EXPECT_EQ(base::Rect(57, 32, 1309, 736), manager.workAreaForOutput(screen));
+     const base::Rect plate = dock->primaryGeometry();
+     EXPECT_EQ(0, plate.x());
+-    EXPECT_EQ(65, plate.width());
++    EXPECT_EQ(56, plate.width());
+     EXPECT_NEAR(400, plate.y() + plate.height() / 2.0, 0.5);
+ }
+ 
