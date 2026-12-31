@@ -1,0 +1,614 @@
+A red border on the screen that is being arranged
+
+HighlightDisplay on org.cutefish.DisplayConfig1 puts it on the screen with the
+given id; settings/0107 calls it while a display is held in "Arrange…".
+
+Made from the branch feat-highlight-display of our fork; nothing of it is only
+for KintsugiOS.
+
+diff --git a/src/core/compositor_shell.cpp b/src/core/compositor_shell.cpp
+index e89b461..4375282 100644
+--- a/src/core/compositor_shell.cpp
++++ b/src/core/compositor_shell.cpp
+@@ -70,6 +70,7 @@
+ #include "shell/launchpad/launchpad.h"
+ #include "shell/launchpad/launchpad_window.h"
+ #include "shell/menubar/app_menus_view.h"
++#include "shell/osd/display_highlight.h"
+ #include "shell/osd/osd.h"
+ #include "shell/screenshot/screen_capture.h"
+ #include "shell/search/search_panel.h"
+@@ -811,6 +812,7 @@ void CompositorShell::initShell()
+     });
+     auto *osd = m_shell->addComponent(std::make_unique<shell::Osd>(
+             m_shell.get(), shell::createSessionOsdLevels(environment.bus)));
++    m_displayHighlight = m_shell->addComponent(std::make_unique<shell::DisplayHighlight>(m_shell.get()));
+     auto dock = std::make_unique<shell::Dock>(environment.bus, m_shell->tasks(), m_shell->launcher(),
+                                               preferencesFile("shell"));
+     shell::Dock *dockService = dock.get();
+@@ -1429,6 +1431,10 @@ bool CompositorShell::initDisplay()
+             [this](double strength, std::chrono::milliseconds duration) {
+                 m_nightLight->animateTo(strength, duration);
+             });
++    m_displayService->setHighlightHandler([this](const std::string &output) {
++        if (m_displayHighlight)
++            m_displayHighlight->setOutput(output);
++    });
+     if (!m_displayService->registerService(m_options.displayConfigService))
+         CF_WARNING(cfWayland) << "Native display configuration D-Bus service is unavailable";
+     return true;
+@@ -1489,6 +1495,7 @@ CompositorShell::~CompositorShell()
+     // textures before the renderer.
+     m_secureScene.setPictureLoader({});
+     m_wallpaper = nullptr;
++    m_displayHighlight = nullptr;
+     m_shell.reset();
+     m_windowCycle.reset();
+     m_inputManager.setGestureFilter(nullptr);
+diff --git a/src/core/compositor_shell.h b/src/core/compositor_shell.h
+index 4950da7..cd98a4f 100644
+--- a/src/core/compositor_shell.h
++++ b/src/core/compositor_shell.h
+@@ -95,6 +95,7 @@ class HotCornerSettings;
+ } // namespace accelerators
+ 
+ namespace shell {
++class DisplayHighlight;
+ class DockWindow;
+ class Wallpaper;
+ class Shell;
+@@ -283,6 +284,7 @@ private:
+     // None in the greeter.
+     std::unique_ptr<shell::Shell> m_shell;
+     shell::Wallpaper *m_wallpaper = nullptr;
++    shell::DisplayHighlight *m_displayHighlight = nullptr;
+     std::unique_ptr<accelerators::AcceleratorConfiguration> m_acceleratorConfiguration;
+     std::unique_ptr<accelerators::DBusAcceleratorDelegate> m_acceleratorDelegate;
+     std::unique_ptr<accelerators::AcceleratorController> m_acceleratorController;
+diff --git a/src/ipc/display_config_service.cpp b/src/ipc/display_config_service.cpp
+index 2f7501c..fda5fdd 100644
+--- a/src/ipc/display_config_service.cpp
++++ b/src/ipc/display_config_service.cpp
+@@ -69,8 +69,14 @@ DisplayConfigService::DisplayConfigService(DisplayManager* manager,
+             std::string name;
+             std::string oldOwner;
+             std::string newOwner;
+-            if (message.read(name, oldOwner, newOwner) && !oldOwner.empty() && newOwner.empty())
++            if (message.read(name, oldOwner, newOwner) && !oldOwner.empty() && newOwner.empty()) {
+                 m_controller->ownerDisconnected(name);
++                if (name == m_highlightOwner) {
++                    m_highlightOwner.clear();
++                    if (m_highlight)
++                        m_highlight({});
++                }
++            }
+         });
+     }
+ }
+@@ -256,6 +262,25 @@ void DisplayConfigService::addMethods()
+         call.reply();
+     }, dbus::ArgumentNames {{"strength", "durationMs"}, {}});
+ 
++    m_object->addMethod("HighlightDisplay", "s", "", [this](dbus::MethodCall& call) {
++        std::string value;
++        call.read(value);
++        if (!authorizeWrite(call))
++            return;
++        std::string output;
++        if (const auto applied = m_manager->applied(); applied && !value.empty()) {
++            // A mirroring screen shows what the one it mirrors does.
++            for (const auto& logical : applied->logicalDisplays) {
++                if (logical.hasDestination(DisplayId(value)))
++                    output = logical.waylandName;
++            }
++        }
++        m_highlightOwner = output.empty() ? std::string() : call.message().sender();
++        if (m_highlight)
++            m_highlight(output);
++        call.reply();
++    }, dbus::ArgumentNames {{"displayId"}, {}});
++
+     m_object->addSignal("StateChanged", "tt", {"topologyGeneration", "appliedRevision"});
+     m_object->addSignal("OperationFinished", "sbbusastt",
+                         {"operationToken", "succeeded", "degraded", "errorCode", "errorMessage",
+diff --git a/src/ipc/display_config_service.h b/src/ipc/display_config_service.h
+index 7a3f53c..d50ce02 100644
+--- a/src/ipc/display_config_service.h
++++ b/src/ipc/display_config_service.h
+@@ -43,6 +43,11 @@ public:
+ 
+     void setNightLightHandler(NightLightHandler handler) { m_nightLight = std::move(handler); }
+ 
++    // Receives the wl_output name of the screen HighlightDisplay marks; empty for none.
++    using HighlightHandler = std::function<void(const std::string&)>;
++
++    void setHighlightHandler(HighlightHandler handler) { m_highlight = std::move(handler); }
++
+ private:
+     void addMethods();
+     // Both reply with the error themselves when they refuse.
+@@ -58,6 +63,9 @@ private:
+     base::dbus::Connection* m_connection = nullptr;
+     SessionActive m_sessionActive;
+     NightLightHandler m_nightLight;
++    HighlightHandler m_highlight;
++    // Who asked for the highlight; empty without one.
++    std::string m_highlightOwner;
+     std::string m_serviceName;
+     std::unique_ptr<base::dbus::Object> m_object;
+     base::dbus::Match m_ownerChanges;
+diff --git a/src/shell/components.cmake b/src/shell/components.cmake
+index 5f4561e..27cdb29 100644
+--- a/src/shell/components.cmake
++++ b/src/shell/components.cmake
+@@ -11,6 +11,8 @@ target_link_libraries(cutefish-shell-wallpaper PUBLIC cutefish-shell Cutefish::A
+ target_link_libraries(cutefish-compositor PRIVATE cutefish-shell-wallpaper)
+ 
+ add_library(cutefish-shell-osd STATIC
++    src/shell/osd/display_highlight.cpp
++    src/shell/osd/display_highlight.h
+     src/shell/osd/osd.cpp
+     src/shell/osd/osd.h
+     src/shell/osd/osd_levels.cpp
+diff --git a/src/shell/osd/display_highlight.cpp b/src/shell/osd/display_highlight.cpp
+new file mode 100644
+index 0000000..5b50787
+--- /dev/null
++++ b/src/shell/osd/display_highlight.cpp
+@@ -0,0 +1,74 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "shell/osd/display_highlight.h"
++
++#include <algorithm>
++
++#include "compositor/surface.h"
++#include "shell/shell_window.h"
++#include "ui/painter.h"
++#include "ui/view.h"
++
++namespace cutefish::shell {
++
++namespace {
++
++class Border : public ui::View
++{
++protected:
++    void paint(ui::Painter &painter) override
++    {
++        constexpr double kWidth = DisplayHighlight::kWidth;
++        const ui::Color color = ui::Color::rgb(0xFF3B30);
++        const ui::RectF box = localRect();
++        painter.fillRect({0, 0, box.width, kWidth}, color);
++        painter.fillRect({0, box.height - kWidth, box.width, kWidth}, color);
++        painter.fillRect({0, kWidth, kWidth, box.height - 2 * kWidth}, color);
++        painter.fillRect({box.width - kWidth, kWidth, kWidth, box.height - 2 * kWidth}, color);
++    }
++};
++
++} // namespace
++
++DisplayHighlight::DisplayHighlight(Shell *shell)
++    : m_shell(shell)
++{
++    m_outputsChanged = m_shell->outputsChanged.connect([this] { update(); });
++}
++
++DisplayHighlight::~DisplayHighlight() = default;
++
++void DisplayHighlight::setOutput(const std::string &name)
++{
++    if (name == m_output)
++        return;
++    m_output = name;
++    update();
++}
++
++void DisplayHighlight::update()
++{
++    const auto &outputs = m_shell->outputs();
++    const auto output = std::find_if(outputs.begin(), outputs.end(), [this](const Shell::Output &candidate) {
++        return candidate.name == m_output;
++    });
++    if (m_output.empty() || output == outputs.end()) {
++        if (m_window)
++            m_window->hide();
++        return;
++    }
++    if (!m_window) {
++        m_window = std::make_unique<ShellWindow>(m_shell, wm::WindowRole::Osd);
++        m_window->setAcceptsInput(false);
++        // It would fall on the screens beside it.
++        m_window->surface()->setCastsShadow(false);
++        m_window->setContentView(std::make_unique<Border>());
++    }
++    m_window->setOutput(output->name);
++    m_window->setGeometry(output->bounds);
++    m_window->show();
++}
++
++} // namespace cutefish::shell
+diff --git a/src/shell/osd/display_highlight.h b/src/shell/osd/display_highlight.h
+new file mode 100644
+index 0000000..6ad48c0
+--- /dev/null
++++ b/src/shell/osd/display_highlight.h
+@@ -0,0 +1,44 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CUTEFISH_SHELL_OSD_DISPLAY_HIGHLIGHT_H_
++#define CUTEFISH_SHELL_OSD_DISPLAY_HIGHLIGHT_H_
++
++#include <memory>
++#include <string>
++
++#include "base/signal.h"
++#include "shell/shell.h"
++
++namespace cutefish::shell {
++
++class ShellWindow;
++
++// A red border on one screen, to tell which one the display settings mean.
++class DisplayHighlight : public Component
++{
++public:
++    static constexpr int kWidth = 6;
++
++    explicit DisplayHighlight(Shell *shell);
++    ~DisplayHighlight() override;
++
++    // By wl_output name; empty, or one that is not there, for none.
++    void setOutput(const std::string &name);
++
++    // Null until it is first shown.
++    ShellWindow *window() const { return m_window.get(); }
++
++private:
++    void update();
++
++    Shell *m_shell;
++    std::string m_output;
++    std::unique_ptr<ShellWindow> m_window;
++    base::Subscription m_outputsChanged;
++};
++
++} // namespace cutefish::shell
++
++#endif // CUTEFISH_SHELL_OSD_DISPLAY_HIGHLIGHT_H_
+diff --git a/tests/display_config_service_test.cpp b/tests/display_config_service_test.cpp
+index a023e66..e5f96f7 100644
+--- a/tests/display_config_service_test.cpp
++++ b/tests/display_config_service_test.cpp
+@@ -9,6 +9,8 @@
+ #include <limits>
+ #include <memory>
+ #include <optional>
++#include <string>
++#include <vector>
+ 
+ #include "base/dbus.h"
+ #include "core/main_loop.h"
+@@ -31,22 +33,49 @@ struct NightLightCall {
+ };
+ 
+ struct Service {
++    bool active;
+     display::DisplayManager manager;
+     test::FakeNativeDisplayDelegate delegate;
+     display::DisplayConfigurationController controller {&manager, &delegate};
+     display::ipc::DisplayConfigService service {&manager, &controller,
+                                                 dbus::Connection::session(core::mainLoop()),
+-                                                [] { return false; }};
++                                                [this] { return active; }};
+     std::optional<NightLightCall> nightLight;
++    std::vector<std::string> highlights;
+ 
+-    Service()
++    explicit Service(bool active = false)
++        : active(active)
+     {
++        service.setHighlightHandler([this](const std::string &output) { highlights.push_back(output); });
+         service.setNightLightHandler([this](double strength, std::chrono::milliseconds duration) {
+             nightLight = NightLightCall {strength, duration};
+         });
+     }
+ };
+ 
++void installMirroredDisplays(display::DisplayManager &manager)
++{
++    const auto physical = [](const std::string &name) {
++        display::DisplaySnapshot result;
++        result.sessionId = display::DisplayId(name);
++        result.persistentKey = "edid-" + name;
++        result.portKey = "port-" + name;
++        result.connectorName = name;
++        result.devicePath = "/dev/dri/card0";
++        result.physicalSizeMm = {600, 340};
++        result.modes = {{{1920, 1080}, 60000, 148500, 2020, 1130, 0, "mode", true}};
++        result.currentMode = result.modes.front();
++        return result;
++    };
++    const base::Rect bounds(0, 0, 1920, 1080);
++    ASSERT_TRUE(manager.installHardware({"instance", "seat0", 1, {physical("a"), physical("b")}}));
++    ASSERT_TRUE(manager.installApplied(
++            {"instance", 1, 1, {},
++             {{display::DisplayId("a"), {display::DisplayId("a"), display::DisplayId("b")}, "DP-1", bounds,
++               bounds, {}, display::DisplayRotation::Normal, true}},
++             {}}));
++}
++
+ class DisplayConfigServiceTest : public ::testing::Test
+ {
+ protected:
+@@ -118,6 +147,38 @@ TEST_F(DisplayConfigServiceTest, OtherWritesStillNeedTheSessionOnScreen)
+     EXPECT_EQ(reply.error().name, "org.cutefish.DisplayConfig1.Error.Unauthorized");
+ }
+ 
++TEST_F(DisplayConfigServiceTest, HighlightNamesTheScreenThatShowsTheDisplay)
++{
++    Service service(true);
++    installMirroredDisplays(service.manager);
++    ASSERT_TRUE(service.service.registerService(kService));
++
++    EXPECT_FALSE(call("HighlightDisplay", std::string("a")).isError());
++    // It mirrors the first one.
++    EXPECT_FALSE(call("HighlightDisplay", std::string("b")).isError());
++    EXPECT_FALSE(call("HighlightDisplay", std::string("gone")).isError());
++    EXPECT_FALSE(call("HighlightDisplay", std::string()).isError());
++    EXPECT_EQ(service.highlights, (std::vector<std::string> {"DP-1", "DP-1", "", ""}));
++
++    service.active = false;
++    const auto reply = call("HighlightDisplay", std::string("a"));
++    EXPECT_TRUE(reply.isError());
++    EXPECT_EQ(reply.error().name, "org.cutefish.DisplayConfig1.Error.Unauthorized");
++    EXPECT_EQ(service.highlights.size(), 4u);
++}
++
++TEST_F(DisplayConfigServiceTest, HighlightGoesWithTheClientThatAskedForIt)
++{
++    Service service(true);
++    installMirroredDisplays(service.manager);
++    ASSERT_TRUE(service.service.registerService(kService));
++
++    ASSERT_FALSE(call("HighlightDisplay", std::string("a")).isError());
++    client.reset();
++    EXPECT_TRUE(test::runUntil([&service] { return service.highlights.size() == 2; }));
++    EXPECT_EQ(service.highlights, (std::vector<std::string> {"DP-1", ""}));
++}
++
+ TEST_F(DisplayConfigServiceTest, StateKeepsItsSignature)
+ {
+     Service service;
+@@ -148,6 +209,7 @@ TEST_F(DisplayConfigServiceTest, IntrospectionNamesTheArguments)
+           R"x(type="a(sssssssasssiiuuua(iiiiiiubbs))" name="physicalDisplays" direction="out")x",
+           R"x(type="t" name="previewDeadlineMs" direction="out")x",
+           R"x(type="d" name="strength" direction="in")x",
++          R"x(type="s" name="displayId" direction="in")x",
+           R"x(type="as" name="affectedDisplayIds")x", R"x(type="t" name="deadlineMs")x"})
+         EXPECT_NE(xml.find(argument), std::string::npos) << argument;
+ }
+diff --git a/tests/shell/CMakeLists.txt b/tests/shell/CMakeLists.txt
+index 020c780..0b34bb7 100644
+--- a/tests/shell/CMakeLists.txt
++++ b/tests/shell/CMakeLists.txt
+@@ -17,6 +17,7 @@ cutefish_add_shell_test(clipboard_history_test cutefish-shell-clipboard)
+ cutefish_add_shell_test(wm_task_windows_test cutefish-shell-common)
+ cutefish_add_shell_test(shell_components_test cutefish-shell-osd cutefish-shell-dock-view)
+ target_compile_definitions(shell_components_test PRIVATE CUTEFISH_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
++cutefish_add_shell_test(display_highlight_test cutefish-shell-osd)
+ cutefish_add_shell_test(shell_style_test cutefish-shell)
+ cutefish_add_shell_test(glass_presence_test cutefish-shell)
+ cutefish_add_shell_test(shell_style_components_test cutefish-shell-osd cutefish-shell-dock-view)
+diff --git a/tests/shell/display_highlight_test.cpp b/tests/shell/display_highlight_test.cpp
+new file mode 100644
+index 0000000..e38d054
+--- /dev/null
++++ b/tests/shell/display_highlight_test.cpp
+@@ -0,0 +1,202 @@
++// Copyright 2026 Reion Wong <reionwong@gmail.com>
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include <chrono>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include <linux/input-event-codes.h>
++
++#include <gtest/gtest.h>
++
++#include "compositor/compositor.h"
++#include "compositor/surface.h"
++#include "display/display_manager.h"
++#include "fake_renderer.h"
++#include "input/input_manager.h"
++#include "input/seat.h"
++#include "scene/node.h"
++#include "scene/scene.h"
++#include "scene/surface_node.h"
++#include "shell/osd/display_highlight.h"
++#include "shell/shell.h"
++#include "shell/shell_window.h"
++#include "shm_test_util.h"
++#include "wm/window.h"
++#include "wm/window_manager.h"
++#include "wm/wm_shadow_controller_delegate.h"
++
++using namespace cutefish;
++
++namespace {
++
++const base::Rect kPrimary(0, 0, 1000, 800);
++const base::Rect kSecondary(1000, 0, 800, 600);
++
++display::DisplaySnapshot physicalDisplay(const std::string &name, base::Size size)
++{
++    display::DisplaySnapshot result;
++    result.sessionId = display::DisplayId(name);
++    result.persistentKey = "edid-" + name;
++    result.portKey = "port-" + name;
++    result.connectorName = name;
++    result.devicePath = "/dev/dri/card0";
++    result.physicalSizeMm = {600, 340};
++    result.modes = {{size, 60000, 148500, size.width() + 100, size.height() + 50, 0, "mode", true}};
++    result.currentMode = result.modes.front();
++    return result;
++}
++
++display::LogicalDisplay logicalDisplay(const std::string &name, base::Rect bounds, bool primary)
++{
++    return {display::DisplayId(name),
++            {display::DisplayId(name)},
++            "Cutefish-" + name,
++            bounds,
++            bounds,
++            {},
++            display::DisplayRotation::Normal,
++            primary};
++}
++
++class DisplayHighlightTest : public testing::Test
++{
++protected:
++    scene::Scene scene;
++    scene::Node *surfaceContainer = scene.root()->addChild(std::make_unique<scene::Node>("surfaces"));
++    compositor::Compositor compositor {surfaceContainer};
++    testsupport::FakeRenderer renderer;
++    input::Seat seat {&compositor};
++    input::InputManager input {&seat};
++    wm::WindowManager manager {&compositor, &seat};
++    display::DisplayManager displays;
++    uint64_t revision = 0;
++    std::shared_ptr<compositor::ShmPool> pool = testsupport::makePool(1 << 22);
++    std::unique_ptr<compositor::Surface> application;
++    std::unique_ptr<shell::Shell> shell;
++    shell::DisplayHighlight *highlight = nullptr;
++
++    void SetUp() override
++    {
++        scene.setSize({1800, 800});
++        manager.setOutputBounds(kPrimary);
++        input.setBounds({1800, 800});
++        input.setEventSink(&manager);
++        shell = std::make_unique<shell::Shell>(shell::ShellEnvironment {&compositor, &manager, &seat, nullptr});
++        ASSERT_TRUE(displays.installHardware(
++                {"instance", "seat0", 1,
++                 {physicalDisplay("a", kPrimary.size()), physicalDisplay("b", kSecondary.size())}}));
++        apply(kSecondary);
++        manager.setDisplayManager(&displays);
++        highlight = shell->addComponent(std::make_unique<shell::DisplayHighlight>(shell.get()));
++    }
++
++    void TearDown() override
++    {
++        shell.reset();
++        manager.setDisplayManager(nullptr);
++        application.reset();
++        seat.shutdown();
++    }
++
++    // An empty rect for the first display alone.
++    void apply(const base::Rect &secondary)
++    {
++        std::vector<display::LogicalDisplay> logical {logicalDisplay("a", kPrimary, true)};
++        std::vector<display::DisplayPlacement> placements;
++        if (!secondary.isEmpty()) {
++            logical.push_back(logicalDisplay("b", secondary, false));
++            const bool right = secondary.x() == kPrimary.right();
++            placements.push_back({display::DisplayId("b"), display::DisplayId("a"),
++                                  right ? display::LayoutEdge::Right : display::LayoutEdge::Bottom, 0});
++        }
++        ASSERT_TRUE(displays.installApplied({"instance", 1, ++revision, {}, logical, placements}));
++    }
++
++    wm::Window *shown() const { return highlight->window() ? highlight->window()->wmWindow() : nullptr; }
++
++    // As 0xAARRGGBB, in window coordinates.
++    uint32_t pixelAt(int x, int y)
++    {
++        compositor.updateTextures(renderer);
++        const auto *texture = dynamic_cast<const testsupport::FakeTexture *>(
++                highlight->window()->surface()->node()->texture());
++        if (!texture)
++            return 0;
++        const uint8_t *pixel = texture->pixels().data() + (size_t(y) * texture->size().width() + size_t(x)) * 4;
++        return uint32_t(pixel[3]) << 24 | uint32_t(pixel[0]) << 16 | uint32_t(pixel[1]) << 8 | pixel[2];
++    }
++};
++
++} // namespace
++
++TEST_F(DisplayHighlightTest, MarksTheEdgeOfOneScreenAndLeavesTheRestClear)
++{
++    EXPECT_EQ(nullptr, shown());
++    highlight->setOutput("Cutefish-b");
++    ASSERT_NE(nullptr, shown());
++    EXPECT_EQ(kSecondary, shown()->bounds());
++    constexpr uint32_t kRed = 0xffff3b30;
++    EXPECT_EQ(kRed, pixelAt(0, 0));
++    EXPECT_EQ(kRed, pixelAt(400, 2));
++    EXPECT_EQ(kRed, pixelAt(2, 300));
++    EXPECT_EQ(kRed, pixelAt(797, 300));
++    EXPECT_EQ(kRed, pixelAt(400, 597));
++    EXPECT_EQ(0u, pixelAt(400, 300));
++    EXPECT_EQ(0u, pixelAt(shell::DisplayHighlight::kWidth + 1, 300));
++    // Its shadow would lie on the other screen.
++    EXPECT_FALSE(wm::WmShadowControllerDelegate().shouldShowShadowForWindow(shown()));
++
++    highlight->setOutput("Cutefish-a");
++    ASSERT_NE(nullptr, shown());
++    EXPECT_EQ(kPrimary, shown()->bounds());
++    highlight->setOutput({});
++    EXPECT_EQ(nullptr, shown());
++    highlight->setOutput("Cutefish-c");
++    EXPECT_EQ(nullptr, shown());
++}
++
++TEST_F(DisplayHighlightTest, TakesNeitherThePointerNorTheFocus)
++{
++    application = compositor.createSurface();
++    application->attach(pool->createBuffer({400, 300}, 0, 400 * 4, render::PixelFormat::Bgrx8888, nullptr), {});
++    application->commit();
++    compositor.updateTextures(renderer);
++    wm::Window *window = manager.createWindow(application.get(),
++                                              {.requestedSize = {400, 300}, .applicationId = "app"});
++    // Partly off the screen, so the border lies on its middle.
++    window->setBounds({-200, 200, 400, 300});
++    window->activate();
++    ASSERT_TRUE(window->isActive());
++
++    const auto at = [](int ms) { return input::Timestamp(std::chrono::milliseconds(ms)); };
++    const base::PointF onBorder(2, 350);
++    ASSERT_EQ(window, manager.windowAt(onBorder));
++
++    highlight->setOutput("Cutefish-a");
++    ASSERT_NE(nullptr, shown());
++    EXPECT_TRUE(window->isActive());
++    EXPECT_EQ(window, manager.windowAt(onBorder));
++    input.onPointerMotionAbsolute(at(1), onBorder);
++    input.onPointerButton(at(2), BTN_LEFT, true);
++    input.onPointerButton(at(3), BTN_LEFT, false);
++    EXPECT_TRUE(window->isActive());
++}
++
++TEST_F(DisplayHighlightTest, FollowsItsScreenAndGoesWithIt)
++{
++    highlight->setOutput("Cutefish-b");
++    ASSERT_NE(nullptr, shown());
++    const base::Rect below(0, 800, 800, 600);
++    apply(below);
++    ASSERT_NE(nullptr, shown());
++    EXPECT_EQ(below, shown()->bounds());
++
++    apply({});
++    EXPECT_EQ(nullptr, shown());
++    apply(kSecondary);
++    ASSERT_NE(nullptr, shown());
++    EXPECT_EQ(kSecondary, shown()->bounds());
++}

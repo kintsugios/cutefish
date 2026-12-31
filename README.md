@@ -97,6 +97,34 @@ toolkit and framework installed: `cmake -B build -DBUILD_TESTING=ON`, then
 `launchpad_window_test`, `shell_surface_multi_display_test`, `display_runtime_test`,
 `desks_test` and `overview_test`.
 
+## Arranging displays
+
+`settings/0107-arrange-displays.patch` makes System Settings > Displays work like
+macOS with more than one display. It builds on the dragging Cutefish has itself;
+with one display nothing of it shows.
+
+- "Arrange…" opens a sheet with the displays to scale, with their names on the
+  wallpaper. A display snaps to the edges of the others while it is dragged; it
+  can't overlap them or leave a gap. Every drop applies at once. The arrow keys
+  move the selected display to a side of the others.
+- The white menu bar marks the main display. Drag it to another display to make
+  that one the main display. The other screens keep their menu bar, and the dock
+  still follows the pointer.
+- Hold Option and drag a display onto another one to mirror it. Option can also be
+  pressed during the drag.
+- "Use as" chooses the same for the selected display: Main Display, Extended
+  Display or Mirror for another one. This is also how mirroring ends.
+- While a display is held, its real screen has a red border
+  (`cutefish-compositor/0117-highlight-display.patch`).
+
+The compositor saves the arrangement for each set of displays and refuses one
+without a usable screen. A new resolution or refresh rate still asks for
+confirmation and goes back by itself.
+
+The tests are `settings-scenario-tests --gtest_filter='DisplayPageTest.*'` in
+settings, and `display_config_service_test` and `display_highlight_test` in the
+compositor. They work with simulated displays.
+
 ## Search
 
 `0105-search.patch` adds a search like Spotlight to the compositor, taken over from

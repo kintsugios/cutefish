@@ -1,0 +1,2441 @@
+Displays arranged as on macOS
+
+"Arrange…" shows the displays to scale on their wallpaper. Each drop applies at
+once, the menu bar on the main display is dragged to make another one the main
+display, and a display dragged onto another one with Option held mirrors it.
+"Use as" on the page chooses the same: Main Display, Extended Display or Mirror
+for another one. It replaces the switch "Primary" and the list "Mode".
+
+Made from the branch feat-arrange-displays of our fork, which builds on
+upstream's own dragging (af7816e); nothing is only for KintsugiOS. The strip on
+the main display is the idea of MelvinCwz (login Melvin-Cwz), from
+https://github.com/cutefishos/settings/pull/117, which upstream has not merged.
+The red border on the display being held needs cutefish-compositor/0117.
+
+diff --git a/po/ar.po b/po/ar.po
+index be057cd..da5b33a 100644
+--- a/po/ar.po
++++ b/po/ar.po
+@@ -816,8 +816,12 @@ msgid "Arrange Displays"
+ msgstr "ترتيب الشاشات"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "اسحب الشاشات لتطابق ترتيبها على مكتبك."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -862,10 +866,23 @@ msgid "Enabled"
+ msgstr "مفعّل"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "أساسي"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "الوضع"
+ 
+diff --git a/po/cs.po b/po/cs.po
+index d11e589..286bf01 100644
+--- a/po/cs.po
++++ b/po/cs.po
+@@ -803,8 +803,12 @@ msgid "Arrange Displays"
+ msgstr "Uspořádání obrazovek"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Přetáhněte obrazovky podle jejich skutečné polohy na stole."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -849,10 +853,23 @@ msgid "Enabled"
+ msgstr "Zapnuto"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "Hlavní"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Režim"
+ 
+diff --git a/po/cutefish-settings.pot b/po/cutefish-settings.pot
+index 4908c2e..c08796b 100644
+--- a/po/cutefish-settings.pot
++++ b/po/cutefish-settings.pot
+@@ -800,7 +800,11 @@ msgid "Arrange Displays"
+ msgstr ""
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
+ msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+@@ -846,10 +850,23 @@ msgid "Enabled"
+ msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
++msgid "Use as"
+ msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr ""
+ 
+diff --git a/po/de.po b/po/de.po
+index d7ecc18..58a1a77 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -799,8 +799,12 @@ msgid "Arrange Displays"
+ msgstr "Bildschirme anordnen"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Ziehe die Bildschirme an ihre tatsächliche Position auf dem Schreibtisch."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr "Ziehe einen Bildschirm, um ihn zu bewegen. Ziehe die Menüleiste auf den Bildschirm, der der Hauptbildschirm sein soll. Um einen Bildschirm zu synchronisieren, halte die Option-Taste gedrückt und ziehe ihn auf einen anderen."
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr "Ziehe einen Bildschirm, um ihn zu bewegen. Ziehe die Menüleiste auf den Bildschirm, der der Hauptbildschirm sein soll. Um einen Bildschirm zu synchronisieren, halte die Alt-Taste gedrückt und ziehe ihn auf einen anderen."
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -845,10 +849,23 @@ msgid "Enabled"
+ msgstr "Aktiviert"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
++msgid "Use as"
++msgstr "Verwenden als"
++
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
+ msgstr "Hauptbildschirm"
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr "Erweiterter Bildschirm"
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr "Synchronisieren für {name}"
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Modus"
+ 
+diff --git a/po/es.po b/po/es.po
+index d55be26..c985891 100644
+--- a/po/es.po
++++ b/po/es.po
+@@ -799,8 +799,12 @@ msgid "Arrange Displays"
+ msgstr "Organizar pantallas"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Arrastra las pantallas según su posición en el escritorio."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -845,10 +849,23 @@ msgid "Enabled"
+ msgstr "Activada"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "Principal"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Modo"
+ 
+diff --git a/po/fi.po b/po/fi.po
+index 2ab9814..447f158 100644
+--- a/po/fi.po
++++ b/po/fi.po
+@@ -799,8 +799,12 @@ msgid "Arrange Displays"
+ msgstr "Järjestä näytöt"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Vedä näytöt työpöydälläsi olevia näyttöjä vastaaviin paikkoihin."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -845,10 +849,23 @@ msgid "Enabled"
+ msgstr "Käytössä"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "Ensisijainen"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Tila"
+ 
+diff --git a/po/fr.po b/po/fr.po
+index 08969e4..552c227 100644
+--- a/po/fr.po
++++ b/po/fr.po
+@@ -799,8 +799,12 @@ msgid "Arrange Displays"
+ msgstr "Disposition des écrans"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Faites glisser les écrans selon leur disposition sur votre bureau."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -845,10 +849,23 @@ msgid "Enabled"
+ msgstr "Activé"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "Principal"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Mode"
+ 
+diff --git a/po/hu.po b/po/hu.po
+index c69bf25..014d49a 100644
+--- a/po/hu.po
++++ b/po/hu.po
+@@ -799,8 +799,12 @@ msgid "Arrange Displays"
+ msgstr "Kijelzők elrendezése"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Húzza a kijelzőket az asztalon elfoglalt helyükre."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -845,10 +849,23 @@ msgid "Enabled"
+ msgstr "Engedélyezve"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "Elsődleges"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Mód"
+ 
+diff --git a/po/id.po b/po/id.po
+index 1df4bd0..317bc4f 100644
+--- a/po/id.po
++++ b/po/id.po
+@@ -795,8 +795,12 @@ msgid "Arrange Displays"
+ msgstr "Atur Layar"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Seret layar sesuai posisinya di meja."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -841,10 +845,23 @@ msgid "Enabled"
+ msgstr "Diaktifkan"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "Utama"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Mode"
+ 
+diff --git a/po/it.po b/po/it.po
+index e428158..e422029 100644
+--- a/po/it.po
++++ b/po/it.po
+@@ -799,8 +799,12 @@ msgid "Arrange Displays"
+ msgstr "Disponi gli schermi"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Trascina gli schermi in base alla loro posizione sulla scrivania."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -845,10 +849,23 @@ msgid "Enabled"
+ msgstr "Attivo"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "Principale"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Modalità"
+ 
+diff --git a/po/ja.po b/po/ja.po
+index bddb5df..bdcd001 100644
+--- a/po/ja.po
++++ b/po/ja.po
+@@ -795,8 +795,12 @@ msgid "Arrange Displays"
+ msgstr "ディスプレイの配置"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "実際の配置に合わせてディスプレイをドラッグしてください。"
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -841,10 +845,23 @@ msgid "Enabled"
+ msgstr "有効"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "メイン"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "モード"
+ 
+diff --git a/po/ko.po b/po/ko.po
+index e4ab45b..c8cae88 100644
+--- a/po/ko.po
++++ b/po/ko.po
+@@ -795,8 +795,12 @@ msgid "Arrange Displays"
+ msgstr "디스플레이 정렬"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "책상 위의 실제 배치에 맞게 디스플레이를 드래그하세요."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -841,10 +845,23 @@ msgid "Enabled"
+ msgstr "사용"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "주 디스플레이"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "모드"
+ 
+diff --git a/po/ms.po b/po/ms.po
+index 2407d3d..94296c7 100644
+--- a/po/ms.po
++++ b/po/ms.po
+@@ -795,8 +795,12 @@ msgid "Arrange Displays"
+ msgstr "Susun Paparan"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Seret paparan mengikut kedudukannya di atas meja."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -841,10 +845,23 @@ msgid "Enabled"
+ msgstr "Didayakan"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "Utama"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Mod"
+ 
+diff --git a/po/nl.po b/po/nl.po
+index 1c376af..dd1f9ee 100644
+--- a/po/nl.po
++++ b/po/nl.po
+@@ -799,8 +799,12 @@ msgid "Arrange Displays"
+ msgstr "Beeldschermen rangschikken"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Sleep de beeldschermen naar hun werkelijke positie op je bureau."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -845,10 +849,23 @@ msgid "Enabled"
+ msgstr "Ingeschakeld"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "Primair"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Modus"
+ 
+diff --git a/po/pl.po b/po/pl.po
+index d36cc07..93f9197 100644
+--- a/po/pl.po
++++ b/po/pl.po
+@@ -803,8 +803,12 @@ msgid "Arrange Displays"
+ msgstr "Rozmieszczenie ekranów"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Przeciągnij ekrany zgodnie z ich położeniem na biurku."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -849,10 +853,23 @@ msgid "Enabled"
+ msgstr "Włączony"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "Główny"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Tryb"
+ 
+diff --git a/po/pt_BR.po b/po/pt_BR.po
+index 275044d..85fcaa1 100644
+--- a/po/pt_BR.po
++++ b/po/pt_BR.po
+@@ -799,8 +799,12 @@ msgid "Arrange Displays"
+ msgstr "Organizar telas"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Arraste as telas de acordo com a posição delas na sua mesa."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -845,10 +849,23 @@ msgid "Enabled"
+ msgstr "Ativado"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "Principal"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Modo"
+ 
+diff --git a/po/ru.po b/po/ru.po
+index e61aa16..ff6a074 100644
+--- a/po/ru.po
++++ b/po/ru.po
+@@ -803,8 +803,12 @@ msgid "Arrange Displays"
+ msgstr "Расположение экранов"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Перетащите экраны в соответствии с их расположением на столе."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -849,10 +853,23 @@ msgid "Enabled"
+ msgstr "Включен"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "Основной"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Режим"
+ 
+diff --git a/po/sv.po b/po/sv.po
+index 8cb6ccb..18264f1 100644
+--- a/po/sv.po
++++ b/po/sv.po
+@@ -800,8 +800,12 @@ msgid "Arrange Displays"
+ msgstr "Ordna bildskärmar"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Dra bildskärmarna så att de motsvarar placeringen på skrivbordet."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -846,10 +850,23 @@ msgid "Enabled"
+ msgstr "Aktiverad"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "Primär"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Läge"
+ 
+diff --git a/po/tr.po b/po/tr.po
+index a94bf26..f10fdb6 100644
+--- a/po/tr.po
++++ b/po/tr.po
+@@ -799,8 +799,12 @@ msgid "Arrange Displays"
+ msgstr "Ekranları Düzenle"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Ekranları masanızdaki konumlarına göre sürükleyin."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -845,10 +849,23 @@ msgid "Enabled"
+ msgstr "Etkin"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "Birincil"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Mod"
+ 
+diff --git a/po/uk.po b/po/uk.po
+index 5af3fcc..ae833f7 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -803,8 +803,12 @@ msgid "Arrange Displays"
+ msgstr "Розташування екранів"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Перетягніть екрани відповідно до їхнього розташування на столі."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -849,10 +853,23 @@ msgid "Enabled"
+ msgstr "Увімкнено"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "Основний"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Режим"
+ 
+diff --git a/po/vi.po b/po/vi.po
+index e73201b..8c93f72 100644
+--- a/po/vi.po
++++ b/po/vi.po
+@@ -795,8 +795,12 @@ msgid "Arrange Displays"
+ msgstr "Sắp xếp màn hình"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "Kéo các màn hình theo vị trí thực tế trên bàn làm việc."
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -841,10 +845,23 @@ msgid "Enabled"
+ msgstr "Bật"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "Màn hình chính"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "Chế độ"
+ 
+diff --git a/po/zh_CN.po b/po/zh_CN.po
+index 609bd00..6d46cd0 100644
+--- a/po/zh_CN.po
++++ b/po/zh_CN.po
+@@ -795,8 +795,12 @@ msgid "Arrange Displays"
+ msgstr "排列显示器"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "拖动显示器，使排列与桌面上的实际摆放位置一致。"
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -841,10 +845,23 @@ msgid "Enabled"
+ msgstr "启用"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "主显示器"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "模式"
+ 
+diff --git a/po/zh_HK.po b/po/zh_HK.po
+index a33af85..1b0d971 100644
+--- a/po/zh_HK.po
++++ b/po/zh_HK.po
+@@ -795,8 +795,12 @@ msgid "Arrange Displays"
+ msgstr "排列顯示器"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "拖移顯示器，讓排列方式與桌面上的實際位置相符。"
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -841,10 +845,23 @@ msgid "Enabled"
+ msgstr "已啟用"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "主要"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "模式"
+ 
+diff --git a/po/zh_TW.po b/po/zh_TW.po
+index 806569d..d8c2866 100644
+--- a/po/zh_TW.po
++++ b/po/zh_TW.po
+@@ -795,8 +795,12 @@ msgid "Arrange Displays"
+ msgstr "排列顯示器"
+ 
+ #: src/pages/display/displaymap.cpp
+-msgid "Drag the displays to match their positions on your desk."
+-msgstr "拖移顯示器，讓排列方式與桌面上的實際位置相符。"
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Option and drag it onto another one."
++msgstr ""
++
++#: src/pages/display/displaymap.cpp
++msgid "Drag a display to move it. Drag the menu bar to the display that is to be the main one. To mirror a display, hold Alt and drag it onto another one."
++msgstr ""
+ 
+ #: src/pages/display/displaypage.cpp
+ #, python-brace-format
+@@ -841,10 +845,23 @@ msgid "Enabled"
+ msgstr "已啟用"
+ 
+ #: src/pages/display/displaypage.cpp
+-msgid "Primary"
+-msgstr "主要"
++msgid "Use as"
++msgstr ""
+ 
+-#: src/pages/display/displaypage.cpp src/pages/power/powerpage.cpp
++#: src/pages/display/displaypage.cpp
++msgid "Main Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++msgid "Extended Display"
++msgstr ""
++
++#: src/pages/display/displaypage.cpp
++#, python-brace-format
++msgid "Mirror for {name}"
++msgstr ""
++
++#: src/pages/power/powerpage.cpp
+ msgid "Mode"
+ msgstr "模式"
+ 
+diff --git a/src/pages/display/displaymap.cpp b/src/pages/display/displaymap.cpp
+index 1dc6213..1581fe1 100644
+--- a/src/pages/display/displaymap.cpp
++++ b/src/pages/display/displaymap.cpp
+@@ -4,14 +4,18 @@
+ #include "pages/display/displaymap.h"
+ 
+ #include <algorithm>
++#include <charconv>
+ #include <cmath>
++#include <utility>
+ 
+ #include "base/i18n.h"
+ #include "ui/cell_layout.h"
+ #include "ui/dialog_window.h"
++#include "ui/image_view.h"
+ #include "ui/keys.h"
+ #include "ui/label.h"
+ #include "ui/painter.h"
++#include "ui/shortcut_convention.h"
+ #include "ui/theme.h"
+ 
+ using namespace cutefish::ui;
+@@ -19,6 +23,42 @@ using cutefish::i18n::tr;
+ 
+ namespace settings {
+ 
++// The xkb keysyms of Alt, which is Option on a Mac's keyboard.
++static constexpr uint32_t kLeftAlt = 0xffe9;
++static constexpr uint32_t kRightAlt = 0xffea;
++static constexpr uint32_t kMirrorCapability = 4;
++// Between a tile's edge and its wallpaper, where the selection ring goes.
++static constexpr double kRing = 3;
++
++static Color parseColor(const std::string& text, Color fallback)
++{
++    uint32_t value = 0;
++    const char* end = text.data() + text.size();
++    if (text.size() != 7 || text[0] != '#' || std::from_chars(text.data() + 1, end, value, 16).ptr != end)
++        return fallback;
++    return Color::rgb(value);
++}
++
++// The white strip that marks the primary screen.
++class DisplayMap::MenuBar : public View
++{
++protected:
++    void paint(Painter& painter) override
++    {
++        painter.drawSmoothRectangle(localRect(), 2, Color::rgb(0xFFFFFF), 1, Color::rgb(0).withAlpha(0.35));
++    }
++};
++
++// What keeps a name readable on any wallpaper.
++class DisplayMap::Scrim : public View
++{
++protected:
++    void paint(Painter& painter) override
++    {
++        painter.drawSmoothRectangle(localRect(), geometry().height / 2, Color::rgb(0).withAlpha(0.45));
++    }
++};
++
+ class DisplayMap::Tile : public View
+ {
+ public:
+@@ -29,6 +69,15 @@ public:
+         setName("display:screen:" + std::to_string(row));
+         setTracksHover(true);
+         setCursorShape(map.m_editable ? CursorShape::Grab : CursorShape::Pointer);
++        m_picture = addChild<ImageView>();
++        m_picture->setThumbnail(true);
++        m_picture->setFillMode(ImageView::FillMode::PreserveAspectCrop);
++        // Fixed, so a tile that changes its size decodes nothing again.
++        m_picture->setSourceSize({320, 200});
++        m_picture->onStatusChanged = [this](ImageView::Status) { restyle(); };
++        m_menuBar = addChild<MenuBar>();
++        m_menuBar->setName("display:menubar:" + std::to_string(row));
++        m_scrim = addChild<Scrim>();
+         m_title = addChild<Label>();
+         m_title->setWeight(500);
+         m_title->setElide(Label::Elide::Middle);
+@@ -38,16 +87,29 @@ public:
+ 
+     void update()
+     {
+-        const bool selected = m_map.m_selected == m_row;
+-        std::string name = m_map.m_model.name(m_row);
+-        if (name.empty())
+-            name = tr("Screen");
++        const std::string name = m_map.title(m_row);
+         setToolTip(name);
+         m_title->setText(name);
+-        m_title->setColor(selected ? ColorId::HighlightedText : ColorId::Text);
++        m_menuBar->setVisible(m_map.m_model.isPrimary(m_row));
++        if (m_picture->source() != m_map.m_picture)
++            m_picture->setSource(m_map.m_picture);
++        restyle();
++    }
++
++    void restyle()
++    {
++        const bool selected = m_map.m_selected == m_row;
++        m_title->setColor(hasBackground() ? ColorRecipe(Color::rgb(0xFFFFFF))
++                                          : ColorRecipe(selected ? ColorId::HighlightedText : ColorId::Text));
++        requestLayout();
+         requestPaint();
+     }
+ 
++    void release() { m_drag = Drag::None; }
++    RectF menuBarRect() const { return m_menuBar->geometry(); }
++    // It is under the pointer instead.
++    void hideMenuBar() { m_menuBar->setVisible(false); }
++
+     bool acceptsPointer() const override { return true; }
+     bool acceptsFocus() const override { return true; }
+ 
+@@ -56,22 +118,45 @@ protected:
+     {
+         const double width = geometry().width;
+         const double height = geometry().height;
++        const double radius = std::max(0.0, cornerRadius() - kRing);
++        m_picture->setCornerRadius(radius, themeCorners());
++        m_picture->setGeometry(localRect().shrunk(Margins::all(kRing)));
++        m_menuBar->setGeometry({kRing, kRing, std::max(0.0, width - 2 * kRing),
++                                std::clamp(std::round(height / 12), 4.0, 9.0)});
++
+         const double padding = std::min(8.0, width / 8);
+-        m_title->setVisible(height >= 20);
++        m_title->setVisible(height >= 28);
+         m_title->setFontSize(width >= 128 ? 13 : 12);
+-        m_title->setGeometry({padding, 0, width - 2 * padding, height});
++        const SizeF text = m_title->sizeHint();
++        const double textWidth = std::min(std::ceil(text.width), std::max(0.0, width - 2 * padding - 12));
++        const double textHeight = std::min(text.height, height);
++        m_title->setGeometry({std::round((width - textWidth) / 2), std::round((height - textHeight) / 2),
++                              textWidth, textHeight});
++        m_scrim->setVisible(m_title->isVisible() && hasBackground());
++        m_scrim->setGeometry(m_title->geometry().adjusted(-6, -2, 6, 2));
+     }
+ 
+     void paint(Painter& painter) override
+     {
+         const Theme& theme = Theme::current();
+         const bool selected = m_map.m_selected == m_row;
++        const bool target = m_map.m_target == m_row;
+         const RectF box = localRect();
+-        const double radius = std::min({theme.smallRadius, box.width / 4, box.height / 4});
++        const double radius = cornerRadius();
++        if (hasBackground()) {
++            const Color ring = selected || target || hasVisibleFocus()
++                                   ? theme.highlight
++                                   : theme.text.withAlpha(isHovered() ? 0.3 : 0.18);
++            painter.drawRoundedRect(box, {radius, 0, themeCorners()}, ring);
++            painter.drawRoundedRect(box.shrunk(Margins::all(kRing)),
++                                    {std::max(0.0, radius - kRing), 0, themeCorners()},
++                                    parseColor(m_map.m_color, theme.secondBackground));
++            return;
++        }
+         const Color fill = selected ? theme.highlight : theme.text.withAlpha(isHovered() ? 0.16 : 0.09);
+-        const Color border = hasVisibleFocus() ? theme.highlight : theme.text.withAlpha(0.14);
+-        painter.drawRoundedRect(box, {radius, 0, themeCorners()}, fill, hasVisibleFocus() ? 2 : 1 / painter.scale(),
+-                                border);
++        const bool ring = hasVisibleFocus() || target;
++        const Color border = ring ? theme.highlight : theme.text.withAlpha(0.14);
++        painter.drawRoundedRect(box, {radius, 0, themeCorners()}, fill, ring ? 2 : 1 / painter.scale(), border);
+     }
+ 
+     void hoverChanged() override { requestPaint(); }
+@@ -80,33 +165,43 @@ protected:
+     {
+         if (event.button != MouseButton::Left)
+             return;
++        if (m_map.m_editable && m_map.m_locked)
++            return;
++        // One whose release never came.
++        m_map.stopDrag();
+         setFocus(FocusReason::Mouse);
+         m_map.select(m_row);
+-        if (m_map.m_editable) {
+-            m_pressed = true;
+-            m_start = mapToWindow(event.position);
+-            setCursorShape(CursorShape::Grabbing);
+-        }
++        if (!m_map.m_editable)
++            return;
++        const RectF bar = m_menuBar->geometry();
++        // A little more than the strip, which is thin.
++        m_drag = m_menuBar->isVisible() && event.position.y <= bar.bottom() + 3 ? Drag::MenuBar : Drag::Screen;
++        m_mirror = event.modifiers & AltModifier;
++        m_start = m_pointer = mapToWindow(event.position);
++        setCursorShape(CursorShape::Grabbing);
++        m_map.hold(m_row);
+     }
+ 
+     void pointerMove(const PointerEvent& event) override
+     {
+-        if (m_pressed)
+-            m_map.drag(m_row, mapToWindow(event.position) - m_start, false);
++        m_pointer = mapToWindow(event.position);
++        dragged(false);
+     }
+ 
+     void pointerRelease(const PointerEvent& event) override
+     {
+-        if (!m_pressed || event.button != MouseButton::Left)
++        if (event.button != MouseButton::Left)
+             return;
+-        m_pressed = false;
+-        setCursorShape(CursorShape::Grab);
+-        m_map.drag(m_row, mapToWindow(event.position) - m_start, true);
++        m_pointer = mapToWindow(event.position);
++        setCursorShape(m_map.m_editable ? CursorShape::Grab : CursorShape::Pointer);
++        dragged(true);
+     }
+ 
+     bool keyPress(const KeyEvent& event) override
+     {
+-        if (event.modifiers != NoModifier || m_pressed)
++        if (setMirror(event.key, true))
++            return true;
++        if (event.modifiers != NoModifier || m_drag != Drag::None)
+             return false;
+         if (m_map.m_editable && (event.key == key::Left || event.key == key::Right
+                                  || event.key == key::Up || event.key == key::Down)) {
+@@ -120,12 +215,58 @@ protected:
+         return true;
+     }
+ 
++    bool keyRelease(const KeyEvent& event) override { return setMirror(event.key, false); }
++
+ private:
++    enum class Drag {
++        None,
++        Screen,
++        MenuBar,
++    };
++
++    bool hasBackground() const
++    {
++        return !m_map.m_color.empty() || m_picture->status() == ImageView::Status::Ready;
++    }
++
++    double cornerRadius() const
++    {
++        return std::min({Theme::current().smallRadius, geometry().width / 4, geometry().height / 4});
++    }
++
++    // Pressed or let go during a drag, which the pointer's next move may be
++    // long after.
++    bool setMirror(uint32_t keyCode, bool pressed)
++    {
++        if (m_drag != Drag::Screen || (keyCode != kLeftAlt && keyCode != kRightAlt))
++            return false;
++        m_mirror = pressed;
++        dragged(false);
++        return true;
++    }
++
++    // The last call for a finished drag: applying it refreshes the map.
++    void dragged(bool finished)
++    {
++        const Drag drag = finished ? std::exchange(m_drag, Drag::None) : m_drag;
++        const PointF pointer = m_map.mapFromWindow(m_pointer);
++        if (drag == Drag::Screen)
++            m_map.drag(m_row, m_pointer - m_start, pointer, m_mirror, finished);
++        else if (drag == Drag::MenuBar)
++            m_map.dragMenuBar(pointer, finished);
++    }
++
+     DisplayMap& m_map;
+     int m_row;
++    ImageView* m_picture;
++    MenuBar* m_menuBar;
++    Scrim* m_scrim;
+     Label* m_title;
+-    bool m_pressed = false;
++    Drag m_drag = Drag::None;
++    bool m_mirror = false;
++    // In the window's coordinates, as the tile moves with the pointer.
+     PointF m_start;
++    PointF m_pointer;
+ };
+ 
+ DisplayMap::DisplayMap(const Model& model, bool editable)
+@@ -137,10 +278,23 @@ DisplayMap::DisplayMap(const Model& model, bool editable)
+     setClipsChildren(true);
+     if (editable)
+         setChildClipRadius(Theme::current().bigRadius);
++    m_heldBar = addChild<MenuBar>();
++    m_heldBar->setVisible(false);
++}
++
++void DisplayMap::setBackground(std::string picture, std::string color)
++{
++    if (picture == m_picture && color == m_color)
++        return;
++    m_picture = std::move(picture);
++    m_color = std::move(color);
++    for (Tile* tile : m_tiles)
++        tile->update();
+ }
+ 
+ void DisplayMap::refresh(int selected)
+ {
++    stopDrag();
+     while (int(m_tiles.size()) < m_model.count())
+         m_tiles.push_back(addChild<Tile>(*this, int(m_tiles.size())));
+     m_rows.clear();
+@@ -163,7 +317,7 @@ void DisplayMap::refresh(int selected)
+ 
+ void DisplayMap::select(int row)
+ {
+-    if (!m_preview.empty())
++    if (m_held >= 0)
+         return;
+     m_selected = row;
+     for (int index : m_rows)
+@@ -172,6 +326,60 @@ void DisplayMap::select(int row)
+         onSelected(row);
+ }
+ 
++// A mirrored screen is one tile with every name on it, its own first.
++std::string DisplayMap::title(int row) const
++{
++    const auto name = [this](int index) { return m_model.name(index).empty() ? tr("Screen") : m_model.name(index); };
++    std::string title = name(row);
++    for (int other = 0; other < m_model.count(); ++other) {
++        // Its place among the sources the other one can choose from.
++        const int source = row < other ? row + 1 : row;
++        if (other != row && m_model.isEnabled(other) && m_model.replicationSourceIndex(other) == source)
++            title += ", " + name(other);
++    }
++    return title;
++}
++
++int DisplayMap::screenAt(PointF point, int except) const
++{
++    for (int row : m_rows) {
++        if (row != except && m_tiles[row]->geometry().contains(point))
++            return row;
++    }
++    return -1;
++}
++
++void DisplayMap::setTarget(int row)
++{
++    if (row == m_target)
++        return;
++    m_target = row;
++    for (int index : m_rows)
++        m_tiles[index]->requestPaint();
++}
++
++void DisplayMap::hold(int row)
++{
++    if (row == m_held)
++        return;
++    m_held = row;
++    if (onHeld)
++        onHeld(row);
++}
++
++void DisplayMap::stopDrag()
++{
++    for (Tile* tile : m_tiles) {
++        tile->release();
++        tile->setOpacity(1);
++    }
++    m_delta = {};
++    m_preview.clear();
++    m_heldBar->setVisible(false);
++    setTarget(-1);
++    hold(-1);
++}
++
+ RectF DisplayMap::frame(int row, Model::Point position) const
+ {
+     const auto size = m_model.logicalSize(row);
+@@ -240,7 +448,7 @@ void DisplayMap::paint(Painter& painter)
+         return;
+     const Theme& theme = Theme::current();
+     painter.drawRoundedRect(localRect(), {theme.bigRadius, 0, themeCorners()}, theme.secondBackground);
+-    if (m_preview.empty())
++    if (m_preview.empty() || m_target >= 0)
+         return;
+     painter.save();
+     painter.clipRoundedRect(localRect(), theme.bigRadius, themeCorners());
+@@ -250,21 +458,47 @@ void DisplayMap::paint(Painter& painter)
+     painter.restore();
+ }
+ 
+-void DisplayMap::drag(int row, PointF delta, bool finished)
++void DisplayMap::drag(int row, PointF delta, PointF pointer, bool mirror, bool finished)
+ {
+     constexpr double snapDistance = 10;
+     const bool moved = std::hypot(delta.x, delta.y) >= 4;
+-    if (moved) {
++    int source = -1;
++    if (moved && mirror && (m_model.capabilities(row) & kMirrorCapability)) {
++        source = screenAt(pointer, row);
++        if (source >= 0 && !(m_model.capabilities(source) & kMirrorCapability))
++            source = -1;
++    }
++    // The only screen has nowhere to go.
++    if (moved && source < 0 && m_rows.size() > 1) {
+         auto draft = m_positions;
+         draft[row].x += int(std::round(delta.x / m_scale));
+         draft[row].y += int(std::round(delta.y / m_scale));
+         m_preview = m_model.snapPositions(draft, row, int(std::round(snapDistance / m_scale)));
++    } else if (source >= 0) {
++        // The others stay where they are, under the screen put onto one.
++        m_preview = m_positions;
+     }
+-    if (!moved || finished) {
+-        if (moved && !m_preview.empty())
++    if (finished) {
++        const bool arranged = moved && source < 0 && !m_preview.empty();
++        if (arranged)
+             m_positions = m_preview;
++        stopDrag();
++        requestLayout();
++        requestPaint();
++        // Last: these refresh the map.
++        if (source >= 0 && onMirrored)
++            onMirrored(row, source);
++        else if (arranged && onArranged)
++            onArranged(std::vector<Model::Point>(m_positions));
++        return;
++    }
++    setTarget(source);
++    if (!moved) {
+         m_delta = {};
+         m_preview.clear();
++    } else if (source >= 0) {
++        m_delta = delta;
++        raiseChild(m_tiles[row]);
+     } else if (!m_preview.empty()) {
+         // Keep the stationary anchor in place until the drop recenters the map.
+         int anchor = m_rows.front() == row ? m_rows[1] : m_rows.front();
+@@ -288,53 +522,113 @@ void DisplayMap::drag(int row, PointF delta, bool finished)
+     requestPaint();
+ }
+ 
++void DisplayMap::dragMenuBar(PointF pointer, bool finished)
++{
++    const int target = screenAt(pointer, m_held);
++    if (finished) {
++        for (int row : m_rows)
++            m_tiles[row]->update();
++        stopDrag();
++        // Last: it refreshes the map.
++        if (target >= 0 && onPrimaryChosen)
++            onPrimaryChosen(target);
++        return;
++    }
++    // Over a screen the bar takes that screen's width, as it will have there.
++    const int over = target >= 0 ? target : m_held;
++    const RectF bar = m_tiles[over]->menuBarRect();
++    m_tiles[m_held]->hideMenuBar();
++    m_heldBar->setGeometry({pointer.x - bar.width / 2, pointer.y - bar.height / 2, bar.width, bar.height});
++    m_heldBar->setVisible(true);
++    raiseChild(m_heldBar);
++    setTarget(target);
++}
++
+ void DisplayMap::moveToEdge(uint32_t keyCode)
+ {
+-    if (m_rows.size() < 2 || !m_preview.empty())
++    if (m_rows.size() < 2 || m_held >= 0 || m_locked)
+         return;
+     const auto snap = keyCode == key::Left ? Model::Snap::Left
+                       : keyCode == key::Up ? Model::Snap::Top
+                       : keyCode == key::Down ? Model::Snap::Bottom
+                                              : Model::Snap::Right;
+-    m_positions = m_model.snapPositions(m_positions, m_selected, 0, snap);
+-    requestLayout();
+-    requestPaint();
++    const auto positions = m_model.snapPositions(m_positions, m_selected, 0, snap);
++    if (!positions.empty() && onArranged)
++        onArranged(positions);
+ }
+ 
+ ArrangeDialog::ArrangeDialog(SettingsWindow& parent, DisplayMap::Model& model, int selected)
+     : FormDialog(parent, tr("Arrange Displays"), 540)
+-    , m_screens(screens(model))
++    , m_model(model)
++    , m_screens(screens())
+ {
+-    auto* hint = content()->addChild<Label>(tr("Drag the displays to match their positions on your desk."));
++    auto* hint = content()->addChild<Label>(
++        commandKeys() ? tr("Drag a display to move it. Drag the menu bar to the display that is to be the main one. "
++                           "To mirror a display, hold Option and drag it onto another one.")
++                      : tr("Drag a display to move it. Drag the menu bar to the display that is to be the main one. "
++                           "To mirror a display, hold Alt and drag it onto another one."));
+     hint->setWrap(true);
+     hint->setLayoutHints({.fillWidth = true});
+ 
+-    auto* map = content()->addChild<DisplayMap>(model, true);
+-    map->refresh(selected);
++    m_map = content()->addChild<DisplayMap>(model, true);
++    m_map->refresh(selected);
++    m_map->onArranged = [this](const std::vector<DisplayMap::Model::Point>& positions) {
++        m_model.setPositions(positions);
++    };
++    m_map->onPrimaryChosen = [this](int row) { m_model.setPrimary(row); };
++    m_map->onMirrored = [this](int row, int source) {
++        m_model.setReplicationSourceIndex(row, source < row ? source + 1 : source);
++    };
++    m_map->onHeld = [this](int row) { hold(row); };
++    // The map goes with the window, a drag with it.
++    onClosed = [this] { hold(-1); };
+ 
+     auto* buttons = addButtonRow();
+-    auto* cancel = buttons->addChild<DialogButton>(tr("Cancel"));
+-    cancel->onClicked = [this] { close(); };
+     auto* done = buttons->addChild<DialogButton>(tr("Done"), true);
+-    done->onClicked = [this, map, &model] {
+-        const auto positions = map->positions();
+-        close();
+-        model.setPositions(positions);
+-    };
++    done->onClicked = [this] { close(); };
+ }
+ 
+-std::vector<ArrangeDialog::Screen> ArrangeDialog::screens(const DisplayMap::Model& model)
++ArrangeDialog::~ArrangeDialog()
+ {
+-    std::vector<Screen> screens;
+-    for (int row = 0; row < model.count(); ++row)
+-        screens.push_back({model.id(row), model.position(row), model.logicalSize(row), model.isPrimary(row),
+-                           model.isEnabled(row) && !model.replicationSourceIndex(row)});
+-    return screens;
++    onClosed = nullptr;
++    hold(-1);
++}
++
++void ArrangeDialog::hold(int row)
++{
++    if (m_holding == (row >= 0))
++        return;
++    m_holding = row >= 0;
++    if (onHeld)
++        onHeld(m_model.id(row));
+ }
+ 
+-bool ArrangeDialog::matches(const DisplayMap::Model& model) const
++void ArrangeDialog::update(bool editable)
+ {
+-    return m_screens == screens(model);
++    if (!isOpen())
++        return;
++    m_map->setLocked(!editable);
++    auto now = screens();
++    // The state is read again now and then; only a change ends a drag.
++    if (now == m_screens)
++        return;
++    m_screens = std::move(now);
++    m_map->refresh(m_map->selected());
++}
++
++void ArrangeDialog::setBackground(const std::string& picture, const std::string& color)
++{
++    if (isOpen())
++        m_map->setBackground(picture, color);
++}
++
++std::vector<ArrangeDialog::Screen> ArrangeDialog::screens() const
++{
++    std::vector<Screen> screens;
++    for (int row = 0; row < m_model.count(); ++row)
++        screens.push_back({m_model.id(row), m_model.position(row), m_model.logicalSize(row), m_model.isPrimary(row),
++                           m_model.isEnabled(row), m_model.replicationSourceIndex(row)});
++    return screens;
+ }
+ 
+ } // namespace settings
+diff --git a/src/pages/display/displaymap.h b/src/pages/display/displaymap.h
+index 27ff7b3..815fb60 100644
+--- a/src/pages/display/displaymap.h
++++ b/src/pages/display/displaymap.h
+@@ -4,6 +4,7 @@
+ #pragma once
+ 
+ #include <functional>
++#include <string>
+ #include <vector>
+ 
+ #include "cutefish/display/output_model.h"
+@@ -12,35 +13,65 @@
+ 
+ namespace settings {
+ 
++// The screens drawn to scale on their wallpaper. An editable one is worked as
++// macOS's: a screen or the menu bar on the primary one is dragged, and with
++// Alt (Option) a screen dragged onto another mirrors it.
+ class DisplayMap : public cutefish::ui::View
+ {
+ public:
+     using Model = cutefish::display::OutputModel;
+     explicit DisplayMap(const Model& model, bool editable = false);
+ 
++    // Shows the model's state and drops an unfinished drag.
+     void refresh(int selected);
++    int selected() const { return m_selected; }
+     int screenCount() const { return int(m_rows.size()); }
+-    const std::vector<Model::Point>& positions() const { return m_positions; }
++    // While a change is on its way to the compositor, nothing can be moved.
++    void setLocked(bool locked) { m_locked = locked; }
++    // A picture's path, or empty for the plain colour, "#RRGGBB"; with
++    // neither, the tiles take the theme's colours.
++    void setBackground(std::string picture, std::string color);
+ 
+-    std::function<void(int)> onSelected;
++    std::function<void(int row)> onSelected;
++    // The user let go; each applies at once.
++    std::function<void(const std::vector<Model::Point>& positions)> onArranged;
++    std::function<void(int row)> onPrimaryChosen;
++    std::function<void(int row, int source)> onMirrored;
++    // The screen being held; -1 once it is let go.
++    std::function<void(int row)> onHeld;
+ 
+ protected:
+     void layout() override;
+     void paint(cutefish::ui::Painter& painter) override;
+ 
+ private:
++    class MenuBar;
++    class Scrim;
+     class Tile;
+     void select(int row);
+     void moveToEdge(uint32_t key);
+-    void drag(int row, cutefish::ui::PointF delta, bool finished);
++    void drag(int row, cutefish::ui::PointF delta, cutefish::ui::PointF pointer, bool mirror, bool finished);
++    void dragMenuBar(cutefish::ui::PointF pointer, bool finished);
++    void hold(int row);
++    void stopDrag();
++    void setTarget(int row);
++    int screenAt(cutefish::ui::PointF point, int except) const;
++    std::string title(int row) const;
+     cutefish::ui::RectF frame(int row, Model::Point position) const;
+ 
+     const Model& m_model;
+     bool m_editable;
++    bool m_locked = false;
++    std::string m_picture;
++    std::string m_color;
+     std::vector<int> m_rows;
+     std::vector<Tile*> m_tiles;
++    MenuBar* m_heldBar;
+     std::vector<Model::Point> m_positions;
+     int m_selected = -1;
++    int m_held = -1;
++    // Where the menu bar or a mirroring screen would land.
++    int m_target = -1;
+     double m_scale = 1;
+     cutefish::ui::PointF m_origin;
+     cutefish::ui::PointF m_delta;
+@@ -51,7 +82,14 @@ class ArrangeDialog : public FormDialog
+ {
+ public:
+     ArrangeDialog(SettingsWindow& parent, DisplayMap::Model& model, int selected);
+-    bool matches(const DisplayMap::Model& model) const;
++    ~ArrangeDialog() override;
++
++    // After the model changed; editable is false while it is being applied.
++    void update(bool editable);
++    void setBackground(const std::string& picture, const std::string& color);
++
++    // The session id of the screen being held; empty once it is let go.
++    std::function<void(const std::string& id)> onHeld;
+ 
+ private:
+     struct Screen
+@@ -60,13 +98,19 @@ private:
+         DisplayMap::Model::Point position;
+         DisplayMap::Model::Size size;
+         bool primary;
+-        bool active;
++        bool enabled;
++        int source;
+ 
+         bool operator==(const Screen&) const = default;
+     };
+ 
+-    static std::vector<Screen> screens(const DisplayMap::Model& model);
++    std::vector<Screen> screens() const;
++    void hold(int row);
++
++    DisplayMap::Model& m_model;
++    DisplayMap* m_map;
+     std::vector<Screen> m_screens;
++    bool m_holding = false;
+ };
+ 
+ } // namespace settings
+diff --git a/src/pages/display/displaypage.cpp b/src/pages/display/displaypage.cpp
+index 99e8e9c..0a34d6e 100644
+--- a/src/pages/display/displaypage.cpp
++++ b/src/pages/display/displaypage.cpp
+@@ -5,9 +5,11 @@
+ #include <chrono>
+ #include <cmath>
+ #include <cstdint>
++#include <functional>
+ #include <map>
+ #include <memory>
+ #include <string>
++#include <utility>
+ #include <vector>
+ 
+ #include "base/dbus.h"
+@@ -15,6 +17,7 @@
+ #include "base/locale.h"
+ #include "base/signal.h"
+ #include "base/timer.h"
++#include "cutefish/appearance/appearance.h"
+ #include "cutefish/display/night_light.h"
+ #include "cutefish/display/screen.h"
+ #include "pages/display/displaymap.h"
+@@ -184,6 +187,8 @@ class DisplayPage : public Page
+ public:
+     explicit DisplayPage(SettingsWindow& window)
+         : Page(window, tr("Display"))
++        , m_compositor(base::dbus::Connection::session(), "org.cutefish.DisplayConfig", "/org/cutefish/DisplayConfig1",
++                       "org.cutefish.DisplayConfig1")
+     {
+         m_screens = content()->addChild<ColumnLayout>();
+         m_screens->setLayoutHints({.fillWidth = true});
+@@ -204,6 +209,9 @@ public:
+         m_arrange->setName("display:arrange");
+         m_arrange->onClicked = [this] {
+             m_dialog = std::make_unique<ArrangeDialog>(settingsWindow(), outputs(), currentRow());
++            // A red border on the screen itself, as two of a kind look alike here.
++            m_dialog->onHeld = [this](const std::string& id) { m_compositor.send("HighlightDisplay", id); };
++            updateBackground();
+             m_dialog->show();
+         };
+ 
+@@ -235,6 +243,8 @@ public:
+         m_subscriptions.push_back(m_screen.outputModel().changed.connect([this] { updateScreens(); }));
+         m_subscriptions.push_back(m_brightness.changed.connect([this] { updateBrightness(); }));
+         m_subscriptions.push_back(m_nightLight.changed.connect([this] { updateNightLight(); }));
++        m_subscriptions.push_back(m_appearance.changed.connect([this] { updateBackground(); }));
++        updateBackground();
+         updateScreens();
+         updateNightLight();
+     }
+@@ -242,6 +252,7 @@ public:
+     ~DisplayPage() override
+     {
+         m_subscriptions.clear();
++        m_dialog.reset();
+     }
+ 
+ private:
+@@ -307,20 +318,83 @@ private:
+             if (!outputs().setEnabled(currentRow(), checked))
+                 updateScreens();
+         };
+-        // A screen stops being primary only when another one takes over, so
+-        // the switch turns on and never off.
+-        m_primary = m_arrangement->addChild<SwitchRow>(tr("Primary"));
+-        m_primary->onToggled = [this](bool) {
+-            if (!outputs().setPrimary(currentRow()))
++        m_useAs = m_arrangement->addChild<ComboRow>(tr("Use as"))->control();
++        m_useAs->setName("display:use-as");
++        m_useAs->onActivated = [this](int index) {
++            if (index >= 0 && index < int(m_uses.size()) && !use(m_uses[index]))
+                 updateScreens();
+         };
+-        m_modeRow = m_arrangement->addChild<ComboRow>(tr("Mode"));
+-        m_mode = m_modeRow->control();
+-        m_mode->setName("display:mode");
+-        m_mode->onActivated = [this](int index) {
+-            if (index >= 0 && index < int(m_sourceIndices.size()))
+-                outputs().setReplicationSourceIndex(currentRow(), m_sourceIndices[index]);
++    }
++
++    // What a screen is used as: the main one, one that extends the desktop,
++    // or a mirror of another.
++    struct Use
++    {
++        enum Kind {
++            Main,
++            Extended,
++            Mirror,
+         };
++        Kind kind;
++        // What to mirror, as OutputModel counts the sources.
++        int source = 0;
++
++        bool operator==(const Use&) const = default;
++    };
++
++    bool use(const Use& use)
++    {
++        OutputModel& model = outputs();
++        const int row = currentRow();
++        if (use.kind == Use::Mirror)
++            return model.setReplicationSourceIndex(row, use.source);
++        const int source = model.replicationSourceIndex(row);
++        if (!source)
++            return model.setPrimary(use.kind == Use::Main ? row : successor(row));
++        // A mirror moves beside what it mirrored, not above it, which would be nearer.
++        const int other = source <= row ? source - 1 : source;
++        const OutputModel::Point position{model.position(other).x + model.logicalSize(other).width,
++                                          model.position(other).y};
++        std::vector<std::function<bool()>> edits{[&] { return model.setReplicationSourceIndex(row, 0); },
++                                                 [&] { return model.setPosition(row, position); }};
++        if (use.kind == Use::Main)
++            edits.insert(edits.begin() + 1, [&] { return model.setPrimary(row); });
++        return applyTogether(edits);
++    }
++
++    // The model tells of a change before it is applied: each edit made in
++    // answer to the one before it is applied with it, in one step.
++    bool applyTogether(const std::vector<std::function<bool()>>& edits)
++    {
++        size_t next = 1;
++        const base::Subscription changes = outputs().changed.connect([&] {
++            if (next < edits.size())
++                edits[next++]();
++        });
++        return edits.front()();
++    }
++
++    // The screen that becomes the main one when this one no longer is; -1
++    // without another one of its own.
++    int successor(int row) const
++    {
++        const OutputModel& model = m_screen.outputModel();
++        for (int other = 0; other < model.count(); ++other) {
++            if (other != row && model.isEnabled(other) && !model.replicationSourceIndex(other))
++                return other;
++        }
++        return -1;
++    }
++
++    // The desktop's picture or colour under the screens' names.
++    void updateBackground()
++    {
++        const bool plain = m_appearance.backgroundType() == 1;
++        const std::string picture = plain ? std::string() : m_appearance.wallpaper();
++        const std::string color = plain ? m_appearance.backgroundColor() : std::string();
++        m_map->setBackground(picture, color);
++        if (m_dialog)
++            m_dialog->setBackground(picture, color);
+     }
+ 
+     void buildNightLight()
+@@ -410,8 +484,13 @@ private:
+         const bool editable = m_screen.available() && !m_screen.busy() && !m_screen.pendingConfirmation();
+         m_arrange->setEnabled(editable && m_map->screenCount() > 1);
+         m_screenPage->setEnabled(editable);
+-        if (m_dialog && m_dialog->isOpen() && (!editable || !m_dialog->matches(model)))
+-            m_dialog->close();
++        if (m_dialog && m_dialog->isOpen()) {
++            // Open while a change is applied; gone with the second screen.
++            if (!m_screen.available() || m_screen.pendingConfirmation() || enabled < 2)
++                m_dialog->close();
++            else
++                m_dialog->update(editable);
++        }
+ 
+         if (count > 0) {
+             const std::vector<std::string> resolutions = model.resolutions(row);
+@@ -454,10 +533,7 @@ private:
+             m_arrangement->setVisible(count > 1);
+             m_enabled->setChecked(model.isEnabled(row));
+             m_enabled->control()->setEnabled(!model.isEnabled(row) || enabled > 1);
+-            m_primary->setChecked(model.isPrimary(row));
+-            m_primary->control()->setEnabled(model.isEnabled(row) && !model.isPrimary(row)
+-                                             && !model.replicationSourceIndex(row));
+-            updateMode(row);
++            updateUse(row);
+         }
+         const auto connector = model.drmConnector(row);
+         if (connector != m_connector) {
+@@ -476,29 +552,34 @@ private:
+         updateConfirmation();
+     }
+ 
+-    void updateMode(int row)
++    void updateUse(int row)
+     {
+         const auto& model = outputs();
+-        const int count = model.count();
+-        m_modeRow->setVisible((model.capabilities(row) & 4) != 0);
+-        m_modeRow->setEnabled(model.isEnabled(row));
+-        const auto sources = model.replicationSources(row);
+-        std::vector<std::string> choices{sources.front()};
+-        m_sourceIndices = {0};
+-        for (int other = 0; other < count; ++other) {
+-            if (other == row || !model.isEnabled(other) || !(model.capabilities(other) & 4))
++        std::vector<std::string> choices{tr("Main Display")};
++        m_uses.clear();
++        m_uses.push_back({Use::Main});
++        if (!model.isPrimary(row) || successor(row) >= 0) {
++            choices.push_back(tr("Extended Display"));
++            m_uses.push_back({Use::Extended});
++        }
++        for (int other = 0; other < model.count(); ++other) {
++            if (other == row || !model.isEnabled(other) || !(model.capabilities(row) & model.capabilities(other) & 4))
+                 continue;
+-            const int index = other < row ? other + 1 : other;
++            // One that mirrors this screen can change places with it.
+             const int mirror = model.replicationSourceIndex(other);
+             if (mirror && mirror != (row < other ? row + 1 : row))
+                 continue;
+-            choices.push_back(sources[index]);
+-            m_sourceIndices.push_back(index);
++            choices.push_back(format(tr("Mirror for {name}"),
++                                     {{"name", model.name(other).empty() ? tr("Screen") : model.name(other)}}));
++            m_uses.push_back({Use::Mirror, other < row ? other + 1 : other});
+         }
+-        setItems(m_mode, choices);
+-        const auto source = std::find(m_sourceIndices.begin(), m_sourceIndices.end(),
+-                                      model.replicationSourceIndex(row));
+-        m_mode->setCurrentIndex(int(source - m_sourceIndices.begin()));
++        setItems(m_useAs, choices);
++        const int source = model.replicationSourceIndex(row);
++        const Use current = source ? Use{Use::Mirror, source}
++                                   : Use{model.isPrimary(row) ? Use::Main : Use::Extended};
++        const auto found = std::find(m_uses.begin(), m_uses.end(), current);
++        m_useAs->setCurrentIndex(model.isEnabled(row) && found != m_uses.end() ? int(found - m_uses.begin()) : -1);
++        m_useAs->setEnabled(model.isEnabled(row));
+     }
+ 
+     void updateBrightness()
+@@ -564,6 +645,8 @@ private:
+     Screen m_screen;
+     NightLight m_nightLight;
+     Brightness m_brightness;
++    appearance::Appearance m_appearance;
++    base::dbus::Proxy m_compositor;
+     base::Timer m_brightnessTimer;
+     base::Timer m_temperatureTimer;
+     double m_pendingTemperature = 0;
+@@ -586,10 +669,8 @@ private:
+     RowComboBox* m_rotation;
+     Card* m_arrangement;
+     SwitchRow* m_enabled;
+-    SwitchRow* m_primary;
+-    ComboRow* m_modeRow;
+-    RowComboBox* m_mode;
+-    std::vector<int> m_sourceIndices;
++    RowComboBox* m_useAs;
++    std::vector<Use> m_uses;
+     Card* m_errorCard;
+     Label* m_error;
+     Card* m_nightCard;
+diff --git a/src/pages/display/page.cmake b/src/pages/display/page.cmake
+index 2f00703..3957dc6 100644
+--- a/src/pages/display/page.cmake
++++ b/src/pages/display/page.cmake
+@@ -1,2 +1,2 @@
+-find_package(CutefishClients REQUIRED COMPONENTS display)
+-target_link_libraries(settings-core PUBLIC Cutefish::DisplayClient)
++find_package(CutefishClients REQUIRED COMPONENTS display appearance)
++target_link_libraries(settings-core PUBLIC Cutefish::DisplayClient Cutefish::AppearanceClient)
+diff --git a/tests/scenarios/display_test.cpp b/tests/scenarios/display_test.cpp
+index 98c47c7..7d3319f 100644
+--- a/tests/scenarios/display_test.cpp
++++ b/tests/scenarios/display_test.cpp
+@@ -72,6 +72,10 @@ public:
+     std::vector<bool> previews() const { return locked(m_previews); }
+     std::vector<std::string> confirmed() const { return locked(m_confirmed); }
+     std::vector<Placement> placements() const { return locked(m_placements); }
++    std::string primary() const { return locked(m_primary); }
++    MirrorGroups mirrorGroups() const { return locked(m_mirrorGroups); }
++    // The ids HighlightDisplay was called with, empty ones included.
++    std::vector<std::string> highlights() const { return locked(m_highlights); }
+     enum class Monitor { Extended, Mirrored, Disabled, Disconnected };
+ 
+     void connectMonitor(Monitor state = Monitor::Extended)
+@@ -127,6 +131,7 @@ private:
+         logical.height = 960;
+         logical.scale120 = 180;
+         logical.primary = true;
++        LogicalDisplay external;
+         std::vector<LogicalDisplay> logicals = {logical};
+         std::vector<Placement> layout;
+         uint64_t generation = 1;
+@@ -148,7 +153,7 @@ private:
+                 monitor.modes.push_back({.width = 1920, .height = 1080, .refreshMilliHz = 60000,
+                                          .preferred = true, .current = true});
+                 physical.push_back(monitor);
+-                LogicalDisplay external;
++                external = {};
+                 external.id = monitor.sessionId;
+                 external.destinations = {monitor.sessionId};
+                 external.x = logical.width;
+@@ -170,12 +175,15 @@ private:
+         });
+         const auto configure = [&](bool preview) {
+             return [&, preview](const std::string&, uint64_t, uint64_t, const std::vector<Request>& displays,
+-                                const std::string&, const std::vector<Placement>& placements, const MirrorGroups&) {
++                                const std::string& primary, const std::vector<Placement>& placements,
++                                const MirrorGroups& mirrorGroups) {
+                 std::string token;
+                 {
+                     std::lock_guard lock(m_mutex);
+                     m_requests.push_back(displays);
+                     m_placements = placements;
++                    m_primary = primary;
++                    m_mirrorGroups = mirrorGroups;
+                     m_previews.push_back(preview);
+                     token = "token-" + std::to_string(m_requests.size());
+                 }
+@@ -197,13 +205,32 @@ private:
+                         }
+                     }
+                 }
++                if (!mirrorGroups.empty()) {
++                    const auto& group = mirrorGroups.front();
++                    std::erase_if(logicals, [&](const LogicalDisplay& screen) { return screen.id != group.front(); });
++                    logicals.front().destinations = group;
++                } else if (physical.size() == 2 && logicals.size() == 1) {
++                    logicals.front().destinations = {logicals.front().id};
++                    logicals.push_back(logicals.front().id == external.id ? logical : external);
++                }
++                for (auto& screen : logicals)
++                    screen.primary = screen.id == primary;
+                 if (logicals.size() == 2 && layout.size() == 1) {
+-                    auto& external = logicals[1];
+                     const auto& placement = layout.front();
+-                    external.x = placement.edge == 1 ? logical.width
+-                                 : placement.edge == 3 ? -external.width : placement.offset;
+-                    external.y = placement.edge == 0 ? -external.height
+-                                 : placement.edge == 2 ? logical.height : placement.offset;
++                    const bool first = logicals[0].id == placement.displayId;
++                    LogicalDisplay& child = logicals[first ? 0 : 1];
++                    LogicalDisplay& parent = logicals[first ? 1 : 0];
++                    child.x = placement.edge == 1   ? parent.x + parent.width
++                              : placement.edge == 3 ? parent.x - child.width
++                                                    : parent.x + placement.offset;
++                    child.y = placement.edge == 0   ? parent.y - child.height
++                              : placement.edge == 2 ? parent.y + parent.height
++                                                    : parent.y + placement.offset;
++                    const LogicalDisplay origin = child.primary ? child : parent;
++                    for (auto& screen : logicals) {
++                        screen.x -= origin.x;
++                        screen.y -= origin.y;
++                    }
+                 }
+                 display.emitSignal("OperationFinished", token, true, false, uint32_t(0), std::string(),
+                                    std::vector<std::string>(), generation, revision);
+@@ -225,6 +252,10 @@ private:
+             previewToken.clear();
+             display.emitSignal("StateChanged", generation, revision);
+         });
++        display.addMethod("HighlightDisplay", [&](const std::string& id) {
++            std::lock_guard lock(m_mutex);
++            m_highlights.push_back(id);
++        });
+         display.addSignal("StateChanged", "tt");
+         display.addSignal("OperationFinished", "sbbusastt");
+         display.addSignal("PreviewChanged", "sttt");
+@@ -291,6 +322,9 @@ private:
+     std::function<void(Monitor)> m_connectMonitor;
+     std::function<void(bool)> m_serviceAvailable;
+     std::vector<Placement> m_placements;
++    std::string m_primary;
++    MirrorGroups m_mirrorGroups;
++    std::vector<std::string> m_highlights;
+     std::vector<std::string> m_confirmed;
+     int32_t m_schedule = 0;
+     std::vector<std::string> m_brightnessDisplays;
+@@ -340,6 +374,25 @@ struct DisplayPageTest : ::testing::Test
+         ASSERT_TRUE(driver().click("display:screen:1"));
+     }
+ 
++    std::unique_ptr<TestDriver> arrange()
++    {
++        extend();
++        driver().click("display:arrange");
++        auto dialog = scenario->dialog();
++        if (dialog)
++            dialog->layout();
++        return dialog;
++    }
++
++    // Once the page has the compositor's answer to that many requests.
++    bool applied(size_t count)
++    {
++        return waitFor([this, count] {
++            driver().layout();
++            return services->requests().size() == count && driver().find("display:arrange")->isEnabled();
++        });
++    }
++
+     std::unique_ptr<FakeServices> services;
+     std::optional<Scenario> scenario;
+ };
+@@ -433,18 +486,16 @@ TEST_F(DisplayPageTest, SelectsTheDisplayAndCentersTheLayout)
+     EXPECT_TRUE(services->requests().empty());
+ }
+ 
+-TEST_F(DisplayPageTest, SnapsDuringTheDragAndAppliesTheFinalLayoutOnce)
++TEST_F(DisplayPageTest, SnapsDuringTheDragAndAppliesEachDropAtOnce)
+ {
+-    extend();
+-    ASSERT_TRUE(driver().click("display:arrange"));
+-    auto dialog = scenario->dialog();
++    auto dialog = arrange();
+     ASSERT_TRUE(dialog);
+-    dialog->layout();
+     EXPECT_EQ(dialog->text("display:screen:0"), "Built-in Display");
+     EXPECT_EQ(dialog->text("display:screen:1"), "Studio 27");
+     for (const char* name : {"display:left", "display:up", "display:down", "display:right"})
+         EXPECT_FALSE(dialog->shows(name));
+ 
++    size_t drops = 0;
+     const auto drag = [&](int x, int y) {
+         const auto fixed = dialog->frame("display:screen:0");
+         const auto moving = dialog->frame("display:screen:1");
+@@ -464,8 +515,10 @@ TEST_F(DisplayPageTest, SnapsDuringTheDragAndAppliesTheFinalLayoutOnce)
+         EXPECT_GE(snapped.y, area.y);
+         EXPECT_LE(snapped.right(), area.right());
+         EXPECT_LE(snapped.bottom(), area.bottom());
+-        EXPECT_TRUE(services->requests().empty());
++        EXPECT_EQ(services->requests().size(), drops);
+         TestInput::release(dialog->window(), end);
++        EXPECT_TRUE(applied(++drops));
++        EXPECT_NE(driver().dialog(), nullptr);
+         dialog->layout();
+     };
+     drag(-1, 0);
+@@ -479,61 +532,163 @@ TEST_F(DisplayPageTest, SnapsDuringTheDragAndAppliesTheFinalLayoutOnce)
+     const auto b = dialog->frame("display:screen:1");
+     EXPECT_LT(b.bottom(), a.y);
+     EXPECT_NEAR(a.x + a.width / 2, b.x + b.width / 2, 0.5);
+-    EXPECT_TRUE(services->requests().empty());
+-    ASSERT_TRUE(dialog->clickText("Done"));
+-    dialog.reset();
+-    ASSERT_TRUE(waitFor([this] { return services->requests().size() == 1 && !driver().dialog(); }));
+     const auto placements = services->placements();
+     ASSERT_EQ(placements.size(), 1u);
+     EXPECT_EQ(placements[0].displayId, "DP-1");
+     EXPECT_EQ(placements[0].parentId, "eDP-1");
+     EXPECT_EQ(placements[0].edge, 0u);
+     EXPECT_EQ(placements[0].offset, -240);
++    EXPECT_FALSE(services->previews().back());
++    ASSERT_TRUE(dialog->clickText("Done"));
++    dialog.reset();
++    ASSERT_TRUE(waitFor([this] { return !driver().dialog(); }));
++    EXPECT_EQ(services->requests().size(), drops);
++    driver().layout();
++    EXPECT_LT(driver().frame("display:screen:1").bottom(), driver().frame("display:screen:0").y);
++}
++
++TEST_F(DisplayPageTest, DraggingTheMenuBarChoosesTheMainDisplay)
++{
++    auto dialog = arrange();
++    ASSERT_TRUE(dialog);
++    EXPECT_TRUE(dialog->shows("display:menubar:0"));
++    EXPECT_FALSE(dialog->shows("display:menubar:1"));
++    const auto drag = [&](const char* target) {
++        const auto bar = dialog->frame("display:menubar:0");
++        const auto screen = dialog->frame(target);
++        const PointF end{screen.x + screen.width / 2, screen.y + screen.height / 2};
++        TestInput::press(dialog->window(), {bar.x + bar.width / 2, bar.y + bar.height / 2});
++        TestInput::movePointer(dialog->window(), end);
++        dialog->layout();
++        EXPECT_FALSE(dialog->shows("display:menubar:0"));
++        TestInput::release(dialog->window(), end);
++        dialog->layout();
++    };
++    // Let go over its own screen, it goes back.
++    drag("display:screen:0");
++    EXPECT_TRUE(dialog->shows("display:menubar:0"));
++    EXPECT_TRUE(services->requests().empty());
++
++    drag("display:screen:1");
++    ASSERT_TRUE(applied(1));
++    EXPECT_EQ(services->primary(), "DP-1");
+     EXPECT_FALSE(services->previews().front());
+-    ASSERT_TRUE(waitFor([this] {
+-        driver().layout();
+-        return driver().frame("display:screen:1").bottom() < driver().frame("display:screen:0").y;
+-    }));
++    ASSERT_EQ(services->placements().size(), 1u);
++    dialog->layout();
++    EXPECT_TRUE(dialog->shows("display:menubar:1"));
++    EXPECT_FALSE(dialog->shows("display:menubar:0"));
++    // Nothing else moved.
++    EXPECT_LT(dialog->frame("display:screen:0").right(), dialog->frame("display:screen:1").x);
+ }
+ 
+-TEST_F(DisplayPageTest, DragsThePrimaryAndCancelsWithoutApplying)
++TEST_F(DisplayPageTest, OptionAndADragOntoAnotherDisplayMirrorsIt)
+ {
+-    extend();
+-    ASSERT_TRUE(driver().click("display:arrange"));
+-    auto dialog = scenario->dialog();
++    auto dialog = arrange();
+     ASSERT_TRUE(dialog);
++    const auto centre = [&](const char* name) {
++        const auto frame = dialog->frame(name);
++        return PointF{frame.x + frame.width / 2, frame.y + frame.height / 2};
++    };
++    const PointF start = centre("display:screen:1");
++    const PointF end = centre("display:screen:0");
++    TestInput::press(dialog->window(), start, MouseButton::Left, AltModifier);
++    TestInput::movePointer(dialog->window(), end);
+     dialog->layout();
++    // It lies on the other one, which stays where it is.
++    EXPECT_NEAR(centre("display:screen:1").x, end.x, 0.5);
++    EXPECT_NEAR(centre("display:screen:0").x, end.x, 0.5);
++    TestInput::release(dialog->window(), end);
++    ASSERT_TRUE(waitFor([this] { return services->requests().size() == 1; }));
++    EXPECT_EQ(services->mirrorGroups(), (MirrorGroups{{"eDP-1", "DP-1"}}));
++    EXPECT_EQ(services->primary(), "eDP-1");
++    dialog->layout();
++    EXPECT_FALSE(dialog->shows("display:screen:1"));
++    EXPECT_EQ(dialog->text("display:screen:0"), "Built-in Display, Studio 27");
++}
++
++TEST_F(DisplayPageTest, OptionPressedDuringTheDragMirrorsToo)
++{
++    auto dialog = arrange();
++    ASSERT_TRUE(dialog);
+     const auto a = dialog->frame("display:screen:0");
+     const auto b = dialog->frame("display:screen:1");
+-    const PointF start{a.x + a.width / 2, a.y + a.height / 2};
+-    const PointF end{b.x + b.width / 2, b.bottom() + a.height / 2};
+-    TestInput::press(dialog->window(), start);
++    const PointF end{b.x + b.width / 2, b.y + b.height / 2};
++    TestInput::press(dialog->window(), {a.x + a.width / 2, a.y + a.height / 2});
+     TestInput::movePointer(dialog->window(), end);
+-    dialog->layout();
++    // Alt's own key event comes without the modifier.
++    dialog->pressKey({.key = 0xffe9});
+     TestInput::release(dialog->window(), end);
+-    dialog->layout();
+-    EXPECT_GT(dialog->frame("display:screen:0").y, dialog->frame("display:screen:1").bottom());
++    ASSERT_TRUE(waitFor([this] { return services->requests().size() == 1; }));
++    // The main display hands that over to what it mirrors.
++    EXPECT_EQ(services->mirrorGroups(), (MirrorGroups{{"DP-1", "eDP-1"}}));
++    EXPECT_EQ(services->primary(), "DP-1");
++}
++
++TEST_F(DisplayPageTest, HighlightsTheDisplayWhileItIsHeld)
++{
++    auto dialog = arrange();
++    ASSERT_TRUE(dialog);
++    const auto b = dialog->frame("display:screen:1");
++    const PointF centre{b.x + b.width / 2, b.y + b.height / 2};
++    TestInput::press(dialog->window(), centre);
++    EXPECT_TRUE(waitFor([this] { return services->highlights() == std::vector<std::string>{"DP-1"}; }));
++    TestInput::release(dialog->window(), centre);
++    EXPECT_TRUE(waitFor([this] { return services->highlights() == std::vector<std::string>{"DP-1", ""}; }));
++    // Also when the sheet goes with the display held.
++    TestInput::press(dialog->window(), centre);
+     dialog->typeKey(key::Escape);
+     dialog.reset();
+-    ASSERT_TRUE(waitFor([this] { return !driver().dialog(); }));
++    EXPECT_TRUE(waitFor([this] {
++        return services->highlights() == std::vector<std::string>{"DP-1", "", "DP-1", ""};
++    }));
+     EXPECT_TRUE(services->requests().empty());
+-    EXPECT_LT(driver().frame("display:screen:0").right(), driver().frame("display:screen:1").x);
+ }
+ 
+-TEST_F(DisplayPageTest, UnplugDiscardsTheArrangement)
++TEST_F(DisplayPageTest, UnplugClosesTheSheet)
+ {
+-    extend();
+-    ASSERT_TRUE(driver().click("display:arrange"));
+-    auto dialog = scenario->dialog();
++    auto dialog = arrange();
+     ASSERT_TRUE(dialog);
+     ASSERT_TRUE(dialog->focus("display:screen:1"));
+     dialog->typeKey(key::Down);
++    ASSERT_TRUE(applied(1));
++    dialog->layout();
+     EXPECT_GT(dialog->frame("display:screen:1").y, dialog->frame("display:screen:0").bottom());
+     dialog.reset();
+     services->connectMonitor(FakeServices::Monitor::Disconnected);
+     ASSERT_TRUE(waitFor([this] { return !driver().dialog() && driver().shows("display:name"); }));
+     EXPECT_FALSE(driver().shows("display:picker"));
+-    EXPECT_TRUE(services->requests().empty());
++    EXPECT_EQ(services->requests().size(), 1u);
++}
++
++TEST_F(DisplayPageTest, UseAsChoosesMainExtendedAndMirror)
++{
++    extend();
++    EXPECT_EQ(currentText("display:use-as"), "Extended Display");
++    choose("display:use-as", "Main Display");
++    ASSERT_TRUE(applied(1));
++    EXPECT_EQ(services->primary(), "DP-1");
++    EXPECT_EQ(currentText("display:use-as"), "Main Display");
++    // The other one takes over.
++    choose("display:use-as", "Extended Display");
++    ASSERT_TRUE(applied(2));
++    EXPECT_EQ(services->primary(), "eDP-1");
++    EXPECT_EQ(currentText("display:use-as"), "Extended Display");
++
++    choose("display:use-as", "Mirror for Built-in Display");
++    ASSERT_TRUE(waitFor([this] { return currentText("display:selector") == "Studio 27 (Mirroring)"
++                                        && driver().find("display:use-as")->isEnabled(); }));
++    EXPECT_EQ(services->mirrorGroups(), (MirrorGroups{{"eDP-1", "DP-1"}}));
++    EXPECT_EQ(currentText("display:use-as"), "Mirror for Built-in Display");
++
++    // From a mirror to the main display in one step, beside the other one.
++    choose("display:use-as", "Main Display");
++    ASSERT_TRUE(applied(4));
++    EXPECT_EQ(services->primary(), "DP-1");
++    EXPECT_TRUE(services->mirrorGroups().empty());
++    ASSERT_EQ(services->placements().size(), 1u);
++    EXPECT_EQ(services->placements()[0].displayId, "eDP-1");
++    EXPECT_EQ(services->placements()[0].edge, 3u);
++    EXPECT_EQ(services->placements()[0].offset, 0);
+ }
+ 
+ TEST_F(DisplayPageTest, MirroredAndDisabledScreensStaySelectableButHaveNoSeparatePosition)
+@@ -543,7 +698,7 @@ TEST_F(DisplayPageTest, MirroredAndDisabledScreensStaySelectableButHaveNoSeparat
+     EXPECT_FALSE(driver().shows("display:screen:1"));
+     EXPECT_FALSE(driver().find("display:arrange")->isEnabled());
+     choose("display:selector", "Studio 27 (Mirroring)");
+-    EXPECT_EQ(currentText("display:mode"), "Built-in Display");
++    EXPECT_EQ(currentText("display:use-as"), "Mirror for Built-in Display");
+     services->connectMonitor(FakeServices::Monitor::Disabled);
+     ASSERT_TRUE(waitFor([this] { return currentText("display:selector") == "Studio 27 (Off)"; }));
+     EXPECT_FALSE(driver().shows("display:screen:1"));
