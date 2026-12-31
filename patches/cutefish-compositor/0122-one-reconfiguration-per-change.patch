@@ -1,0 +1,852 @@
+Plugging a monitor in or out configures the displays once. A hotplug event
+invalidated them twice, at once and again when the burst of events had
+settled. By then the first reconfiguration was under way; it was cancelled,
+logged as "Display topology recovery failed", and a second one followed. The
+kernel sends another event up to ten seconds after a probe that found a
+display, and all of it was repeated although nothing had changed: render
+targets made anew, the layout cleared and published again.
+A hotplug now asks the connectors first, without touching an output, and does
+nothing if they are as they were configured. Another connector, EDID, mode
+list or graphics card, a bad link, a lost CRTC, or a sleep since the last time
+still configures the displays, as does a failed or reduced configuration that
+may fare better now. A switch back from another virtual terminal does so
+without asking. Events of the content protection stay filtered out before.
+A modeset now also sets link-status to good. Without it the kernel does not
+train a bad link again while the mode and the route stay the same.
+In macOS the displays are configured once when one is plugged in or out.
+Made from the branch fix-one-reconfiguration-per-change. Nothing in it is only
+for us.
+
+diff --git a/src/backend/drm/drm_backend.cpp b/src/backend/drm/drm_backend.cpp
+index f08932f..4696726 100644
+--- a/src/backend/drm/drm_backend.cpp
++++ b/src/backend/drm/drm_backend.cpp
+@@ -7,6 +7,7 @@
+ #include <algorithm>
+ #include <cerrno>
+ #include <cstring>
++#include <ctime>
+ #include <drm_fourcc.h>
+ #include <filesystem>
+ #include <gbm.h>
+@@ -88,6 +89,63 @@ ConnectorInfo connectorInfo(int fd, const drmModeConnector *connector)
+     return info;
+ }
+ 
++std::string readBlob(int fd, uint64_t id)
++{
++    auto *blob = id ? drmModeGetPropertyBlob(fd, static_cast<uint32_t>(id)) : nullptr;
++    if (!blob)
++        return {};
++    std::string data(static_cast<const char *>(blob->data), blob->length);
++    drmModeFreePropertyBlob(blob);
++    return data;
++}
++
++// A connector behind an MST hub is called by the port the hub is on, which
++// stays when the hub is plugged in again and its connectors get new names.
++std::string connectorPortPath(int fd, const std::string &name, const DrmPropertyMap &properties,
++                              const std::vector<drmModeConnector *> &connectors)
++{
++    std::string path = readBlob(fd, properties.value("PATH"));
++    path = base::strings::latin1ToUtf8(path.substr(0, path.find('\0')));
++    const size_t separator = path.find('-', 4);
++    if (!path.starts_with("mst:") || separator == std::string::npos || separator <= 4)
++        return name;
++    const uint32_t baseId =
++            base::strings::toNumber<uint32_t>(path.substr(4, separator - 4)).value_or(0);
++    for (const auto *base : connectors) {
++        if (base->connector_id == baseId)
++            return connectorName(base->connector_type, base->connector_type_id)
++                    + path.substr(separator);
++    }
++    return name;
++}
++
++// How long the machine has slept since it started.
++std::chrono::nanoseconds timeAsleep()
++{
++    const auto read = [](clockid_t clock) {
++        timespec time = {};
++        clock_gettime(clock, &time);
++        return std::chrono::seconds(time.tv_sec) + std::chrono::nanoseconds(time.tv_nsec);
++    };
++    const auto awake = read(CLOCK_MONOTONIC);
++    return read(CLOCK_BOOTTIME) - awake;
++}
++
++std::optional<std::vector<std::string>> primaryNodes()
++{
++    drmDevicePtr devices[16] = {};
++    const int count = drmGetDevices2(0, devices, 16);
++    if (count < 0)
++        return std::nullopt;
++    std::vector<std::string> paths;
++    for (int i = 0; i < count; ++i)
++        if (devices[i]->available_nodes & (1 << DRM_NODE_PRIMARY))
++            paths.push_back(devices[i]->nodes[DRM_NODE_PRIMARY]);
++    drmFreeDevices(devices, count);
++    std::sort(paths.begin(), paths.end());
++    return paths;
++}
++
+ ConnectedDisplay probeConnectedDisplay(int fd)
+ {
+     drmModeRes *resources = drmModeGetResources(fd);
+@@ -318,12 +376,11 @@ bool DrmBackend::open(const std::string &devicePath)
+             drmModeFreeProperty(property);
+         return contentProtection;
+     };
+-    if (m_hotplugMonitor->start()) {
++    // One monitor hears every card. Nothing is invalidated here: whether the
++    // displays changed is only known once the connectors were asked.
++    if (!m_renderBackend && m_hotplugMonitor->start())
+         m_hotplugSubscriptions.push_back(
+-                m_hotplugMonitor->snapshotsInvalidated.connect([this] { invalidateOutputs(); }));
+-        m_hotplugSubscriptions.push_back(
+-                m_hotplugMonitor->reprobeRequested.connect([this] { invalidateOutputs(); }));
+-    }
++                m_hotplugMonitor->reprobeRequested.connect([this] { hotplugged(); }));
+ 
+     return true;
+ }
+@@ -425,7 +482,7 @@ std::vector<DrmPlane> enumeratePlanes(int fd, bool atomic)
+ 
+ } // namespace
+ 
+-bool DrmBackend::createOutputs()
++bool DrmBackend::createOutputs(bool probed)
+ {
+     drmModeRes *resources = drmModeGetResources(m_fd);
+     if (!resources) {
+@@ -435,7 +492,9 @@ bool DrmBackend::createOutputs()
+ 
+     std::vector<drmModeConnector *> connectors;
+     for (int i = 0; i < resources->count_connectors; ++i) {
+-        drmModeConnector *connector = drmModeGetConnector(m_fd, resources->connectors[i]);
++        const uint32_t id = resources->connectors[i];
++        drmModeConnector *connector = probed ? drmModeGetConnectorCurrent(m_fd, id)
++                                             : drmModeGetConnector(m_fd, id);
+         if (!connector)
+             continue;
+         connectors.push_back(connector);
+@@ -534,35 +593,9 @@ bool DrmBackend::createOutputs()
+                 config.connectorProperties =
+                         readProperties(m_fd, connector.connector->connector_id,
+                                        DRM_MODE_OBJECT_CONNECTOR, m_atomic);
+-                const auto edidBlob = config.connectorProperties.value("EDID");
+-                if (edidBlob) {
+-                    if (auto *blob = drmModeGetPropertyBlob(m_fd, edidBlob)) {
+-                        config.edid =
+-                                std::string(static_cast<const char *>(blob->data), blob->length);
+-                        drmModeFreePropertyBlob(blob);
+-                    }
+-                }
+-                config.portPath = connector.name;
+-                if (const auto pathBlob = config.connectorProperties.value("PATH")) {
+-                    if (auto *blob = drmModeGetPropertyBlob(m_fd, pathBlob)) {
+-                        std::string path(static_cast<const char *>(blob->data), blob->length);
+-                        path = base::strings::latin1ToUtf8(path.substr(0, path.find('\0')));
+-                        drmModeFreePropertyBlob(blob);
+-                        const size_t separator = path.find('-', 4);
+-                        if (path.starts_with("mst:") && separator != std::string::npos
+-                            && separator > 4) {
+-                            const uint32_t baseId =
+-                                    base::strings::toNumber<uint32_t>(path.substr(4, separator - 4))
+-                                            .value_or(0);
+-                            for (const auto *base : connectors) {
+-                                if (base->connector_id == baseId)
+-                                    config.portPath = connectorName(base->connector_type,
+-                                                                    base->connector_type_id)
+-                                            + path.substr(separator);
+-                            }
+-                        }
+-                    }
+-                }
++                config.edid = readBlob(m_fd, config.connectorProperties.value("EDID"));
++                config.portPath = connectorPortPath(m_fd, connector.name,
++                                                    config.connectorProperties, connectors);
+                 config.crtcProperties =
+                         readProperties(m_fd, assignment.crtcId, DRM_MODE_OBJECT_CRTC, m_atomic);
+                 config.crtcIndex = assignment.crtcIndex;
+@@ -619,10 +652,86 @@ void DrmBackend::retainFlipEvent(std::unique_ptr<DrmOutput::FlipEvent> event)
+     m_retiredEvents.push_back(std::move(event));
+ }
+ 
++bool DrmBackend::connectorsChanged()
++{
++    if (!m_session->isActive())
++        return false;
++    // The kernel puts back what was shown before sleep, but how well differs
++    // between drivers, so the first hotplug after it always counts.
++    bool changed = timeAsleep() > m_asleepAtReprobe + std::chrono::milliseconds(100);
++    if (m_autoDevices) {
++        std::vector<std::string> known {m_devicePath};
++        for (const auto &device : m_devices)
++            known.push_back(device->devicePath());
++        std::sort(known.begin(), known.end());
++        const auto nodes = primaryNodes();
++        changed |= !nodes || *nodes != known;
++    }
++    // All of them are asked, as reprobe() relies on it.
++    for (const auto &device : m_devices)
++        changed |= device->probeConnectors();
++    changed |= probeConnectors();
++    m_probed = changed;
++    for (const auto &device : m_devices)
++        device->m_probed = changed;
++    return changed;
++}
++
++bool DrmBackend::probeConnectors()
++{
++    drmModeRes *resources = drmModeGetResources(m_fd);
++    if (!resources)
++        return true;
++    std::vector<drmModeConnector *> connectors;
++    for (int i = 0; i < resources->count_connectors; ++i) {
++        if (auto *connector = drmModeGetConnector(m_fd, resources->connectors[i]))
++            connectors.push_back(connector);
++    }
++    drmModeFreeResources(resources);
++
++    std::vector<ConnectorState> probed;
++    for (const auto *connector : connectors) {
++        if (!isDesktopOutput(connectorInfo(m_fd, connector)))
++            continue;
++        ConnectorState state;
++        state.modes = distinctModes(connector->modes, connector->count_modes);
++        if (!selectMode(state.modes.data(), int(state.modes.size())))
++            continue;
++        const auto properties = DrmPropertyMap::fromObject(m_fd, connector->connector_id,
++                                                           DRM_MODE_OBJECT_CONNECTOR);
++        state.id = connector->connector_id;
++        state.edid = readBlob(m_fd, properties.value("EDID"));
++        state.portPath = connectorPortPath(
++                m_fd, connectorName(connector->connector_type, connector->connector_type_id),
++                properties, connectors);
++        state.physicalSizeMm = base::Size(int(connector->mmWidth), int(connector->mmHeight));
++        state.linkGood = properties.value("link-status", DRM_MODE_LINK_STATUS_GOOD)
++                == DRM_MODE_LINK_STATUS_GOOD;
++        if (m_atomic) {
++            state.crtcId = static_cast<uint32_t>(properties.value("CRTC_ID"));
++        } else if (auto *encoder = drmModeGetEncoder(m_fd, connector->encoder_id)) {
++            state.crtcId = encoder->crtc_id;
++            drmModeFreeEncoder(encoder);
++        }
++        probed.push_back(std::move(state));
++    }
++    for (auto *connector : connectors)
++        drmModeFreeConnector(connector);
++
++    std::vector<ConnectorState> configured;
++    for (const auto &output : m_outputs)
++        configured.push_back({output->connectorId(), output->portPath(), output->edid(),
++                              output->physicalSizeMm(), output->modes(),
++                              output->isEnabled() ? output->crtcId() : 0});
++    return connectorsDiffer(configured, probed);
++}
++
+ bool DrmBackend::reprobe()
+ {
++    const bool probed = std::exchange(m_probed, false);
+     if (!m_session->isActive())
+         return false;
++    m_asleepAtReprobe = timeAsleep();
+     m_routeAlternative = 0;
+     m_linearAttempt = false;
+     if (LegacyModeset *legacy = m_device->legacy())
+@@ -646,7 +755,7 @@ bool DrmBackend::reprobe()
+     m_outputs.clear();
+     // Routes are planned while the old ones are still lit, so a route that
+     // survives is never turned off.
+-    const bool planned = createOutputs();
++    const bool planned = createOutputs(probed);
+     for (const auto &output : m_retiringOutputs) {
+         const bool keepRoute =
+                 planned && std::any_of(m_outputs.begin(), m_outputs.end(), [&](const auto &next) {
+@@ -779,16 +888,10 @@ bool DrmBackend::refreshDevices()
+ {
+     if (!m_autoDevices || m_renderBackend)
+         return true;
+-    drmDevicePtr enumerated[16] = {};
+-    const int count = drmGetDevices2(0, enumerated, 16);
+-    if (count < 0)
++    const auto nodes = primaryNodes();
++    if (!nodes)
+         return false;
+-    std::vector<std::string> paths;
+-    for (int i = 0; i < count; ++i)
+-        if (enumerated[i]->available_nodes & (1 << DRM_NODE_PRIMARY))
+-            paths.push_back(enumerated[i]->nodes[DRM_NODE_PRIMARY]);
+-    drmFreeDevices(enumerated, count);
+-    std::sort(paths.begin(), paths.end());
++    const auto &paths = *nodes;
+     for (auto it = m_devices.begin(); it != m_devices.end();) {
+         if (std::find(paths.begin(), paths.end(), (*it)->devicePath()) != paths.end()) {
+             ++it;
+diff --git a/src/backend/drm/drm_backend.h b/src/backend/drm/drm_backend.h
+index bd0c23f..9f77ca8 100644
+--- a/src/backend/drm/drm_backend.h
++++ b/src/backend/drm/drm_backend.h
+@@ -8,6 +8,7 @@
+ #include "backend/drm/drm_output.h"
+ #include "base/signal.h"
+ 
++#include <chrono>
+ #include <cstdint>
+ #include <deque>
+ #include <memory>
+@@ -40,8 +41,13 @@ public:
+     // An empty `devicePath` picks the card selectDisplayDevice() prefers.
+     bool open(const std::string &devicePath = {});
+ 
+-    bool createOutputs();
++    // `probed`: connectorsChanged() has just asked every connector, so what the
++    // kernel remembers is fresh.
++    bool createOutputs(bool probed = false);
+     bool tryNextConfigurationResources();
++    // Asks every connector without touching an output. False also while the
++    // session is inactive, as its activation invalidates the outputs anyway.
++    bool connectorsChanged();
+     bool reprobe();
+     void retainFlipEvent(std::unique_ptr<DrmOutput::FlipEvent> event);
+ 
+@@ -90,11 +96,17 @@ public:
+         return m_retiringOutputs;
+     }
+ 
++    // The outputs must be made and configured again, whatever a probe says.
+     base::Signal<> outputsInvalidated;
++    // The kernel reported a hotplug on any card. Most say nothing new: a probe
++    // that finds a display makes the kernel report it once more, up to ten
++    // seconds later.
++    base::Signal<> hotplugged;
+     void invalidateOutputsLater();
+ 
+ private:
+     void invalidateOutputs();
++    bool probeConnectors();
+     void stopWatching();
+     void onDrmEvent();
+     void readFlips();
+@@ -110,6 +122,9 @@ private:
+     Session *m_session = nullptr;
+     DrmBackend *m_renderBackend = nullptr;
+     bool m_autoDevices = false;
++    // connectorsChanged() ran and reprobe() has not used it yet.
++    bool m_probed = false;
++    std::chrono::nanoseconds m_asleepAtReprobe {0};
+     int m_routeAlternative = 0;
+     bool m_linearAttempt = false;
+     std::vector<std::unique_ptr<DrmBackend>> m_devices;
+diff --git a/src/backend/drm/drm_selection.cpp b/src/backend/drm/drm_selection.cpp
+index d032790..d02f956 100644
+--- a/src/backend/drm/drm_selection.cpp
++++ b/src/backend/drm/drm_selection.cpp
+@@ -5,6 +5,7 @@
+ #include "backend/drm/drm_selection.h"
+ 
+ #include <algorithm>
++#include <cstring>
+ #include <tuple>
+ 
+ #include <xf86drm.h>
+@@ -23,6 +24,26 @@ static bool isInternalConnector(uint32_t type)
+         || type == DRM_MODE_CONNECTOR_DSI;
+ }
+ 
++bool connectorsDiffer(const std::vector<ConnectorState>& configured,
++                      const std::vector<ConnectorState>& probed)
++{
++    if (configured.size() != probed.size())
++        return true;
++    const auto sameMode = [](const drmModeModeInfo& a, const drmModeModeInfo& b) {
++        return std::memcmp(&a, &b, sizeof(a)) == 0;
++    };
++    return !std::all_of(configured.begin(), configured.end(), [&](const ConnectorState& before) {
++        const auto now = std::find_if(probed.begin(), probed.end(), [&](const auto& state) {
++            return state.id == before.id;
++        });
++        return now != probed.end() && now->portPath == before.portPath && now->edid == before.edid
++                && now->physicalSizeMm == before.physicalSizeMm
++                && std::equal(now->modes.begin(), now->modes.end(), before.modes.begin(),
++                              before.modes.end(), sameMode)
++                && (!before.crtcId || (now->crtcId == before.crtcId && now->linkGood));
++    });
++}
++
+ ConnectedDisplay connectedDisplay(const std::vector<ConnectorInfo>& connectors)
+ {
+     ConnectedDisplay display = ConnectedDisplay::None;
+diff --git a/src/backend/drm/drm_selection.h b/src/backend/drm/drm_selection.h
+index d6fdc75..bca5c36 100644
+--- a/src/backend/drm/drm_selection.h
++++ b/src/backend/drm/drm_selection.h
+@@ -13,6 +13,8 @@
+ #include <string>
+ #include <vector>
+ 
++#include "base/geometry.h"
++
+ namespace cutefish::backend {
+ 
+ struct ConnectorInfo {
+@@ -44,6 +46,26 @@ uint32_t selectCrtc(uint32_t possibleCrtcs,
+                     uint32_t usedCrtcMask,
+                     uint32_t currentCrtcId = 0);
+ 
++// A connector with a display, as an output was made from it or as a later
++// probe finds it.
++struct ConnectorState {
++    uint32_t id = 0;
++    std::string portPath;
++    std::string edid;
++    base::Size physicalSizeMm;
++    std::vector<drmModeModeInfo> modes;
++    // The CRTC that drives it, 0 when it is dark.
++    uint32_t crtcId = 0;
++    // The kernel clears this when link training failed or the link was lost; only
++    // a modeset brings the display back.
++    bool linkGood = true;
++};
++
++// Whether the outputs made from `configured` no longer fit what `probed` found.
++// The order does not matter. A dark output needs neither its CRTC nor its link.
++bool connectorsDiffer(const std::vector<ConnectorState>& configured,
++                      const std::vector<ConnectorState>& probed);
++
+ // What a card that can render has plugged into it.
+ enum class ConnectedDisplay {
+     None,
+diff --git a/src/backend/drm/scanout_controller.cpp b/src/backend/drm/scanout_controller.cpp
+index d1bf0b0..ce63046 100644
+--- a/src/backend/drm/scanout_controller.cpp
++++ b/src/backend/drm/scanout_controller.cpp
+@@ -313,6 +313,11 @@ AtomicRequest ScanoutController::buildRequest(const std::vector<PlaneContent> &p
+     if (modeset) {
+         request.add(m_config.connectorId, m_config.connectorProperties.id("CRTC_ID"),
+                     off ? 0 : m_config.crtcId);
++        // Only this makes the kernel train a link again that it reported bad;
++        // the same mode on the same route is no modeset otherwise.
++        if (!off)
++            request.add(m_config.connectorId, m_config.connectorProperties.id("link-status"),
++                        DRM_MODE_LINK_STATUS_GOOD);
+         request.add(m_config.crtcId, m_config.crtcProperties.id("MODE_ID"), off ? 0 : modeBlobId);
+         request.add(m_config.crtcId, m_config.crtcProperties.id("ACTIVE"), off ? 0 : 1);
+     }
+diff --git a/src/core/compositor_shell.cpp b/src/core/compositor_shell.cpp
+index d72482a..6d569da 100644
+--- a/src/core/compositor_shell.cpp
++++ b/src/core/compositor_shell.cpp
+@@ -1437,6 +1437,10 @@ bool CompositorShell::initDisplay()
+         m_backendSubscriptions.push_back(m_backend->outputsInvalidated.connect([this] {
+             m_topologyCoordinator->invalidate();
+         }));
++        m_topologyCoordinator->hardwareChanged = [this] { return m_backend->connectorsChanged(); };
++        m_backendSubscriptions.push_back(m_backend->hotplugged.connect([this] {
++            m_topologyCoordinator->hotplugged();
++        }));
+         m_backendSubscriptions.push_back(
+                 m_topologyCoordinator->reconciled.connect([this](bool succeeded) {
+                     releaseCursor();
+diff --git a/src/display/display_topology_coordinator.cpp b/src/display/display_topology_coordinator.cpp
+index b9ddd40..9abac16 100644
+--- a/src/display/display_topology_coordinator.cpp
++++ b/src/display/display_topology_coordinator.cpp
+@@ -30,16 +30,18 @@ DisplayTopologyCoordinator::DisplayTopologyCoordinator(DisplayManager *manager,
+     m_operationFinished = controller->operationFinished.connect(
+             [this](const std::string &token, const ConfigurationResult &result) {
+                 core::mainLoop()->post([this, alive = std::weak_ptr<bool>(m_alive), token,
+-                                        succeeded = result.succeeded] {
++                                        succeeded = result.succeeded,
++                                        degraded = result.degraded] {
+                     if (alive.expired())
+                         return;
+                     if (m_running && token == m_operationToken) {
+                         m_running = false;
++                        m_degraded = degraded;
+                         if (!m_pending)
+                             m_controller->setTopologyPending(false);
+                         reconciled(succeeded);
+                     }
+-                    if (m_pending)
++                    if (m_pending || m_hotplugged)
+                         m_retry.start(std::chrono::milliseconds(0));
+                 });
+             });
+@@ -53,6 +55,13 @@ void DisplayTopologyCoordinator::invalidate()
+     schedule();
+ }
+ 
++void DisplayTopologyCoordinator::hotplugged()
++{
++    m_hotplugged = true;
++    if (!m_retry.isActive())
++        m_retry.start(std::chrono::milliseconds(0));
++}
++
+ void DisplayTopologyCoordinator::start()
+ {
+     m_previous.reset();
+@@ -162,8 +171,19 @@ DisplayConfiguration DisplayTopologyCoordinator::candidate(const HardwareSnapsho
+ 
+ void DisplayTopologyCoordinator::run()
+ {
+-    if (!m_pending || m_running || m_controller->busy())
++    if ((!m_pending && !m_hotplugged) || m_running || m_controller->busy())
+         return;
++    m_hotplugged = false;
++    if (!m_pending) {
++        // Without a layout the last attempt failed, and this is the next one.
++        const auto &applied = m_manager->applied();
++        const bool configured = applied
++                && (!applied->logicalDisplays.empty() || applied->physicalDisplays.empty());
++        if (configured && !m_degraded && hardwareChanged && !hardwareChanged())
++            return;
++        invalidate();
++        m_retry.stop();
++    }
+     if (m_manager->applied())
+         m_revision = std::max(m_revision, m_manager->applied()->revision);
+     m_manager->clearApplied(m_manager->hardware()->topologyGeneration);
+diff --git a/src/display/display_topology_coordinator.h b/src/display/display_topology_coordinator.h
+index f67bdfc..018d7ca 100644
+--- a/src/display/display_topology_coordinator.h
++++ b/src/display/display_topology_coordinator.h
+@@ -22,11 +22,18 @@ public:
+                                DisplayPreferences preferences = DisplayPreferences());
+     DisplayTopologyCoordinator(const DisplayTopologyCoordinator &) = delete;
+     DisplayTopologyCoordinator &operator=(const DisplayTopologyCoordinator &) = delete;
++    // The displays are configured again, whatever a probe says.
+     void invalidate();
++    // The same, but only if hardwareChanged() finds a change. A configuration
++    // under way is finished first.
++    void hotplugged();
+     // Unlike invalidate(), the startup layout is not carried over: unsaved
+     // displays get defaults.
+     void start();
+ 
++    // Asks the hardware without touching it. Absent, every hotplug is a change.
++    std::function<bool()> hardwareChanged;
++
+     base::Signal<bool> reconciled;
+ 
+ private:
+@@ -44,6 +51,10 @@ private:
+     std::optional<AppliedConfiguration> m_previous;
+     bool m_pending = false;
+     bool m_running = false;
++    bool m_hotplugged = false;
++    // The last configuration made do with less than it wanted, which another
++    // hotplug may lift.
++    bool m_degraded = false;
+     std::string m_operationToken;
+     int m_attempts = 0;
+     uint64_t m_revision = 0;
+diff --git a/tests/display_runtime_test.cpp b/tests/display_runtime_test.cpp
+index 1e26c89..16609a9 100644
+--- a/tests/display_runtime_test.cpp
++++ b/tests/display_runtime_test.cpp
+@@ -8,6 +8,8 @@
+ #include <set>
+ #include <wayland-server-core.h>
+ 
++#include "backend/drm/drm_hotplug_monitor.h"
++#include "backend/drm/drm_selection.h"
+ #include "base/file.h"
+ #include "base/geometry.h"
+ #include "base/json.h"
+@@ -793,6 +795,198 @@ TEST_F(DisplayRuntimeTest, TopologyWaitsForActiveOperationAndRecoversAfterProbeF
+     EXPECT_EQ(manager.hardware()->topologyGeneration, 2u);
+ }
+ 
++// The coordinator as the compositor wires it, on connectors a test can change.
++class HotplugTest : public DisplayRuntimeTest
++{
++protected:
++    std::vector<backend::ConnectorState> connected {{1, "DP-1", "first", {}, {}, 11},
++                                                    {2, "DP-2", "second", {}, {}, 12}};
++    std::vector<backend::ConnectorState> configured = connected;
++    int probes = 0;
++    int reprobes = 0;
++    int publications = 0;
++    std::function<void()> onReprobe;
++    backend::DrmHotplugMonitor monitor;
++    std::unique_ptr<display::DisplayTopologyCoordinator> coordinator;
++    base::Subscription hotplug;
++    base::Subscription changes;
++
++    void SetUp() override
++    {
++        DisplayRuntimeTest::SetUp();
++        coordinator = std::make_unique<display::DisplayTopologyCoordinator>(
++                &manager, delegate.get(), controller.get(),
++                [this] {
++                    ++reprobes;
++                    configured = connected;
++                    // The modeset that follows trains the link again.
++                    for (auto &state : connected)
++                        state.linkGood = true;
++                    if (const auto hook = std::exchange(onReprobe, {}))
++                        hook();
++                    auto hardware = *manager.hardware();
++                    ++hardware.topologyGeneration;
++                    return std::optional(hardware);
++                },
++                display::DisplayPreferences(filePath("display.json")));
++        coordinator->hardwareChanged = [this] {
++            ++probes;
++            return backend::connectorsDiffer(configured, connected);
++        };
++        hotplug = monitor.reprobeRequested.connect([this] { coordinator->hotplugged(); });
++        changes = manager.displaysChanged.connect([this](uint64_t, uint64_t) { ++publications; });
++    }
++
++    void TearDown() override
++    {
++        hotplug.reset();
++        changes.reset();
++        coordinator.reset();
++        DisplayRuntimeTest::TearDown();
++    }
++
++    void plug()
++    {
++        const int before = probes;
++        monitor.notifyForTest();
++        EXPECT_TRUE(test::runUntil([&] { return probes > before; }, std::chrono::seconds(2)));
++        test::runFor(std::chrono::milliseconds(300));
++    }
++};
++
++TEST_F(HotplugTest, TheSameHotplugTwiceConfiguresOnce)
++{
++    Spy done(coordinator->reconciled);
++    connected[1].edid = "another";
++    plug();
++    ASSERT_EQ(done.size(), 1);
++    EXPECT_TRUE(done.first<0>());
++    EXPECT_EQ(reprobes, 1);
++    ASSERT_TRUE(manager.applied());
++
++    const auto revision = manager.applied()->revision;
++    const auto generation = manager.hardware()->topologyGeneration;
++    const auto outputs = globals;
++    publications = 0;
++    plug();
++    EXPECT_EQ(probes, 2);
++    EXPECT_EQ(reprobes, 1);
++    EXPECT_EQ(done.size(), 1);
++    // Not even a moment without a layout.
++    EXPECT_EQ(publications, 0);
++    EXPECT_EQ(manager.applied()->revision, revision);
++    EXPECT_EQ(manager.hardware()->topologyGeneration, generation);
++    EXPECT_EQ(globals, outputs);
++    expectPublished();
++}
++
++TEST_F(HotplugTest, AHotplugDuringTheConfigurationDoesNotCancelIt)
++{
++    // Probing takes long enough for the next events to be waiting after it.
++    onReprobe = [this] {
++        coordinator->hotplugged();
++    };
++    Spy done(coordinator->reconciled);
++    connected[1].edid = "another";
++    plug();
++    ASSERT_EQ(done.size(), 1);
++    EXPECT_TRUE(done.first<0>());
++    EXPECT_EQ(probes, 2);
++    EXPECT_EQ(reprobes, 1);
++
++    // Unless something did change meanwhile.
++    onReprobe = [this] {
++        connected[0].edid = "a third";
++        coordinator->hotplugged();
++    };
++    connected[1].edid = "second";
++    plug();
++    EXPECT_EQ(reprobes, 3);
++    EXPECT_EQ(done.size(), 3);
++    expectPublished();
++}
++
++TEST_F(HotplugTest, AnotherMonitorAndABadLinkConfigureAgain)
++{
++    Spy done(coordinator->reconciled);
++    connected[1].edid = "another";
++    plug();
++    EXPECT_EQ(reprobes, 1);
++    connected[1].linkGood = false;
++    plug();
++    EXPECT_EQ(reprobes, 2);
++    plug();
++    EXPECT_EQ(reprobes, 2);
++    ASSERT_EQ(done.size(), 2);
++    EXPECT_TRUE(done.last<0>());
++    expectPublished();
++}
++
++TEST_F(HotplugTest, AnInvalidationConfiguresWithoutAsking)
++{
++    // As after a switch back from another virtual terminal.
++    Spy done(coordinator->reconciled);
++    coordinator->invalidate();
++    ASSERT_TRUE(done.wait(2000));
++    EXPECT_TRUE(done.first<0>());
++    EXPECT_EQ(probes, 0);
++    EXPECT_EQ(reprobes, 1);
++}
++
++TEST_F(HotplugTest, AFailedOrReducedConfigurationIsTriedAgain)
++{
++    // Saved, so that the display left out below is still wanted.
++    ASSERT_TRUE(apply(request()).succeeded);
++    failCommit = true;
++    Spy done(coordinator->reconciled);
++    connected[1].edid = "another";
++    monitor.notifyForTest();
++    ASSERT_TRUE(done.wait(2000));
++    EXPECT_FALSE(done.last<0>());
++    failCommit = false;
++    monitor.notifyForTest();
++    ASSERT_TRUE(done.wait(2000));
++    EXPECT_TRUE(done.last<0>());
++    EXPECT_EQ(reprobes, 2);
++
++    bool reduce = true;
++    runtime->setNativeConfigureForTesting([&](const auto &candidate, auto) {
++        const bool passes = !reduce || !candidate.displays[0].enabled
++                || !candidate.displays[1].enabled;
++        return display::ConfigurationResult {
++                passes, false,
++                {passes ? display::DisplayErrorCode::None : display::DisplayErrorCode::TestFailed,
++                 "Too much for the link", {}},
++                std::nullopt};
++    });
++    connected[1].edid = "a third";
++    monitor.notifyForTest();
++    ASSERT_TRUE(done.wait(2000));
++    EXPECT_TRUE(done.last<0>());
++    EXPECT_EQ(manager.applied()->logicalDisplays.size(), 1);
++    reduce = false;
++    monitor.notifyForTest();
++    ASSERT_TRUE(done.wait(2000));
++    EXPECT_EQ(manager.applied()->logicalDisplays.size(), 2);
++    EXPECT_EQ(reprobes, 4);
++}
++
++TEST_F(HotplugTest, APreviewOutlivesAHotplugThatChangesNothing)
++{
++    Spy done(controller->operationFinished);
++    controller->apply(request(1), "client", 15000);
++    ASSERT_TRUE(done.wait(2000));
++    ASSERT_TRUE(done.last<1>().succeeded);
++    const auto token = controller->previewToken();
++    ASSERT_FALSE(token.empty());
++    plug();
++    EXPECT_EQ(controller->previewToken(), token);
++    connected[1].edid = "another";
++    plug();
++    EXPECT_TRUE(controller->previewToken().empty());
++    EXPECT_EQ(reprobes, 1);
++}
++
+ TEST_F(DisplayRuntimeTest, StartGivesUnsavedDisplaysTheirRecommendedScale)
+ {
+     auto hardware = *manager.hardware();
+diff --git a/tests/drm_selection_test.cpp b/tests/drm_selection_test.cpp
+index f7eaeed..dc4c118 100644
+--- a/tests/drm_selection_test.cpp
++++ b/tests/drm_selection_test.cpp
+@@ -259,3 +259,48 @@ TEST(DrmSelection, NamesConnectors)
+     EXPECT_EQ(connectorName(DRM_MODE_CONNECTOR_VIRTUAL, 1), std::string("Virtual-1"));
+     EXPECT_EQ(connectorName(DRM_MODE_CONNECTOR_HDMIA, 2), std::string("HDMI-A-2"));
+ }
++
++TEST(DrmSelection, OnlyARealChangeOfTheConnectorsCounts)
++{
++    const ConnectorState panel {10, "eDP-1", "panel", {344, 215}, {makeMode(3072, 1920)}, 100};
++    const ConnectorState monitor {
++            20, "DP-1-1", "monitor", {600, 340}, {makeMode(3840, 2160), makeMode(1920, 1080)}, 200};
++    const std::vector<ConnectorState> configured {panel, monitor};
++    EXPECT_FALSE(connectorsDiffer(configured, {panel, monitor}));
++    EXPECT_FALSE(connectorsDiffer(configured, {monitor, panel}));
++    EXPECT_FALSE(connectorsDiffer({}, {}));
++
++    EXPECT_TRUE(connectorsDiffer(configured, {panel}));
++    EXPECT_TRUE(connectorsDiffer({panel}, configured));
++
++    const auto differs = [&](auto change) {
++        auto other = monitor;
++        change(other);
++        return connectorsDiffer(configured, {panel, other});
++    };
++    EXPECT_FALSE(differs([](ConnectorState &) { }));
++    // Another monitor on the same connector, down to one with the same modes.
++    EXPECT_TRUE(differs([](ConnectorState &state) { state.edid = "another"; }));
++    EXPECT_TRUE(differs([](ConnectorState &state) { state.edid.clear(); }));
++    EXPECT_TRUE(differs([](ConnectorState &state) { state.modes.pop_back(); }));
++    EXPECT_TRUE(differs([](ConnectorState &state) { ++state.modes.front().clock; }));
++    EXPECT_TRUE(differs([](ConnectorState &state) { state.physicalSizeMm = {700, 400}; }));
++    EXPECT_TRUE(differs([](ConnectorState &state) { state.id = 21; }));
++    EXPECT_TRUE(differs([](ConnectorState &state) { state.portPath = "DP-2-1"; }));
++}
++
++TEST(DrmSelection, ALitDisplayNeedsItsLinkAndItsCrtc)
++{
++    ConnectorState monitor {20, "DP-1", "monitor", {600, 340}, {makeMode(3840, 2160)}, 200};
++    auto badLink = monitor;
++    badLink.linkGood = false;
++    EXPECT_TRUE(connectorsDiffer({monitor}, {badLink}));
++    auto dark = monitor;
++    dark.crtcId = 0;
++    EXPECT_TRUE(connectorsDiffer({monitor}, {dark}));
++
++    // Powered off, it gets both with the modeset that lights it.
++    monitor.crtcId = 0;
++    EXPECT_FALSE(connectorsDiffer({monitor}, {dark}));
++    EXPECT_FALSE(connectorsDiffer({monitor}, {badLink}));
++}
+diff --git a/tests/scanout_test.cpp b/tests/scanout_test.cpp
+index bf96971..7bebd7e 100644
+--- a/tests/scanout_test.cpp
++++ b/tests/scanout_test.cpp
+@@ -60,6 +60,7 @@ enum PropertyId : uint32_t {
+     kActive,
+     kOutFencePtr,
+     kConnectorCrtcId,
++    kLinkStatus,
+ };
+ 
+ backend::DrmPropertyMap planeProperties()
+@@ -542,6 +543,28 @@ TEST_F(ScanoutTest, AModesetCommitsBlockingAndWithoutAnEvent)
+     EXPECT_EQ(propertyValue(commit.request, kCrtcId, kActive), 1u);
+ }
+ 
++TEST_F(ScanoutTest, OnlyAModesetTrainsABadLinkAgain)
++{
++    auto config = makeConfig();
++    config.connectorProperties.insert("link-status", kLinkStatus, DRM_MODE_LINK_STATUS_BAD);
++    m_controller = std::make_unique<backend::ScanoutController>(m_device.get(), config);
++    const auto linkStatus = [this](bool *found) {
++        return propertyValue(m_device->commits.back().request, kConnectorId, kLinkStatus, found);
++    };
++
++    bool found = false;
++    ASSERT_TRUE(
++            m_controller->commit({compositedContent()}, /*modeset=*/true, nullptr, 42, nullptr));
++    EXPECT_EQ(linkStatus(&found), uint64_t(DRM_MODE_LINK_STATUS_GOOD));
++    EXPECT_TRUE(found);
++    ASSERT_TRUE(m_controller->commit({compositedContent()}, false, nullptr, 42, nullptr));
++    linkStatus(&found);
++    EXPECT_FALSE(found);
++    ASSERT_TRUE(m_controller->disable());
++    linkStatus(&found);
++    EXPECT_FALSE(found);
++}
++
+ TEST_F(ScanoutTest, AModesetClearsWhatAPreviousMasterLeftBehind)
+ {
+     constexpr uint32_t kCtm = 200, kGammaLut = 201, kDegammaLut = 202, kRotation = 210;
