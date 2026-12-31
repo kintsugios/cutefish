@@ -1447,7 +1447,7 @@ new file mode 100644
 index 0000000..343618c
 --- /dev/null
 +++ b/src/shell/search/search_sources.cpp
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,358 @@
 +// Copyright 2026 KintsugiOS
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1586,6 +1586,7 @@ index 0000000..343618c
 +        {"keyboard", "Keyboard", "input method, key repeat, keyboard style"},
 +        {"mouse", "Mouse", "pointer speed, acceleration, natural scrolling, left-handed"},
 +        {"touchpad", "Touchpad", "trackpad, tap to click, natural scrolling, secondary click, pointer speed"},
++        {"printers", "Printers & Scanners", "printer, scanner, print, scan, paper size, default printer, queue"},
 +        {"about", "About", "system, version, kernel, processor, memory, storage, hardware"},
 +        {"language", "Language & Region",
 +         "region, locale, system language, country, formats, first day of week, measurement system, temperature"},
