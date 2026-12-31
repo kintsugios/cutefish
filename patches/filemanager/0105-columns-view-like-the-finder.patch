@@ -1,0 +1,1074 @@
+Columns view: keys for the views and columns of any width, like the Finder
+
+- Command+1, 2 and 3 show icons, the list and the columns, and the View menu
+  names them. Command+4 is the Finder's gallery and stays free.
+- Dragging a divider resizes the column at its left, for as long as its folder
+  shows. With Option all columns get the same width, and new windows open with
+  it.
+- A double click on a divider fits the column to the longest name on screen,
+  with Option each column to its own.
+- A press on a divider or a scroll bar and one on the row beside it are no
+  double click.
+- Another view takes the name being typed, as in the Finder. One that cannot be
+  a name keeps the view, and the editor says why.
+diff --git a/src/core/preferences.cpp b/src/core/preferences.cpp
+index a4fc497..d93fc09 100644
+--- a/src/core/preferences.cpp
++++ b/src/core/preferences.cpp
+@@ -33,6 +33,7 @@ Preferences::Preferences(const std::string& path)
+     m_listDateColumnWidth = s.doubleValue("listDateColumnWidth", m_listDateColumnWidth);
+     m_listSizeColumnWidth = s.doubleValue("listSizeColumnWidth", m_listSizeColumnWidth);
+     m_listTypeColumnWidth = s.doubleValue("listTypeColumnWidth", m_listTypeColumnWidth);
++    m_columnWidth = s.doubleValue("columnWidth", m_columnWidth);
+     m_maximumIconSize = int(s.intValue("maximumIconSize", m_maximumIconSize));
+     m_minimumIconSize = int(s.intValue("minimumIconSize", m_minimumIconSize));
+     m_gridIconSize = s.doubleValue("gridIconSize", m_gridIconSize);
+@@ -61,6 +62,7 @@ void Preferences::save()
+     s.setValue("listDateColumnWidth", m_listDateColumnWidth);
+     s.setValue("listSizeColumnWidth", m_listSizeColumnWidth);
+     s.setValue("listTypeColumnWidth", m_listTypeColumnWidth);
++    s.setValue("columnWidth", m_columnWidth);
+     s.setValue("maximumIconSize", m_maximumIconSize);
+     s.setValue("minimumIconSize", m_minimumIconSize);
+     s.setValue("gridIconSize", m_gridIconSize);
+@@ -116,6 +118,14 @@ void Preferences::setListColumnWidths(double origin, double date, double size, d
+     save();
+ }
+ 
++void Preferences::setColumnWidth(double width)
++{
++    if (m_columnWidth == width)
++        return;
++    m_columnWidth = width;
++    save();
++}
++
+ void Preferences::setGridIconSize(double size)
+ {
+     if (m_gridIconSize == size)
+diff --git a/src/core/preferences.h b/src/core/preferences.h
+index 8c8e2c9..d5505db 100644
+--- a/src/core/preferences.h
++++ b/src/core/preferences.h
+@@ -59,6 +59,10 @@ public:
+     double listTypeColumnWidth() const { return m_listTypeColumnWidth; }
+     void setListColumnWidths(double origin, double date, double size, double type);
+ 
++    // The width new windows open the columns view's columns at.
++    double columnWidth() const { return m_columnWidth; }
++    void setColumnWidth(double width);
++
+     int maximumIconSize() const { return m_maximumIconSize; }
+     int minimumIconSize() const { return m_minimumIconSize; }
+     double gridIconSize() const { return m_gridIconSize; }
+@@ -101,6 +105,7 @@ private:
+     double m_listDateColumnWidth = 180;
+     double m_listSizeColumnWidth = 96;
+     double m_listTypeColumnWidth = 150;
++    double m_columnWidth = 220;
+     int m_maximumIconSize = 256;
+     int m_minimumIconSize = 64;
+     double m_gridIconSize = 64;
+diff --git a/src/views/columnbrowser.cpp b/src/views/columnbrowser.cpp
+index faa1bf5..5edeffc 100644
+--- a/src/views/columnbrowser.cpp
++++ b/src/views/columnbrowser.cpp
+@@ -18,6 +18,7 @@
+ #include "ui/window.h"
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <fcntl.h>
+ #include <map>
+ #include <system_error>
+@@ -29,6 +30,9 @@ namespace fm {
+ 
+ static constexpr double kDivider = 1;
+ 
++// The presses in all windows with columns.
++static uint64_t presses = 0;
++
+ // Folders asked at a time whether they answer; more wait for one that does.
+ static constexpr int kMaxProbes = 32;
+ 
+@@ -95,6 +99,47 @@ static bool isInside(const std::string& path, const std::string& folder)
+     return path != folder && path.starts_with(folder.ends_with('/') ? folder : folder + '/');
+ }
+ 
++// Takes the pointer at a divider: at the end of its own column, or at the
++// start of the next one, before the rows. Part of that column's view, so a drop
++// there is the view's.
++class ColumnBrowser::Handle : public ui::View
++{
++public:
++    static constexpr double leading = 5;
++
++    Handle(ColumnBrowser* browser, const Column* column, int offset)
++        : m_browser(browser)
++        , m_column(column)
++        , m_offset(offset)
++    {
++        setName("columnHandle");
++        setTouchBehavior(ui::TouchBehavior::HorizontalDrag);
++    }
++
++    bool acceptsPointer() const override { return true; }
++    ui::CursorShape cursorShape() const override { return ui::CursorShape::ResizeHorizontal; }
++
++protected:
++    void pointerPress(const ui::PointerEvent& event) override
++    {
++        if (event.button != ui::MouseButton::Left)
++            return;
++        const int place = m_browser->placeOf(m_column) + m_offset;
++        const bool all = event.modifiers & ui::AltModifier;
++        if (m_browser->countClicks(event.clickCount, {}) == 2)
++            m_browser->fit(place, all);
++        else
++            m_browser->startResize(place, all, mapToWindow(event.position).x);
++    }
++    void pointerMove(const ui::PointerEvent& event) override { m_browser->resize(mapToWindow(event.position).x); }
++    void pointerRelease(const ui::PointerEvent&) override { m_browser->endResize(); }
++
++private:
++    ColumnBrowser* m_browser;
++    const Column* m_column;
++    int m_offset;
++};
++
+ // One folder's column: its view, the blur under the window's bars and the
+ // divider at its right.
+ class ColumnBrowser::Column : public ui::View
+@@ -146,6 +191,20 @@ public:
+         requestPaint();
+     }
+ 
++    void addHandles(ColumnBrowser* browser)
++    {
++        m_start = m_view->addChild<Handle>(browser, this, -1);
++        m_end = addChild<Handle>(browser, this, 0);
++    }
++
++    // Whether a column comes before it, and one after it.
++    void setNeighbours(bool before, bool after)
++    {
++        m_start->setVisible(before);
++        m_last = !after;
++        requestLayout();
++    }
++
+     void setDivided(bool divided)
+     {
+         m_divided = divided;
+@@ -191,6 +250,14 @@ protected:
+         m_backdrop->setGeometry({0, 0, geometry().width, m_view->headerHeight()});
+         if (m_picture)
+             m_picture->setGeometry(localRect());
++        // Not over the window's bars. The last column has no next one's start
++        // for it, only its scroll bar's edge.
++        const double top = m_view->headerHeight();
++        const double height = std::max(0.0, geometry().height - top);
++        const double end = m_last ? 4 : 2;
++        m_start->setGeometry({0, top, Handle::leading, height});
++        m_end->setVisible(m_divided);
++        m_end->setGeometry({geometry().width - end, top, end, height});
+     }
+ 
+     void paint(ui::Painter& painter) override
+@@ -230,6 +297,9 @@ private:
+     FolderListView* m_view = nullptr;
+     ui::HeaderBackdrop* m_backdrop = nullptr;
+     ui::ImageView* m_picture = nullptr;
++    Handle* m_start = nullptr;
++    Handle* m_end = nullptr;
++    bool m_last = true;
+     double m_contentY = 0;
+     bool m_divided = true;
+ };
+@@ -246,7 +316,8 @@ public:
+     ui::SizeF sizeHint() const override
+     {
+         const double viewport = m_browser->geometry().width;
+-        return {m_browser->m_alone ? viewport : std::max(viewport, count * columnWidth), 0};
++        const double resizing = m_browser->m_resize ? m_browser->m_resize->extent : 0;
++        return {m_browser->m_alone ? viewport : std::max({viewport, m_browser->leftOf(count), resizing}), 0};
+     }
+ 
+     // Each column's place, the cover sharing the active one's.
+@@ -257,8 +328,8 @@ protected:
+     void layout() override
+     {
+         for (const auto& [column, place] : places) {
+-            const double width = m_browser->m_alone ? geometry().width : columnWidth;
+-            column->setGeometry({place * columnWidth, 0, width, geometry().height});
++            const double width = m_browser->m_alone ? geometry().width : m_browser->widthAt(place);
++            column->setGeometry({m_browser->leftOf(place), 0, width, geometry().height});
+         }
+     }
+ 
+@@ -270,6 +341,7 @@ ColumnBrowser::ColumnBrowser(FolderModelHost* host, FolderModel& model, const st
+     : m_host(host)
+     , m_model(model)
+     , m_root(root)
++    , m_defaultWidth(std::clamp(Preferences::instance().columnWidth(), minimumColumnWidth, maximumColumnWidth))
+ {
+     setName("columnBrowser");
+     setScrollDirections(true, false);
+@@ -279,7 +351,8 @@ ColumnBrowser::ColumnBrowser(FolderModelHost* host, FolderModel& model, const st
+         return *alive && m_cover ? &m_cover->model() : nullptr;
+     };
+     m_active = m_strip->addChild<Column>(model);
+-    m_active->view()->onPressing = [this](const ui::PointerEvent& event, int row) {
++    m_active->addHandles(this);
++    m_active->view()->onPressing = [this](ui::PointerEvent& event, int row) {
+         return takesPress(m_active, event, row);
+     };
+ 
+@@ -371,12 +444,13 @@ std::vector<std::string> ColumnBrowser::columnPaths(const std::string& path, con
+ ColumnBrowser::Column* ColumnBrowser::makeColumn(const std::string& path)
+ {
+     Column* column = m_strip->addChild<Column>(m_host, path);
++    column->addHandles(this);
+     column->setInsets(m_topInset, m_bottomInset);
+     if (path == m_left.path)
+         column->setPicture(m_left.image, m_left.contentY);
+ 
+     FolderListView* view = column->view();
+-    view->onPressing = [this, column](const ui::PointerEvent& event, int row) {
++    view->onPressing = [this, column](ui::PointerEvent& event, int row) {
+         return takesPress(column, event, row);
+     };
+     // The keys stay with the active column.
+@@ -458,18 +532,34 @@ void ColumnBrowser::openWhenListed(const std::string& url)
+     });
+ }
+ 
++// The window counts presses by time and place alone. One on a divider and one on
++// what is beside it are no double click; the URL is empty for a divider.
++// Nor is one on what takes its presses without a word, such as a scroll bar.
++int ColumnBrowser::countClicks(int clickCount, const std::string& url)
++{
++    const bool unheard = presses != m_lastPress + 1;
++    m_lastPress = presses;
++    if (clickCount < 2)
++        m_otherClicks = 0;
++    else if (unheard || url.empty() != m_pressedUrl.empty())
++        m_otherClicks = clickCount - 1;
++    m_pressedUrl = url;
++    return clickCount - m_otherClicks;
++}
++
+ // The columns may move under the pointer after a click, so the second press of
+ // a double click can land in another column. It is still for the first one's item.
+-bool ColumnBrowser::takesPress(Column* column, const ui::PointerEvent& event, int row)
++bool ColumnBrowser::takesPress(Column* column, ui::PointerEvent& event, int row)
+ {
+     const FileItemPtr item = column->model().item(row);
+     const std::string url = item ? item->url : column->model().url();
+-    if (event.clickCount < 2 || url == m_pressedUrl) {
+-        m_pressedUrl = url;
++    const std::string before = m_pressedUrl;
++    event.clickCount = countClicks(event.clickCount, url);
++    if (event.clickCount < 2 || url == before)
+         return true;
+-    }
++    m_pressedUrl = before;
+     if (event.button == ui::MouseButton::Left && event.clickCount == 2)
+-        openWhenListed(m_pressedUrl);
++        openWhenListed(before);
+     m_active->view()->contentView()->setFocus();
+     return false;
+ }
+@@ -533,12 +623,14 @@ void ColumnBrowser::followMounts()
+ }
+ 
+ // A button held in a column may become a drag, and one from anywhere may be
+-// dropped: until then the columns stay where they are.
++// dropped: until then the columns stay where they are. So while one is resized.
+ bool ColumnBrowser::isHeld()
+ {
++    if (m_resize && window() && !window()->pointerInside())
++        endResize();
+     for (const auto& [column, place] : m_strip->places)
+         column->view()->dropLostPress();
+-    return std::any_of(m_strip->places.begin(), m_strip->places.end(), [](const auto& shown) {
++    return m_resize || std::any_of(m_strip->places.begin(), m_strip->places.end(), [](const auto& shown) {
+         const Column* column = shown.first;
+         return column->view()->isPressed() || column->view()->isDraggedOver() || column->model().dragging();
+     });
+@@ -574,12 +666,111 @@ void ColumnBrowser::updateSlots()
+     if (m_child)
+         m_strip->places.emplace_back(m_child, place++);
+     m_strip->count = place;
++    for (const auto& [column, at] : m_strip->places)
++        column->setNeighbours(at > 0, at + 1 < place);
++    endResize();
++    // A width goes with its folder's column. On the way out of a folder that is
++    // still the one shown, and its column comes back.
++    std::erase_if(m_widths, [this](const auto& width) {
++        return width.first != m_shown && width.first != m_model.url()
++                && std::none_of(m_strip->places.begin(), m_strip->places.end(),
++                                [&](const auto& shown) { return shown.first->path() == width.first; });
++    });
+     m_active->setDivided(!m_alone);
+     m_reveal = true;
+     m_strip->requestLayout();
+     requestLayout();
+ }
+ 
++int ColumnBrowser::placeOf(const Column* column) const
++{
++    for (const auto& [shown, place] : m_strip->places) {
++        if (shown == column)
++            return place;
++    }
++    return -1;
++}
++
++ColumnBrowser::Column* ColumnBrowser::columnAt(int place) const
++{
++    for (const auto& [column, at] : m_strip->places) {
++        if (at == place)
++            return column;
++    }
++    return nullptr;
++}
++
++double ColumnBrowser::widthAt(int place) const
++{
++    const Column* column = columnAt(place);
++    if (!column)
++        return m_defaultWidth;
++    const auto found = m_widths.find(column->model().url());
++    return found != m_widths.end() ? found->second : m_defaultWidth;
++}
++
++double ColumnBrowser::leftOf(int place) const
++{
++    double left = 0;
++    for (int i = 0; i < place; ++i)
++        left += widthAt(i);
++    return left;
++}
++
++void ColumnBrowser::startResize(int place, bool all, double windowX)
++{
++    if (!columnAt(place))
++        return;
++    const double x = m_strip->mapFromWindow({windowX, 0}).x;
++    m_resize = Resize {place, all, x - leftOf(place + 1), scrollPosition().x + geometry().width};
++}
++
++void ColumnBrowser::resize(double windowX)
++{
++    if (!m_resize)
++        return;
++    const double divider = m_strip->mapFromWindow({windowX, 0}).x - m_resize->grab;
++    if (!m_resize->moved && std::abs(divider - leftOf(m_resize->place + 1)) < 1)
++        return;
++    m_resize->moved = true;
++    const auto clamped = [](double width) {
++        return std::clamp(std::round(width), minimumColumnWidth, maximumColumnWidth);
++    };
++    if (m_resize->all) {
++        // All alike, with the divider under the pointer.
++        m_widths.clear();
++        m_defaultWidth = clamped(divider / (m_resize->place + 1));
++    } else {
++        m_widths[columnAt(m_resize->place)->model().url()] = clamped(divider - leftOf(m_resize->place));
++    }
++    m_strip->requestLayout();
++    requestLayout();
++}
++
++void ColumnBrowser::endResize()
++{
++    const auto done = std::exchange(m_resize, std::nullopt);
++    if (!done)
++        return;
++    m_strip->requestLayout();
++    requestLayout();
++    if (done->all && done->moved)
++        Preferences::instance().setColumnWidth(m_defaultWidth);
++}
++
++void ColumnBrowser::fit(int place, bool all)
++{
++    m_resize.reset();
++    for (int at = all ? 0 : place; at < (all ? m_strip->count : place + 1); ++at) {
++        const Column* column = columnAt(at);
++        const double width = column ? column->view()->fittingWidth() : 0;
++        if (width > 0)
++            m_widths[column->model().url()] = std::clamp(width + kDivider, minimumColumnWidth, maximumColumnWidth);
++    }
++    m_strip->requestLayout();
++    requestLayout();
++}
++
+ // The path of the one selected item when it is a folder, else empty.
+ std::string ColumnBrowser::selectedFolder() const
+ {
+@@ -710,10 +901,13 @@ bool ColumnBrowser::moveIn()
+ 
+ void ColumnBrowser::layout()
+ {
+-    const double active = double(m_ancestors.size()) * columnWidth;
++    if (window() && !window()->onPointerPressed)
++        window()->onPointerPressed = [](ui::PointF, ui::MouseButton) { ++presses; };
++    const int place = int(m_ancestors.size());
++    const double active = leftOf(place);
+     const double shown = scrollPosition().x;
+     // A narrower window does not lose an active column that was in view.
+-    if (geometry().width != m_shownWidth && active < shown + m_shownWidth && active + columnWidth > shown)
++    if (geometry().width != m_shownWidth && active < shown + m_shownWidth && active + widthAt(place) > shown)
+         m_reveal = true;
+     m_shownWidth = geometry().width;
+     ScrollView::layout();
+@@ -721,7 +915,7 @@ void ColumnBrowser::layout()
+         return;
+     m_reveal = false;
+     // The last column comes into view, as far as the active one stays in it.
+-    const double end = m_strip->count * columnWidth - geometry().width;
++    const double end = leftOf(m_strip->count) - geometry().width;
+     const double x = std::min(std::max(scrollPosition().x, end), active);
+     if (x != scrollPosition().x)
+         setScrollPosition({x, 0});
+diff --git a/src/views/columnbrowser.h b/src/views/columnbrowser.h
+index 47428b1..bd09e1b 100644
+--- a/src/views/columnbrowser.h
++++ b/src/views/columnbrowser.h
+@@ -11,7 +11,9 @@
+ #include "ui/event.h"
+ #include "ui/scroll_view.h"
+ 
++#include <cstdint>
+ #include <functional>
++#include <map>
+ #include <memory>
+ #include <optional>
+ #include <string>
+@@ -31,7 +33,10 @@ class FolderModelHost;
+ class ColumnBrowser : public ui::ScrollView
+ {
+ public:
++    // As long as no other was chosen.
+     static constexpr double columnWidth = 220;
++    static constexpr double minimumColumnWidth = 100;
++    static constexpr double maximumColumnWidth = 2000;
+ 
+     ColumnBrowser(FolderModelHost* host, FolderModel& model, const std::string& root);
+     ~ColumnBrowser() override;
+@@ -77,8 +82,20 @@ protected:
+ 
+ private:
+     class Column;
++    class Handle;
+     class Strip;
+ 
++    // The dividers. A drag resizes the column at their left, with Option all of
++    // them; a double click fits it, or with Option each one, to its names.
++    void startResize(int place, bool all, double windowX);
++    void resize(double windowX);
++    void endResize();
++    void fit(int place, bool all);
++    int placeOf(const Column* column) const;
++    Column* columnAt(int place) const;
++    double widthAt(int place) const;
++    double leftOf(int place) const;
++
+     std::string selectedFolder() const;
+     void updateChild();
+     void stopProbe();
+@@ -88,7 +105,8 @@ private:
+     bool awaitsListing() const;
+     void followMounts();
+     void listed();
+-    bool takesPress(Column* column, const ui::PointerEvent& event, int row);
++    bool takesPress(Column* column, ui::PointerEvent& event, int row);
++    int countClicks(int clickCount, const std::string& url);
+     void openWhenListed(const std::string& url);
+     void updateSlots();
+     void setShown(const std::string& path);
+@@ -111,6 +129,21 @@ private:
+     bool m_alone = false;
+     std::string m_root;
+     std::string m_shown;
++    double m_defaultWidth;
++    // Of the columns resized one by one, by their folder, for as long as it shows.
++    std::map<std::string, double> m_widths;
++    struct Resize
++    {
++        int place;
++        bool all;
++        // From the divider to the pointer.
++        double grab;
++        // The strip does not get shorter meanwhile, which would scroll it
++        // under the pointer.
++        double extent;
++        bool moved = false;
++    };
++    std::optional<Resize> m_resize;
+     bool m_reveal = false;
+     double m_shownWidth = 0;
+     double m_topInset = 0;
+@@ -130,6 +163,10 @@ private:
+     std::string m_pendingOpen;
+     // What the last press was on, for telling a double click.
+     std::string m_pressedUrl;
++    // Presses of the window's count that were on something else.
++    int m_otherClicks = 0;
++    // The last press that was heard of.
++    uint64_t m_lastPress = 0;
+     // Asks whether the folder of the next column answers, and which it is.
+     base::Subscription m_probe;
+     std::string m_probed;
+diff --git a/src/views/folderpage.cpp b/src/views/folderpage.cpp
+index 501b795..9a4e65f 100644
+--- a/src/views/folderpage.cpp
++++ b/src/views/folderpage.cpp
+@@ -325,6 +325,8 @@ void FolderPage::createView(bool focus)
+     m_viewMethod = wantedViewMethod();
+     m_model->setActsInSelectedFolder(m_viewMethod == Preferences::Columns);
+     if (m_view) {
++        // The name being typed, as in the Finder; one that cannot be is dropped.
++        m_view->commitRename();
+         std::shared_ptr<View> old = takeChild(m_columns ? static_cast<View*>(m_columns) : m_view);
+         base::EventLoop::current()->post([old] {});
+         m_columns = nullptr;
+diff --git a/src/views/folderview.cpp b/src/views/folderview.cpp
+index ca39ad6..4691005 100644
+--- a/src/views/folderview.cpp
++++ b/src/views/folderview.cpp
+@@ -335,6 +335,11 @@ void FolderView::rename()
+     updateItems();
+ }
+ 
++bool FolderView::commitRename()
++{
++    return !m_editor || m_editor->commit();
++}
++
+ void FolderView::cancelRename()
+ {
+     if (m_editor)
+@@ -431,8 +436,9 @@ static bool isSideButton(const ui::PointerEvent& event)
+     return event.button == ui::MouseButton::Back || event.button == ui::MouseButton::Forward;
+ }
+ 
+-void FolderView::pointerPressed(const ui::PointerEvent& event)
++void FolderView::pointerPressed(const ui::PointerEvent& pressed)
+ {
++    ui::PointerEvent event = pressed;
+     if (isSideButton(event)) {
+         if (onSidePress)
+             onSidePress();
+diff --git a/src/views/folderview.h b/src/views/folderview.h
+index daa3a48..e3a4a73 100644
+--- a/src/views/folderview.h
++++ b/src/views/folderview.h
+@@ -83,6 +83,9 @@ public:
+     virtual void retranslate();
+     void rename();
+     void cancelRename();
++    // Takes the name typed so far. False when it cannot be one, which the editor
++    // then says.
++    bool commitRename();
+     bool isRenaming() const;
+     // Lays out now, for a scroll offset to be applied against the new content size.
+     void forceLayout();
+@@ -114,8 +117,8 @@ public:
+     // A double click on an item, instead of opening the selection; its model row.
+     std::function<void(int row)> onActivated;
+     // Asked before a press does anything, with the model row under it or -1;
+-    // false ignores the press.
+-    std::function<bool(const ui::PointerEvent& event, int row)> onPressing;
++    // false ignores the press. It may count the clicks its own way.
++    std::function<bool(ui::PointerEvent& event, int row)> onPressing;
+     // From a press until its release, or the drag it turns into.
+     bool isPressed() const { return m_pressActive; }
+     // A button at the mouse's side, which does nothing but take the focus.
+diff --git a/src/views/folderwindow.cpp b/src/views/folderwindow.cpp
+index 1a5afbc..00369dd 100644
+--- a/src/views/folderwindow.cpp
++++ b/src/views/folderwindow.cpp
+@@ -589,6 +589,7 @@ FolderWindow::FolderWindow(FileManagerHost* host, const FolderPage::Start& start
+         if (FolderPage* page = currentPage())
+             page->goForward();
+     };
++    m_root->row->viewMode->onChosen = [this](int method) { chooseView(method); };
+     m_root->row->search->onClicked = [this] { m_pathBar->openSearch(); };
+ 
+     m_pathBar->onItemClicked = [this](const std::string& path) {
+@@ -748,6 +749,10 @@ void FolderWindow::addShortcuts()
+             && page->model().action("newFolder").enabled)
+             page->model().newFolder();
+     });
++    // As in the Finder, whose Command+4 is its gallery.
++    window.addShortcut(ui::ControlModifier, '1', [this] { chooseView(Preferences::Grid); });
++    window.addShortcut(ui::ControlModifier, '2', [this] { chooseView(Preferences::List); });
++    window.addShortcut(ui::ControlModifier, '3', [this] { chooseView(Preferences::Columns); });
+     // A disk image's window has no tabs and no search field.
+     if (m_kind == Kind::DiskImage)
+         return;
+@@ -764,6 +769,21 @@ void FolderWindow::addShortcuts()
+     window.addShortcut(ui::ControlModifier, 'f', [this] { m_pathBar->openSearch(); });
+ }
+ 
++void FolderWindow::chooseView(int method)
++{
++    Preferences& preferences = Preferences::instance();
++    // The trash has no columns, and its list already stands in for them.
++    const FolderPage* page = currentPage();
++    if (page && page->model().isTrash()
++        && (method == Preferences::Columns
++            || (method == Preferences::List && preferences.viewMethod() == Preferences::Columns)))
++        return;
++    // A name that cannot be stays to be corrected.
++    if (page && page->view() && !page->view()->commitRename())
++        return;
++    preferences.setViewMethod(method);
++}
++
+ static bool onVolume(const std::string& path, const std::string& root)
+ {
+     return path == root || path.starts_with(root + '/');
+@@ -1319,15 +1339,12 @@ void FolderWindow::buildMainMenu()
+     edit->onAboutToShow = prepare;
+ 
+     ui::Menu* view = m_mainMenu->addSubmenu(tr("View"));
+-    const size_t icons = view->addItem(tr("as Icons"), [] { Preferences::instance().setViewMethod(Preferences::Grid); });
+-    const size_t list = view->addItem(tr("as List"), [this] {
+-        Preferences& preferences = Preferences::instance();
+-        // In the trash the list already stands in for the columns.
+-        const FolderPage* page = currentPage();
+-        if (!page || !page->model().isTrash() || preferences.viewMethod() != Preferences::Columns)
+-            preferences.setViewMethod(Preferences::List);
+-    });
+-    const size_t columns = view->addItem(tr("as Columns"), [] { Preferences::instance().setViewMethod(Preferences::Columns); });
++    const size_t icons = view->addItem(tr("as Icons"), [this] { chooseView(Preferences::Grid); });
++    view->setItemKeyEquivalent(icons, "1", control);
++    const size_t list = view->addItem(tr("as List"), [this] { chooseView(Preferences::List); });
++    view->setItemKeyEquivalent(list, "2", control);
++    const size_t columns = view->addItem(tr("as Columns"), [this] { chooseView(Preferences::Columns); });
++    view->setItemKeyEquivalent(columns, "3", control);
+     view->addSeparator();
+     ui::Menu* sort = view->addSubmenu(tr("Sort By"));
+     view->addSeparator();
+diff --git a/src/views/folderwindow.h b/src/views/folderwindow.h
+index e4c5130..57439b8 100644
+--- a/src/views/folderwindow.h
++++ b/src/views/folderwindow.h
+@@ -131,6 +131,8 @@ private:
+     void showAbout();
+     double headerHeight() const;
+     void addShortcuts();
++    // The View menu's and the keys' choice of a Preferences::ViewMethod.
++    void chooseView(int method);
+ 
+     FileManagerHost* m_host;
+     const Kind m_kind;
+diff --git a/src/views/listview.cpp b/src/views/listview.cpp
+index b1b0254..cc10f1c 100644
+--- a/src/views/listview.cpp
++++ b/src/views/listview.cpp
+@@ -410,6 +410,14 @@ public:
+ 
+     ui::RectF labelBox() const { return m_name->geometry(); }
+ 
++    // The width the name's cell needs for all of it.
++    double fittingWidth() const
++    {
++        const double cellPadding = m_boundColumns.cellPadding;
++        return cellPadding + ListColumns::iconSize + kSmallSpacing + 2 + std::ceil(m_name->sizeHint().width)
++                + (showsChevron() ? kSmallSpacing + kChevronSize : 0) + cellPadding;
++    }
++
+ protected:
+     void layout() override
+     {
+@@ -768,6 +776,14 @@ std::optional<ui::RectF> FolderListView::labelRect(int index) const
+     return ui::RectF {origin.x, origin.y, label.width, label.height};
+ }
+ 
++double FolderListView::fittingWidth() const
++{
++    double width = 0;
++    for (const auto& [index, row] : m_rows)
++        width = std::max(width, row->fittingWidth());
++    return width > 0 ? leftMargin() + width + rightMargin() : 0;
++}
++
+ void FolderListView::retranslate()
+ {
+     FolderView::retranslate();
+diff --git a/src/views/listview.h b/src/views/listview.h
+index b2ae776..911cb95 100644
+--- a/src/views/listview.h
++++ b/src/views/listview.h
+@@ -78,6 +78,10 @@ public:
+     double bottomMargin() const { return 6 + bottomInset(); }
+     ui::RectF rowRect(int index) const;
+ 
++    // The width at which the names on screen show in full. Only those: a folder
++    // may have tens of thousands, and each one has to be laid out to measure.
++    double fittingWidth() const;
++
+     // Selected rows in grey, for a column the keys do not go to.
+     void setMutedSelection(bool muted) { m_mutedSelection = muted; }
+     bool mutedSelection() const { return m_mutedSelection; }
+diff --git a/src/views/viewmodebuttons.cpp b/src/views/viewmodebuttons.cpp
+index df7d756..5b5afe7 100644
+--- a/src/views/viewmodebuttons.cpp
++++ b/src/views/viewmodebuttons.cpp
+@@ -123,17 +123,23 @@ ViewModeButtons::ViewModeButtons()
+     m_columns->setName("columnsButton");
+     m_icons->onClicked = [this] {
+         if (!m_icons->isChecked())
+-            Preferences::instance().setViewMethod(Preferences::Grid);
++            choose(Preferences::Grid);
+     };
+     // Standing in for the columns, the list is no new choice.
+     m_list->onClicked = [this] {
+         if (!m_list->isChecked())
+-            Preferences::instance().setViewMethod(Preferences::List);
++            choose(Preferences::List);
+     };
+-    m_columns->onClicked = [] { Preferences::instance().setViewMethod(Preferences::Columns); };
++    m_columns->onClicked = [this] { choose(Preferences::Columns); };
+     retranslate();
+ }
+ 
++void ViewModeButtons::choose(int method)
++{
++    if (onChosen)
++        onChosen(method);
++}
++
+ void ViewModeButtons::retranslate()
+ {
+     m_icons->setToolTip(tr("as Icons"));
+diff --git a/src/views/viewmodebuttons.h b/src/views/viewmodebuttons.h
+index 576a56f..c493a51 100644
+--- a/src/views/viewmodebuttons.h
++++ b/src/views/viewmodebuttons.h
+@@ -7,6 +7,8 @@
+ 
+ #include "ui/view.h"
+ 
++#include <functional>
++
+ namespace cutefish::ui {
+ class HeaderButton;
+ }
+@@ -21,6 +23,8 @@ public:
+     void retranslate();
+     // The trash has no columns: their button goes, and the list stands in.
+     void updateMode(bool arranged, bool trash);
++    // A Preferences::ViewMethod was clicked.
++    std::function<void(int method)> onChosen;
+     ui::SizeF sizeHint() const override;
+     ui::RectF visualRect() const override;
+ 
+@@ -29,6 +33,8 @@ protected:
+     void paint(ui::Painter& painter) override;
+ 
+ private:
++    void choose(int method);
++
+     ui::HeaderButton* m_icons;
+     ui::HeaderButton* m_list;
+     ui::HeaderButton* m_columns;
+diff --git a/tests/columnview_test.cpp b/tests/columnview_test.cpp
+index c49b903..227ecf9 100644
+--- a/tests/columnview_test.cpp
++++ b/tests/columnview_test.cpp
+@@ -204,8 +204,10 @@ public:
+     void showOpenWith(const std::string&) override {}
+     void confirmDelete(const std::vector<std::string>&) override {}
+     void confirmEmptyTrash() override {}
+-    void confirmLaunch(const std::string&) override {}
++    void confirmLaunch(const std::string& path) override { launched.push_back(path); }
+     void notify(const std::string&) override {}
++
++    std::vector<std::string> launched;
+ };
+ 
+ // A page in the columns mode on top/alpha, beside top/beta, top/file.txt and
+@@ -1605,3 +1607,217 @@ TEST_F(ColumnBrowserTest, PreviewFollowsTheSelectionThroughTheColumns)
+     EXPECT_TRUE(until([&] { return preview.shows(m_top + "/beta"); }));
+     EXPECT_FALSE(preview.showed(m_top));
+ }
++
++namespace {
++
++class ColumnWidthTest : public ColumnBrowserTest
++{
++protected:
++    void TearDown() override
++    {
++        ColumnBrowserTest::TearDown();
++        fm::Preferences::instance().setColumnWidth(fm::ColumnBrowser::columnWidth);
++    }
++
++    // On the divider at the end of the folder's column.
++    ui::PointF divider(const std::string& path)
++    {
++        fm::FolderListView* view = column(path);
++        return view->mapToWindow({view->geometry().width + 0.5, 200});
++    }
++
++    double width(const std::string& path) { return column(path)->geometry().width + 1; }
++
++    void drag(ui::PointF from, double distance, uint32_t modifiers = ui::NoModifier)
++    {
++        ui::TestInput::movePointer(m_window, from);
++        ui::TestInput::press(m_window, from, ui::MouseButton::Left, modifiers);
++        // In steps, as each one is laid out before the next.
++        for (int step = 1; step <= 5; ++step) {
++            ui::TestInput::movePointer(m_window, {from.x + distance * step / 5, from.y});
++            m_window.grab();
++        }
++        ui::TestInput::release(m_window, {from.x + distance, from.y});
++        m_window.grab();
++        // Not half of a double click with what comes next.
++        fmtest::runFor(s_app->loop(), 450);
++    }
++};
++
++} // namespace
++
++TEST_F(ColumnWidthTest, DividerResizesItsColumn)
++{
++    const double left = column(m_top)->mapToWindow({}).x;
++    drag(divider(m_top), 60);
++    EXPECT_EQ(width(m_top), 280);
++    EXPECT_EQ(column(m_top)->mapToWindow({}).x, left);
++    EXPECT_EQ(column(m_top + "/alpha")->mapToWindow({}).x, left + 280);
++    EXPECT_EQ(width(m_top + "/alpha"), 220);
++    // Nothing was selected or gone to.
++    EXPECT_EQ(m_page->currentUrl(), m_top + "/alpha");
++    EXPECT_EQ(m_page->model().selectionCount(), 0);
++
++    // From the next column's side of the divider too, and no narrower than fits.
++    const ui::PointF start = column(m_top + "/alpha")->mapToWindow({3, 200});
++    drag(start, -500);
++    EXPECT_EQ(width(m_top), fm::ColumnBrowser::minimumColumnWidth);
++
++    // It is the folder's while that shows, whichever column is the active one.
++    drag(divider(m_top + "/alpha"), 40);
++    ASSERT_EQ(width(m_top + "/alpha"), 260);
++    press(ui::key::Left);
++    ASSERT_TRUE(settle(m_top));
++    ASSERT_TRUE(until([this] { return column(m_top + "/alpha") != nullptr; }));
++    EXPECT_EQ(width(m_top), fm::ColumnBrowser::minimumColumnWidth);
++    EXPECT_EQ(width(m_top + "/alpha"), 260);
++    // Another folder in its place starts at the usual width, and so does this
++    // one when it comes back.
++    selectInTop("beta");
++    ASSERT_TRUE(until([this] { return column(m_top + "/beta") != nullptr; }));
++    EXPECT_EQ(width(m_top + "/beta"), 220);
++    selectInTop("alpha");
++    ASSERT_TRUE(until([this] { return column(m_top + "/alpha") != nullptr; }));
++    EXPECT_EQ(width(m_top + "/alpha"), 220);
++    EXPECT_EQ(fm::Preferences::instance().columnWidth(), 220);
++}
++
++TEST_F(ColumnWidthTest, OptionResizesAllAndIsKept)
++{
++    drag(divider(m_top), 30);
++    const int count = int(views().size());
++    // The second to last divider, which stays under the pointer.
++    const ui::PointF point = divider(m_top);
++    drag(point, -40, ui::AltModifier);
++    const double each = width(m_top);
++    EXPECT_LT(each, 220);
++    for (fm::FolderListView* view : views())
++        EXPECT_EQ(view->geometry().width + 1, each);
++    EXPECT_NEAR(divider(m_top).x, point.x - 40, count);
++    EXPECT_EQ(fm::Preferences::instance().columnWidth(), each);
++
++    // The next window has it, too.
++    fm::FolderPage::Start start;
++    start.url = base::url::fromLocalFile(m_top);
++    auto page = std::make_unique<fm::FolderPage>(&m_host, start);
++    m_page = page.get();
++    m_window.setContentView(std::move(page));
++    ASSERT_TRUE(settle(m_top));
++    EXPECT_EQ(width(m_top), each);
++}
++
++TEST_F(ColumnWidthTest, DoubleClickFitsTheNames)
++{
++    // The first in the list, so it is on screen.
++    const std::string name = "a rather long name that does not fit into a column of the usual width.txt";
++    ASSERT_TRUE(fmtest::writeFile(m_top + "/" + name));
++    ASSERT_TRUE(until([&] { return column(m_top)->model().rowForUrl(base::url::fromLocalFile(m_top + "/" + name)) >= 0; }));
++    column(m_top)->setContentY(0);
++    m_window.grab();
++    ui::PointF point = divider(m_top);
++    ui::TestInput::click(m_window, point);
++    EXPECT_EQ(width(m_top), 220);
++    ui::TestInput::click(m_window, point);
++    m_window.grab();
++    EXPECT_GT(width(m_top), 300);
++    EXPECT_EQ(width(m_top), column(m_top)->fittingWidth() + 1);
++    EXPECT_EQ(width(m_top + "/alpha"), 220);
++
++    // With Option each one to its own.
++    fmtest::runFor(s_app->loop(), 450);
++    point = divider(m_top);
++    for (int click = 0; click < 2; ++click) {
++        ui::TestInput::press(m_window, point, ui::MouseButton::Left, ui::AltModifier);
++        ui::TestInput::release(m_window, point);
++    }
++    m_window.grab();
++    EXPECT_GT(width(m_top), 300);
++    EXPECT_LT(width(m_top + "/alpha"), 220);
++    EXPECT_EQ(fm::Preferences::instance().columnWidth(), 220);
++}
++
++// Narrower, the columns could scroll back under the pointer and shrink again.
++TEST_F(ColumnWidthTest, LastColumnFollowsThePointerWhenScrolled)
++{
++    m_window.resize({460, 400});
++    m_window.grab();
++    ASSERT_EQ(m_page->view()->mapToWindow({}).x + 220, 460);
++    drag(divider(m_top + "/alpha"), -50);
++    EXPECT_EQ(width(m_top + "/alpha"), 170);
++    // Then the end of the columns is the window's again.
++    EXPECT_EQ(m_page->view()->mapToWindow({}).x + 170, 460);
++}
++
++// Presses beside each other are no double click because the window counts them so.
++TEST_F(ColumnWidthTest, DividerThenRowIsNoDoubleClick)
++{
++    // On the first pixels of the next column, whose rows begin right after them.
++    const double y = rowPoint(m_top + "/alpha/inner").y;
++    const double left = column(m_top + "/alpha")->mapToWindow({}).x;
++    const ui::PointF handle {left + 4, y};
++    const ui::PointF row {left + 7, y};
++    ui::TestInput::click(m_window, handle);
++    ui::TestInput::click(m_window, row);
++    fmtest::runFor(s_app->loop(), 300);
++    m_window.grab();
++    EXPECT_EQ(m_page->currentUrl(), m_top + "/alpha");
++    EXPECT_EQ(m_page->model().selectedPath(), m_top + "/alpha/inner");
++
++    // Nor the other way round, which would fit the column.
++    fmtest::runFor(s_app->loop(), 450);
++    ui::TestInput::click(m_window, row);
++    ui::TestInput::click(m_window, handle);
++    m_window.grab();
++    EXPECT_EQ(width(m_top), 220);
++    // Two on the row after one on the divider are.
++    fmtest::runFor(s_app->loop(), 450);
++    ui::TestInput::click(m_window, handle);
++    ui::TestInput::click(m_window, row);
++    ui::TestInput::click(m_window, row);
++    EXPECT_TRUE(settle(m_top + "/alpha/inner"));
++}
++
++TEST_F(ColumnWidthTest, ScrollBarThenRowIsNoDoubleClick)
++{
++    const std::string file = m_top + "/a run.desktop";
++    ASSERT_TRUE(fmtest::writeFile(file, "[Desktop Entry]\nType=Application\nName=Run\nExec=true\n"));
++    selectInTop("alpha");
++    ASSERT_TRUE(until([&] { return m_page->model().rowForUrl(base::url::fromLocalFile(file)) >= 0; }));
++    fm::FolderListView* view = column(m_top);
++    // The bar's first pixel and the row's last one, just near enough for the
++    // window to count them together.
++    const double right = view->mapToWindow({view->geometry().width, 0}).x;
++    const double y = rowPoint(m_top + "/beta").y;
++    const ui::PointF bar {right - 8, y};
++    const ui::PointF row {right - 12, y};
++    // The earlier file, a while ago and just now.
++    for (const int pause : {450, 0}) {
++        selectInTop("a run.desktop");
++        view->setContentY(0);
++        m_window.grab();
++        ui::TestInput::click(m_window, rowPoint(file));
++        fmtest::runFor(s_app->loop(), pause);
++        ui::TestInput::click(m_window, bar);
++        EXPECT_EQ(m_page->model().selectedPath(), file);
++        view->setContentY(0);
++        m_window.grab();
++        ui::TestInput::click(m_window, row);
++        EXPECT_EQ(m_page->model().selectedPath(), m_top + "/beta");
++        fmtest::runFor(s_app->loop(), 450);
++        EXPECT_EQ(m_page->currentUrl(), m_top);
++    }
++    EXPECT_TRUE(m_host.launched.empty());
++}
++
++TEST_F(ColumnBrowserTest, AnotherViewTakesTheNameBeingTyped)
++{
++    ASSERT_TRUE(startOperations());
++    selectInTop("file.txt");
++    m_window.grab();
++    m_page->model().requestRename.emit();
++    ASSERT_TRUE(m_page->view()->isRenaming());
++    ui::TestInput::typeText(m_window, "renamed");
++    fm::Preferences::instance().setViewMethod(fm::Preferences::List);
++    EXPECT_TRUE(until([this] { return std::filesystem::exists(m_top + "/renamed.txt"); }));
++    EXPECT_FALSE(std::filesystem::exists(m_top + "/file.txt"));
++}
+diff --git a/tests/header_test.cpp b/tests/header_test.cpp
+index 07e03fc..bcb237d 100644
+--- a/tests/header_test.cpp
++++ b/tests/header_test.cpp
+@@ -402,3 +402,55 @@ TEST(HeaderTest, LanguageChangeKeepsWhereTheUserWas)
+     EXPECT_EQ(findView(view, "renameEditor"), editor);
+     EXPECT_EQ(field->text(), "draft.txt");
+ }
++
++// Command arrives as Control; the PC shortcuts have Control itself.
++TEST(HeaderTest, DigitsChooseTheView)
++{
++    fmtest::TemporaryDir directory;
++    ASSERT_TRUE(directory.isValid());
++    ASSERT_TRUE(fmtest::writeFile(directory.filePath("file.txt")));
++    auto& preferences = fm::Preferences::instance();
++    preferences.setViewMethod(fm::Preferences::Grid);
++    WindowHost host;
++    fm::FolderPage::Start start;
++    start.url = base::url::fromLocalFile(directory.path());
++    fm::FolderWindow folderWindow(&host, start, {600, 500});
++    folderWindow.show();
++    ui::Window& window = folderWindow.window();
++    window.grab();
++    folderWindow.currentPage()->focusView();
++    const auto digit = [&](char key) { ui::TestInput::typeKey(window, uint32_t(key), ui::ControlModifier); };
++    digit('3');
++    EXPECT_EQ(preferences.viewMethod(), fm::Preferences::Columns);
++    EXPECT_EQ(folderWindow.currentPage()->view()->name(), "FolderColumnView");
++    // The gallery's in the Finder.
++    digit('4');
++    EXPECT_EQ(preferences.viewMethod(), fm::Preferences::Columns);
++    digit('2');
++    EXPECT_EQ(preferences.viewMethod(), fm::Preferences::List);
++    digit('1');
++    EXPECT_EQ(preferences.viewMethod(), fm::Preferences::Grid);
++
++    // A name that cannot be one is not lost either: the view stays, and says so.
++    fm::FolderPage* page = folderWindow.currentPage();
++    page->model().selectUrlsWhenListed({directory.filePath("file.txt")});
++    ASSERT_TRUE(fmtest::runUntil(s_app->loop(), [&] { return page->model().selectionCount() == 1; }));
++    window.grab();
++    page->model().requestRename.emit();
++    ASSERT_TRUE(page->view()->isRenaming());
++    ui::TestInput::typeText(window, "a/b");
++    digit('2');
++    EXPECT_EQ(preferences.viewMethod(), fm::Preferences::Grid);
++    EXPECT_TRUE(page->view()->isRenaming());
++    page->view()->cancelRename();
++
++    // The trash has a list in place of the columns, which stay chosen.
++    preferences.setViewMethod(fm::Preferences::Columns);
++    folderWindow.currentPage()->openUrl("trash:/");
++    digit('2');
++    EXPECT_EQ(preferences.viewMethod(), fm::Preferences::Columns);
++    digit('1');
++    EXPECT_EQ(preferences.viewMethod(), fm::Preferences::Grid);
++    digit('3');
++    EXPECT_EQ(preferences.viewMethod(), fm::Preferences::Grid);
++}

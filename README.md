@@ -144,9 +144,16 @@ of the path side by side, like the Finder. Left and Right move between them.
   server that is gone therefore freezes nothing; opening it still does, as in
   every view.
 - The trash, search results and folders that are not local show the list instead.
+- Command+1, 2 and 3 choose icons, list and columns (`0105`). Command+4 is the
+  gallery in the Finder and does nothing here.
+- Dragging a divider resizes the column at its left, until its folder's column goes.
+  With Option all columns get one width, which new windows start with
+  (`columnWidth` in the file manager's settings). A double click fits the column to
+  the names on screen, with Option each column to its own. The Finder does the same
+  as far as reports tell; Apple documents none of it.
 
-Its tests are `ColumnViewTest`, `ColumnBrowserTest` and `ColumnPathsTest` in
-`filemanager-tests`.
+Its tests are `ColumnViewTest`, `ColumnBrowserTest`, `ColumnWidthTest`,
+`ColumnPathsTest` and `HeaderTest.DigitsChooseTheView` in `filemanager-tests`.
 
 ## Windows of an application, Force Quit
 
