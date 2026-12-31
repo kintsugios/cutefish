@@ -178,6 +178,9 @@ patches numbered from `0101` do what settings can't:
 Raise the commits in `versions` together and push. If a patch no longer
 applies, the build stops and names it.
 
+Which patches are submitted to Cutefish, and which can go once they are merged:
+[UPSTREAM.md](UPSTREAM.md).
+
 ## Limits
 
 The toolkit only speaks Wayland. In the X11 session, and for the icons on the
