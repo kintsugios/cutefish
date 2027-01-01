@@ -1,0 +1,362 @@
+Startup Disk: what the computer can start, and the way into RescueOS
+
+A page under General, as on macOS, shown once the package kintsugios-boot finds RescueOS
+on the computer. A sub page can now be hidden from the start, like a page of the sidebar.
+
+diff --git a/po/de.po b/po/de.po
+index 992f562..013e881 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -3650,6 +3650,36 @@ msgstr "Beim Start des Computers wählen Sie Ihren Account und geben sein Passwo
+ msgid "The disk opens by itself when the computer starts: anyone who has the computer can read your files."
+ msgstr "Das Laufwerk öffnet sich beim Start von selbst: Wer den Computer in die Hände bekommt, kann Ihre Dateien lesen."
+ 
++msgid "Startup Disk"
++msgstr "Startvolume"
++
++msgid "RescueOS, recovery, repair, reinstall, restart, boot"
++msgstr "RescueOS, Wiederherstellung, Reparatur, neu installieren, Neustart, starten"
++
++msgid "Systems on this computer"
++msgstr "Systeme auf diesem Computer"
++
++msgid "Running"
++msgstr "Läuft gerade"
++
++msgid "Restart…"
++msgstr "Neu starten …"
++
++msgid "RescueOS repairs KintsugiOS or installs it again, without a USB stick: with Disk Utility, the installer and the terminal. Starting it changes nothing on this computer."
++msgstr "Mit RescueOS reparieren Sie KintsugiOS oder installieren es neu, ohne USB-Stick: mit Festplattendienstprogramm, Installationsprogramm und Terminal. Der Start allein ändert nichts an diesem Computer."
++
++msgid "The computer could not be restarted into RescueOS."
++msgstr "Der Computer konnte nicht mit RescueOS neu gestartet werden."
++
++msgid "If KintsugiOS does not start: turn the computer on and hold down the space bar until you can choose."
++msgstr "Falls KintsugiOS nicht startet: Schalten Sie den Computer ein und halten Sie die Leertaste gedrückt, bis Sie wählen können."
++
++msgid "Restart into RescueOS?"
++msgstr "Mit RescueOS neu starten?"
++
++msgid "The applications close and the computer starts again with RescueOS. Save your work first. The next start after that is KintsugiOS again."
++msgstr "Die Programme werden geschlossen, und der Computer startet mit RescueOS. Sichern Sie vorher Ihre Arbeit. Beim nächsten Start danach läuft wieder KintsugiOS."
++
+ msgid "Begins with a restart"
+ msgstr "Beginnt mit einem Neustart"
+ 
+diff --git a/src/images/sidebar/dark/startup.svg b/src/images/sidebar/dark/startup.svg
+new file mode 100644
+index 0000000..19be426
+--- /dev/null
++++ b/src/images/sidebar/dark/startup.svg
+@@ -0,0 +1,3 @@
++<svg width="16" height="16" version="1.1" viewBox="0 0 28 28" xmlns="http://www.w3.org/2000/svg">
++ <path d="M7 4H21L26 15V22a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V15ZM8.3 6L4.6 14H23.4L19.7 6ZM4 16V22H24V16ZM19 18H22V20H19Z" fill="#fff" fill-rule="evenodd"/>
++</svg>
+diff --git a/src/pages/general/generalpage.cpp b/src/pages/general/generalpage.cpp
+index 078f88b..de23b63 100644
+--- a/src/pages/general/generalpage.cpp
++++ b/src/pages/general/generalpage.cpp
+@@ -35,6 +35,7 @@ public:
+             {"about", "softwareupdate"},
+             {"datetime", "language"},
+             {"defaultapps"},
++            {"startup"},
+         };
+         for (const std::vector<std::string>& group : groups) {
+             Card* card = content()->addChild<Card>(Card::Style::List);
+diff --git a/src/pages/startup/startuppage.cpp b/src/pages/startup/startuppage.cpp
+new file mode 100644
+index 0000000..996f443
+--- /dev/null
++++ b/src/pages/startup/startuppage.cpp
+@@ -0,0 +1,153 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <chrono>
++#include <cstdlib>
++#include <functional>
++#include <memory>
++#include <string>
++#include <utility>
++
++#include <unistd.h>
++
++#include "base/i18n.h"
++#include "base/process.h"
++#include "base/timer.h"
++#include "ui/button.h"
++#include "ui/cell_layout.h"
++#include "ui/color_provider.h"
++#include "ui/dialog_window.h"
++#include "widgets/card.h"
++#include "widgets/listrow.h"
++#include "widgets/rowicon.h"
++#include "widgets/sections.h"
++#include "window/page.h"
++#include "window/pagelist.h"
++#include "window/settingswindow.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using cutefish::i18n::tr;
++
++namespace settings::startup {
++
++namespace {
++
++// pkexec's own exit codes: not allowed, and the question for it dismissed.
++constexpr int kNotAuthorized = 127;
++constexpr int kDismissed = 126;
++
++// The package kintsugios-boot, as root.
++class BootTool
++{
++public:
++    static bool isInstalled() { return access(path().c_str(), X_OK) == 0; }
++
++    void run(const std::string& command, std::function<void(int exitCode, const std::string& output)> done)
++    {
++        m_process.onFinished = [this, done = std::move(done)](int exitCode, bool crashed) {
++            done(crashed ? -1 : exitCode, m_process.standardOutput());
++        };
++        const bool started = direct() ? m_process.start(path(), {command}) : m_process.start("pkexec", {path(), command});
++        if (!started)
++            m_process.onFinished(-1, true);
++    }
++
++private:
++    // For tests, called without pkexec
++    static const char* direct() { return std::getenv("KINTSUGIOS_BOOT"); }
++    static std::string path() { return direct() ? direct() : "/usr/sbin/kintsugios-boot"; }
++
++    base::Process m_process;
++};
++
++// There is something to choose from once the computer has RescueOS.
++class StartupWatch : public AvailabilityWatch
++{
++public:
++    explicit StartupWatch(AvailabilityCallback callback)
++    {
++        // The window waits for a first answer before it shows, so that one comes at once
++        m_answer.setSingleShot(true);
++        m_answer.onTimeout = [callback] { callback(false); };
++        m_answer.start(std::chrono::milliseconds(0));
++        if (!BootTool::isInstalled())
++            return;
++        m_tool.run("status", [this, callback](int exitCode, const std::string& output) {
++            m_answer.stop();
++            callback(exitCode == 0 && output.find("\"rescue\": true") != std::string::npos);
++        });
++    }
++
++private:
++    BootTool m_tool;
++    base::Timer m_answer;
++};
++
++class StartupPage : public Page
++{
++public:
++    explicit StartupPage(SettingsWindow& window)
++        : Page(window, tr("Startup Disk"))
++    {
++        Section* section = content()->addChild<Section>(tr("Systems on this computer"));
++        Card* card = section->addChild<Card>(Card::Style::List);
++        auto* system = card->addChild<InfoRow>("KintsugiOS", tr("Running"));
++        system->setName("startup:system");
++        system->setLeading<RowIcon>("startup.svg", Color::rgb(0x418CFF));
++        ListRow* rescue = card->addChild<ListRow>("RescueOS");
++        rescue->setInteractive(false);
++        rescue->setLeading<RowIcon>("startup.svg", Color::rgb(0xFE8433));
++        m_restart = rescue->addContent<Button>(tr("Restart…"));
++        m_restart->setName("startup:rescue");
++        m_restart->onClicked = [this] { confirm(); };
++        section->addChild<Footnote>(
++                tr("RescueOS repairs KintsugiOS or installs it again, without a USB stick: with Disk Utility, the "
++                   "installer and the terminal. Starting it changes nothing on this computer."));
++        m_problem = section->addChild<Footnote>(tr("The computer could not be restarted into RescueOS."));
++        m_problem->setName("startup:problem");
++        m_problem->setColor(accent::red);
++        m_problem->setVisible(false);
++        content()->addChild<Footnote>(
++                tr("If KintsugiOS does not start: turn the computer on and hold down the space bar until you can "
++                   "choose."));
++    }
++
++private:
++    void confirm()
++    {
++        m_problem->setVisible(false);
++        m_confirm = std::make_unique<ConfirmDialog>(
++                &settingsWindow().window(), tr("Restart into RescueOS?"),
++                tr("The applications close and the computer starts again with RescueOS. Save your work first. The next "
++                   "start after that is KintsugiOS again."));
++        m_confirm->setCancelText(tr("Cancel"));
++        m_confirm->setConfirmText(tr("Restart"));
++        m_confirm->onAccepted = [this] { restart(); };
++        m_confirm->show();
++    }
++
++    void restart()
++    {
++        m_restart->setEnabled(false);
++        m_tool.run("rescue", [this](int exitCode, const std::string&) {
++            m_restart->setEnabled(true);
++            m_problem->setVisible(exitCode != 0 && exitCode != kDismissed && exitCode != kNotAuthorized);
++        });
++    }
++
++    BootTool m_tool;
++    std::unique_ptr<ConfirmDialog> m_confirm;
++    Button* m_restart;
++    Footnote* m_problem;
++};
++
++} // namespace
++
++static const PageRegistration registration(
++        "startup",
++        [](SettingsWindow& window) -> std::unique_ptr<Page> { return std::make_unique<StartupPage>(window); },
++        [](SettingsWindow&, AvailabilityCallback callback) -> std::unique_ptr<AvailabilityWatch> {
++            return std::make_unique<StartupWatch>(std::move(callback));
++        });
++
++} // namespace settings::startup
+diff --git a/src/window/pagelist.cpp b/src/window/pagelist.cpp
+index e7565ec..f0a8da6 100644
+--- a/src/window/pagelist.cpp
++++ b/src/window/pagelist.cpp
+@@ -117,6 +117,11 @@ static std::vector<PageInfo> makePages()
+          .icon = "softwareupdate.svg", .iconColor = Color::rgb(0x999999),
+          .keywords = trNoop("updates, upgrade, packages, security, install, restart"),
+          .parentId = "general"});
++    // Once the computer has RescueOS
++    add({.id = "startup", .name = "startup", .title = trNoop("Startup Disk"), .icon = "startup.svg",
++         .iconColor = Color::rgb(0x999999),
++         .keywords = trNoop("RescueOS, recovery, repair, reinstall, restart, boot"),
++         .parentId = "general", .initiallyAvailable = false});
+     add({.id = "vpn", .name = "vpn", .title = trNoop("VPN"), .icon = "network-vpn",
+          .iconColor = Color::rgb(0x48484C), .keywords = trNoop("VPN, WireGuard, OpenVPN, tunnel, network"),
+          .parentId = "network"});
+diff --git a/src/window/settingswindow.cpp b/src/window/settingswindow.cpp
+index 76e68fe..03bdfbf 100644
+--- a/src/window/settingswindow.cpp
++++ b/src/window/settingswindow.cpp
+@@ -267,6 +267,8 @@ SettingsWindow::SettingsWindow()
+         const bool sidebarPage = page.group != 0;
+         if (sidebarPage && page.initiallyAvailable)
+             m_available.push_back(page.id);
++        if (!sidebarPage && !page.initiallyAvailable)
++            m_root->sidebar->setSubPageAvailable(page.id, false);
+         if (!page.watchAvailability)
+             continue;
+         m_unanswered.push_back(page.id);
+diff --git a/tests/scenarios/startup_test.cpp b/tests/scenarios/startup_test.cpp
+new file mode 100644
+index 0000000..d3a4ad6
+--- /dev/null
++++ b/tests/scenarios/startup_test.cpp
+@@ -0,0 +1,101 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <gtest/gtest.h>
++
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++
++#include "scenario.h"
++#include "ui/button.h"
++
++using namespace cutefish::ui;
++
++namespace {
++
++// Stands in for kintsugios-boot: "rescue" leaves a file instead of restarting.
++struct StartupTest : ::testing::Test
++{
++    void SetUp() override
++    {
++        std::filesystem::create_directories(directory);
++        write("true", "echo x >restarted");
++        setenv("KINTSUGIOS_BOOT", tool.c_str(), 1);
++    }
++
++    void TearDown() override
++    {
++        unsetenv("KINTSUGIOS_BOOT");
++        std::filesystem::remove_all(directory);
++    }
++
++    void write(const std::string& rescue, const std::string& restart)
++    {
++        std::ofstream(tool) << "#!/bin/sh\ncd \"" << directory << "\"\ncase $1 in\nstatus) echo '{\"esp\": true, \"rescue\": "
++                            << rescue << "}'; echo x >asked ;;\nrescue) " << restart << " ;;\nesac\n";
++        std::filesystem::permissions(tool, std::filesystem::perms::owner_all);
++    }
++
++    bool exists(const char* name) const { return std::filesystem::exists(directory + "/" + name); }
++
++    const std::string directory = ::testing::TempDir() + "startup";
++    const std::string tool = directory + "/tool";
++};
++
++} // namespace
++
++TEST_F(StartupTest, RestartsIntoRescueOSOnceConfirmed)
++{
++    Scenario scenario("general");
++    TestDriver& driver = scenario.driver;
++    const char* shots = std::getenv("ENCRYPTION_SHOTS");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return driver.shows("general:startup"); }));
++    if (shots)
++        scenario.settingsWindow().window().grab().savePng(std::string(shots) + "/general.png");
++    driver.click("general:startup");
++    ASSERT_TRUE(driver.shows("page:startup"));
++    EXPECT_TRUE(driver.shows("startup:system"));
++    if (shots)
++        scenario.settingsWindow().window().grab().savePng(std::string(shots) + "/startup.png");
++
++    driver.click("startup:rescue");
++    ASSERT_TRUE(driver.dialog());
++    if (shots)
++        driver.dialog()->grab().savePng(std::string(shots) + "/confirm.png");
++    scenario.dialog()->typeKey(key::Escape);
++    ASSERT_TRUE(TestDriver::waitFor([&] { return !driver.dialog(); }));
++    EXPECT_FALSE(exists("restarted"));
++
++    driver.click("startup:rescue");
++    ASSERT_TRUE(driver.dialog());
++    scenario.dialog()->typeKey(key::Return);
++    EXPECT_TRUE(TestDriver::waitFor([&] { return exists("restarted"); }));
++    EXPECT_FALSE(driver.shows("startup:problem"));
++}
++
++TEST_F(StartupTest, SaysWhenItFailsButNotWhenItWasDismissed)
++{
++    write("true", "echo x >tried; exit 126");
++    Scenario scenario("startup");
++    TestDriver& driver = scenario.driver;
++    const auto* button = driver.find<Button>("startup:rescue");
++    const auto restart = [&] {
++        driver.click("startup:rescue");
++        scenario.dialog()->typeKey(key::Return);
++        ASSERT_TRUE(TestDriver::waitFor([&] { return exists("tried") && button->isEnabled(); }));
++    };
++    restart();
++    EXPECT_FALSE(driver.shows("startup:problem"));
++    std::filesystem::remove(directory + "/tried");
++    write("true", "echo x >tried; exit 1");
++    restart();
++    EXPECT_TRUE(TestDriver::waitFor([&] { return driver.shows("startup:problem"); }));
++}
++
++TEST_F(StartupTest, NotThereWithoutRescueOS)
++{
++    write("false", "exit 1");
++    Scenario scenario("general");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return exists("asked"); }));
++    EXPECT_FALSE(TestDriver::waitFor([&] { return scenario.driver.shows("general:startup"); }));
++}
