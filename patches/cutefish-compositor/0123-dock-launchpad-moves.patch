@@ -1,0 +1,289 @@
+Dock: the Launchpad moves, the file manager stays in front
+
+The Launchpad was fixed at the start of the Dock. On a Mac "Apps" is an icon
+like the others and can go anywhere, while the Finder keeps the first place: it
+cannot be moved, removed or quit from there. The Launchpad's place is saved in
+Dock/Pinned once it is not the first one after the file manager. It still cannot
+be removed, as it has no application to drag back into the Dock.
+
+diff --git a/src/shell/dock/dock_model.cpp b/src/shell/dock/dock_model.cpp
+index b3ffdb3..b6acf41 100644
+--- a/src/shell/dock/dock_model.cpp
++++ b/src/shell/dock/dock_model.cpp
+@@ -436,7 +436,7 @@ void DockModel::pin(const std::string &id)
+ void DockModel::unPin(const std::string &id)
+ {
+     DockItem *item = findById(id);
+-    if (!item || item->fixed || !item->isPinned)
++    if (!item || item->fixed || item->permanent || !item->isPinned)
+         return;
+     unPinAt(rowOf(item), pinnedCount() - 1);
+ }
+@@ -500,7 +500,7 @@ bool DockModel::dropApplication(const std::string &id, int row, bool pinned)
+     const int from = rowOf(item);
+     const int to = from < row ? row - 1 : row;
+     if (pinned) {
+-        if (item->desktopPath.empty())
++        if (item->desktopPath.empty() && !item->permanent)
+             return false;
+         pinAt(from, to);
+     } else {
+@@ -515,7 +515,7 @@ bool DockModel::pinAt(int from, int row)
+     if (from < firstMovableRow() || from >= count())
+         return false;
+     DockItem *item = m_items[size_t(from)].get();
+-    if (item->desktopPath.empty() || item->uninstalled)
++    if ((item->desktopPath.empty() && !item->permanent) || item->uninstalled)
+         return false;
+ 
+     const int end = pinnedCount() - (item->isPinned ? 1 : 0);
+@@ -632,17 +632,34 @@ void DockModel::loadPins(const std::optional<std::vector<std::string>> &saved)
+     launchpad->id = kLaunchpadId;
+     launchpad->iconName = kLaunchpadId;
+     launchpad->visibleName = tr("Apps");
+-    launchpad->fixed = true;
++    launchpad->isPinned = true;
++    launchpad->permanent = true;
+ 
+     std::vector<std::unique_ptr<DockItem>> items;
+-    items.push_back(std::move(launchpad));
++    if (const DesktopEntryPtr entry = m_applications.byId(kFileManagerId)) {
++        auto item = std::make_unique<DockItem>();
++        updateFromEntry(item.get(), *entry);
++        item->isPinned = true;
++        item->fixed = true;
++        items.push_back(std::move(item));
++    }
+     const std::vector<std::string> &ids = saved ? *saved : pinned_applications::defaults();
++    // Only saved once it is somewhere else than in front.
++    if (std::find(ids.begin(), ids.end(), kLaunchpadId) == ids.end())
++        items.push_back(std::move(launchpad));
++    bool forgotten = false;
+     for (const std::string &id : ids) {
++        if (id == kLaunchpadId && launchpad) {
++            items.push_back(std::move(launchpad));
++            continue;
++        }
+         const DesktopEntryPtr entry = m_applications.byId(id);
+         const bool listed = std::any_of(items.begin(), items.end(), [&id](const auto &item) { return item->id == id; });
+         const std::string bundle = base::bundle::bundlePath(id);
+-        if ((!entry && bundle.empty()) || listed)
++        if ((!entry && bundle.empty()) || listed) {
++            forgotten |= !listed;
+             continue;
++        }
+         auto item = std::make_unique<DockItem>();
+         if (entry) {
+             updateFromEntry(item.get(), *entry);
+@@ -663,16 +680,18 @@ void DockModel::loadPins(const std::optional<std::vector<std::string>> &saved)
+     rowsInserted(first, added);
+     sectionsChanged();
+ 
+-    if (saved && size_t(added - 1) < saved->size())
++    if (saved && forgotten)
+         savePins();
+ }
+ 
+ void DockModel::savePins()
+ {
+     std::vector<std::string> ids;
+-    for (const auto &item : m_items) {
+-        if (item->isPinned)
+-            ids.push_back(item->id);
++    const int first = firstMovableRow();
++    for (int row = 0; row < count(); ++row) {
++        const DockItem &item = *m_items[size_t(row)];
++        if (item.isPinned && !(item.id == kLaunchpadId && row == first))
++            ids.push_back(item.id);
+     }
+     pinned_applications::save(m_pinsPath, ids);
+ }
+@@ -683,7 +702,7 @@ void DockModel::onApplicationsChanged()
+         return;
+ 
+     for (const auto &item : m_items) {
+-        if (item->fixed)
++        if (item->permanent)
+             continue;
+         if (item->windows.empty()) {
+             if (const DesktopEntryPtr entry = m_applications.byId(item->id))
+@@ -740,7 +759,7 @@ void DockModel::syncApplication(const std::string &application)
+     const bool runsWithoutWindows = windows.empty() && m_running && m_running->showsInDock(application);
+ 
+     if (windows.empty() && !runsWithoutWindows) {
+-        if (!item || item->fixed)
++        if (!item || item->permanent)
+             return;
+         if (item->isPinned) {
+             item->windows.clear();
+diff --git a/src/shell/dock/dock_model.h b/src/shell/dock/dock_model.h
+index ce56aff..2a7ccf2 100644
+--- a/src/shell/dock/dock_model.h
++++ b/src/shell/dock/dock_model.h
+@@ -49,17 +49,22 @@ struct DockItem {
+     size_t currentActive = 0;
+     bool isActive = false;
+     bool isPinned = false;
++    // Keeps its place at the start: the file manager, as the Finder on a Mac.
+     bool fixed = false;
++    // Moves but cannot be removed: the Launchpad has no application to bring
++    // it back with.
++    bool permanent = false;
+     bool uninstalled = false;
+     bool missing = false;
+ 
+-    bool pinnable() const { return !fixed && !desktopPath.empty() && !uninstalled; }
++    bool pinnable() const { return !fixed && !permanent && !desktopPath.empty() && !uninstalled; }
+ };
+ 
+ class DockModel : public ListModelSignals
+ {
+ public:
+     static constexpr const char *kLaunchpadId = "cutefish-launchpad";
++    static constexpr const char *kFileManagerId = "cutefish-filemanager";
+     static constexpr std::chrono::milliseconds kQuitGrace{3000};
+     // An upgrade can remove a desktop file and put it back seconds later.
+     static constexpr std::chrono::milliseconds kUninstallGrace{3000};
+diff --git a/src/shell/dock/dock_window_interaction.cpp b/src/shell/dock/dock_window_interaction.cpp
+index 51936f7..0a5b9ca 100644
+--- a/src/shell/dock/dock_window_interaction.cpp
++++ b/src/shell/dock/dock_window_interaction.cpp
+@@ -165,7 +165,8 @@ void DockWindow::iconMenuRequested(DockIcon *icon)
+         }
+         if (!item.running)
+             menu->addItem(tr("Open"), [&model, id] { model.openNewInstance(id); });
+-        if (item.running)
++        // The file manager is always there, as the Finder is.
++        if (item.running && !item.fixed)
+             menu->addItem(tr("Quit"), [&model, id] { model.quit(id); });
+         break;
+     }
+@@ -418,7 +419,7 @@ void DockWindow::onDragMoved(const base::PointF &location)
+     if (m_drag->kind == DockIcon::Kind::Application) {
+         const DockModel &model = m_dock->applications();
+         const int row = model.indexOf(m_drag->key);
+-        if (row < 0 || !model.at(row).isPinned || model.at(row).fixed)
++        if (row < 0 || !model.at(row).isPinned || model.at(row).fixed || model.at(row).permanent)
+             return;
+     }
+     const double distance = distanceOffDock(location);
+@@ -740,7 +741,7 @@ void DockWindow::setDropHovered(DockIcon *icon)
+     case DockIcon::Kind::Application: {
+         const DockModel &model = m_dock->applications();
+         const int row = model.indexOf(icon->key());
+-        if (row >= 0 && !model.at(row).fixed && !m_drop.application && !m_drop.window)
++        if (row >= 0 && !model.at(row).permanent && !m_drop.application && !m_drop.window)
+             m_raiseTimer.start();
+         break;
+     }
+diff --git a/src/shell/launchpad/launchpad_view.cpp b/src/shell/launchpad/launchpad_view.cpp
+index 86d4c77..9610f6e 100644
+--- a/src/shell/launchpad/launchpad_view.cpp
++++ b/src/shell/launchpad/launchpad_view.cpp
+@@ -12,6 +12,7 @@
+ #include "core/main_loop.h"
+ #include "shell/common/application_badges.h"
+ #include "shell/common/file_theme_icon.h"
++#include "shell/dock/dock_model.h"
+ #include "shell/launchpad/launchpad.h"
+ #include "shell/launchpad/launchpad_cell.h"
+ #include "shell/launchpad/launchpad_folder_view.h"
+@@ -982,7 +983,7 @@ void LaunchpadView::openMenu(LaunchpadCell *cell, ui::PointF windowPosition)
+                 menu->addItem(tr("Remove from Dock"), [&launchpad, id] { launchpad.removeFromDock(id); });
+         const bool pinned = m_launchpad.isPinnedInDock(id);
+         menu->setItemVisible(sendToDock, !pinned);
+-        menu->setItemVisible(removeFromDock, pinned);
++        menu->setItemVisible(removeFromDock, pinned && id != DockModel::kFileManagerId);
+     }
+     std::weak_ptr<bool> alive = m_alive;
+     menu->onClosed = [this, alive, id] {
+diff --git a/tests/shell/dock_test.cpp b/tests/shell/dock_test.cpp
+index 7a84658..55bdf91 100644
+--- a/tests/shell/dock_test.cpp
++++ b/tests/shell/dock_test.cpp
+@@ -153,7 +153,7 @@ TEST_F(DockTest, LoadsThePinsAndForgetsUninstalledOnes)
+ {
+     start("[Dock]\nPinned=terminal, gone, files\n");
+     EXPECT_EQ(ids(), (std::vector<std::string>{DockModel::kLaunchpadId, "terminal", "files"}));
+-    EXPECT_TRUE(model().at(0).fixed);
++    EXPECT_FALSE(model().at(0).fixed);
+     EXPECT_EQ(model().at(1).iconName, "terminal-icon");
+     EXPECT_EQ(model().pinnedCount(), 3);
+     EXPECT_EQ(savedPins(), (std::vector<std::string>{"terminal", "files"}));
+@@ -381,8 +381,6 @@ TEST_F(DockTest, PinsMovesAndDrops)
+ 
+     model().move(2, 1);
+     EXPECT_EQ(ids(), (std::vector<std::string>{DockModel::kLaunchpadId, "editor", "files", "terminal"}));
+-    model().move(1, 0);
+-    EXPECT_EQ(ids()[0], DockModel::kLaunchpadId);
+     model().move(1, 3, true);
+     EXPECT_EQ(ids(), (std::vector<std::string>{DockModel::kLaunchpadId, "editor", "files", "terminal"}));
+ 
+@@ -398,6 +396,52 @@ TEST_F(DockTest, PinsMovesAndDrops)
+     EXPECT_EQ(ids(), (std::vector<std::string>{DockModel::kLaunchpadId, "terminal", "editor", "files"}));
+ }
+ 
++TEST_F(DockTest, TheLaunchpadMovesAndKeepsItsPlace)
++{
++    start("[Dock]\nPinned=files, terminal\n");
++    EXPECT_TRUE(model().dropApplication(DockModel::kLaunchpadId, 2, true));
++    const std::vector<std::string> moved{"files", DockModel::kLaunchpadId, "terminal"};
++    EXPECT_EQ(ids(), moved);
++    EXPECT_EQ(savedPins(), moved);
++
++    model().unPin(DockModel::kLaunchpadId);
++    EXPECT_EQ(ids(), moved);
++    EXPECT_FALSE(model().dropApplication(DockModel::kLaunchpadId, 3, false));
++    EXPECT_EQ(ids(), moved);
++
++    dock.reset();
++    start();
++    EXPECT_EQ(ids(), moved);
++
++    // In front again it is not saved, as in a file from before it could move.
++    EXPECT_TRUE(model().dropApplication(DockModel::kLaunchpadId, 0, true));
++    EXPECT_EQ(ids(), (std::vector<std::string>{DockModel::kLaunchpadId, "files", "terminal"}));
++    EXPECT_EQ(savedPins(), (std::vector<std::string>{"files", "terminal"}));
++}
++
++TEST_F(DockTest, TheFileManagerStaysInFront)
++{
++    applications.addSimple(DockModel::kFileManagerId, "File Manager", "system-file-manager");
++    applications.scan();
++    start("[Dock]\nPinned=files, cutefish-filemanager\n");
++    EXPECT_EQ(ids(), (std::vector<std::string>{DockModel::kFileManagerId, DockModel::kLaunchpadId, "files"}));
++    EXPECT_TRUE(model().at(0).fixed);
++    EXPECT_FALSE(model().at(0).pinnable());
++
++    model().unPin(DockModel::kFileManagerId);
++    model().move(0, 2);
++    EXPECT_FALSE(model().dropApplication(DockModel::kFileManagerId, 2, true));
++    EXPECT_TRUE(model().dropApplication("files", 0, true));
++    EXPECT_EQ(ids(), (std::vector<std::string>{DockModel::kFileManagerId, "files", DockModel::kLaunchpadId}));
++
++    const uint64_t window = open(DockModel::kFileManagerId);
++    EXPECT_TRUE(model().at(0).running);
++    windows.remove(window);
++    EXPECT_FALSE(model().at(0).running);
++    EXPECT_TRUE(model().at(0).windows.empty());
++    EXPECT_EQ(ids()[0], DockModel::kFileManagerId);
++}
++
+ TEST_F(DockTest, ServesOrgCutefishDock)
+ {
+     start("[Dock]\nPinned=files\n");
+diff --git a/tests/shell/shell_components_test.cpp b/tests/shell/shell_components_test.cpp
+index eea57b6..f4e3b87 100644
+--- a/tests/shell/shell_components_test.cpp
++++ b/tests/shell/shell_components_test.cpp
+@@ -1237,10 +1237,6 @@ TEST_F(ShellComponentsTest, ADraggedIconMovesAmongThePinsAndOffTheDockUnpins)
+     input::DragController *drag = seat.drag();
+     const base::PointF files = centreOf(dock, dock->applicationIcon("files"));
+     const base::PointF terminal = centreOf(dock, dock->applicationIcon("terminal"));
+-    beginDrag(1, centreOf(dock, dock->applicationIcon(shell::DockModel::kLaunchpadId)), {files.x(), files.y() - 40});
+-    EXPECT_FALSE(drag->active());
+-    release(5);
+-
+     beginDrag(10, terminal, {terminal.x(), terminal.y() - 30});
+     ASSERT_TRUE(drag->active());
+     EXPECT_EQ(dock->window()->surface(), drag->origin());
