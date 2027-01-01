@@ -36,6 +36,17 @@ State below: 2027-01-01.
 | "Force Quit Applications" window | [compositor #278](https://github.com/cutefishos/cutefish-compositor/issues/278) | `cutefish-compositor/0108` | a pull request if they want it |
 | Menu bar on every screen | [compositor #282](https://github.com/cutefishos/cutefish-compositor/issues/282) | `cutefish-compositor/0001` | wait for the answer: [#266](https://github.com/cutefishos/cutefish-compositor/pull/266) adds bars too |
 
+## Prepared
+
+Branches in our forks, each with a test that fails without the change. No pull request yet: first a test on a
+real computer, then the decision to submit.
+
+| What | Branch | Our patch | Before a pull request |
+|---|---|---|---|
+| The recent servers in "Connect to Server" show their address and can be clicked | [filemanager `fix-recent-servers-width`](https://github.com/kintsugios/filemanager/tree/fix-recent-servers-width) | `filemanager/0114` | click one in the dialog |
+| The open list of a box in a row closes when its items change | [toolkit `fix-row-combo-box-open-list`](https://github.com/kintsugios/cutefish-toolkit/tree/fix-row-combo-box-open-list) | `cutefish-toolkit/0004` | have a list change while it is open |
+| The desktop and the file manager's windows stay when a monitor is plugged in or out | [compositor `fix-desktop-output-while-reconfiguring`](https://github.com/kintsugios/cutefish-compositor/tree/fix-desktop-output-while-reconfiguring) | `cutefish-compositor/0119` | plug a monitor in and out with windows open |
+
 ## Merged
 
 | What | Where | Merged | To do here |
@@ -55,7 +66,9 @@ to this section, with the reason given.
 
 Not submitted yet:
 
-- a window that stays away when EGL reads its first configure (`cutefish-toolkit/0102`): with tests, ready to submit
+- a window that stays away when EGL reads its first configure (`cutefish-toolkit/0102`): with tests, but needs a rebase, as
+  [toolkit #67](https://github.com/cutefishos/cutefish-toolkit/pull/67) changed the same place for another problem
+- an icon that cannot be looked at ends no program (`cutefish-toolkit/0003`): needs a test first
 - resize edges on other desktops (`cutefish-toolkit/0002`): needs a rebase and a test first
 - the search (`cutefish-compositor/0105`): not as it is, as Cutefish doesn't want it [inside the compositor](https://github.com/cutefishos/cutefish-compositor/pull/89)
 
