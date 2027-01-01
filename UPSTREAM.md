@@ -69,6 +69,12 @@ Not submitted yet:
 - a window that stays away when EGL reads its first configure (`cutefish-toolkit/0102`): with tests, but needs a rebase, as
   [toolkit #67](https://github.com/cutefishos/cutefish-toolkit/pull/67) changed the same place for another problem
 - an icon that cannot be looked at ends no program (`cutefish-toolkit/0003`): needs a test first
+- corrections to the RemoteDesktop portal (`xdg-desktop-portal-cutefish/0002`): for the author of
+  [portal #8](https://github.com/cutefishos/xdg-desktop-portal-cutefish/pull/8); `0001` is that pull request, drop it once merged.
+  `cutefish-compositor/0132` is [compositor #225](https://github.com/cutefishos/cutefish-compositor/pull/225), `0133` builds on it
+- a picture at once for a consumer that starts again (`xdg-desktop-portal-cutefish/0003`): same problem as
+  [portal #9](https://github.com/cutefishos/xdg-desktop-portal-cutefish/pull/9), which waits a second
+- a change drawn between two captured frames (`cutefish-compositor/0131`): with a test
 - resize edges on other desktops (`cutefish-toolkit/0002`): needs a rebase and a test first
 - the search (`cutefish-compositor/0105`): not as it is, as Cutefish doesn't want it [inside the compositor](https://github.com/cutefishos/cutefish-compositor/pull/89)
 

@@ -341,6 +341,27 @@ Shortcuts come from `patches/settings/0103`.
 The tests are `accelerator_switching_test`, `accelerator_dispatch_test`,
 `menu_shortcut_test`, `app_menus_test` and `force_quit_test`.
 
+## Applications that see or control the computer
+
+As on macOS, an application asks before it sees the screen or uses the pointer and the
+keyboard. The gate is Cutefish's desktop portal, with its pull request 8 (the RemoteDesktop
+portal) and the compositor's pull request 225, and our corrections on top:
+
+- The dialog names the application by its desktop entry. **Always allow** counts for that
+  application alone; Settings > Privacy lists those applications and takes the permission
+  back. An application that cannot be identified is asked about every time.
+- Characters come out right on every keyboard layout, and the pointer lands where it
+  should at every scale (`patches/xdg-desktop-portal-cutefish/0002`).
+- A consumer that starts again on a still screen gets a picture at once (`0003`), and a
+  change drawn between two frames is shown (`patches/cutefish-compositor/0131`).
+- The stop button in the menu bar ends control and picture.
+
+Tested with RustDesk 1.5.5 from its .deb, without its root service. At scales other than
+100 % its clicks miss: it converts coordinates only for KDE and niri. It asks for the screen
+at each connection. A program running as root, or one that may open `/dev/uinput`, does
+not pass through the portal. `ConnectToEIS` is missing, so programs that need it, such
+as Deskflow, cannot control the computer.
+
 ## Input sources
 
 Several keyboard layouts, chosen and switched as on macOS. The compositor has the

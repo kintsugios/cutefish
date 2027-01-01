@@ -1,0 +1,14 @@
+The portal types characters with xkbcommon
+
+diff --git a/debian/xdg-desktop-portal-cutefish/debian/control b/debian/xdg-desktop-portal-cutefish/debian/control
+index 00d78eb..4ff7a8f 100644
+--- a/debian/xdg-desktop-portal-cutefish/debian/control
++++ b/debian/xdg-desktop-portal-cutefish/debian/control
+@@ -8,6 +8,7 @@ Build-Depends: cmake,
+                pkg-config,
+                libwayland-bin,
+                libwayland-dev,
++               libxkbcommon-dev,
+                wayland-protocols (>= 1.39),
+                libdrm-dev,
+                libgbm-dev,

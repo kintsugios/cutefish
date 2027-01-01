@@ -1,0 +1,140 @@
+From def2d40aaf6dbfdfa607a8342ee083807e5c9c98 Mon Sep 17 00:00:00 2001
+From: Christian Manivong <13945902+chrismanivong@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 23:57:13 +0100
+Subject: [PATCH] fix(screencast): give a consumer that starts again a picture
+ at once
+
+The compositor sends a frame when the screen changes. A consumer that paused
+the stream, or started a second pipeline on it to measure the picture, got
+nothing on a still screen until something moved. RustDesk waits 300 ms, then
+takes the logical size for the pixel size and shows no picture at 200 %.
+
+The capture session is replaced when the stream resumes: the first frame of a
+session is always painted. Same problem as in pull request 9, without its
+second of waiting.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/screencaststream.cpp | 42 ++++++++++++++++++++++++++++++++++++----
+ src/screencaststream.h   |  5 +++++
+ 2 files changed, 43 insertions(+), 4 deletions(-)
+
+diff --git a/src/screencaststream.cpp b/src/screencaststream.cpp
+index 30782d7..bfcc5b9 100644
+--- a/src/screencaststream.cpp
++++ b/src/screencaststream.cpp
+@@ -21,6 +21,7 @@
+ #include <sys/mman.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
++#include <utility>
+ #include <wayland-client-protocol.h>
+ 
+ using namespace cutefish;
+@@ -221,11 +222,18 @@ bool ScreenCastStream::start()
+ {
+     if (!m_wayland->connectToDisplay() || !m_pipewire->connectToDaemon())
+         return false;
+-    m_session = m_target.kind == CaptureTarget::Kind::Window
++    return openSession();
++}
++
++bool ScreenCastStream::openSession()
++{
++    auto session = m_target.kind == CaptureTarget::Kind::Window
+             ? m_wayland->createToplevelSession(m_target.name, m_cursor)
+             : m_wayland->createSession(m_target.name, m_cursor);
+-    if (!m_session)
++    if (!session)
+         return false;
++    m_session = std::move(session);
++    m_delivered = false;
+     m_session->onStopped = [this] {
+         finish();
+     };
+@@ -252,6 +260,9 @@ bool ScreenCastStream::start()
+             m_size = m_session->bufferSize();
+             updateParams();
+         }
++        // A session that replaced another captures once its constraints are known.
++        if (std::exchange(m_awaitingConstraints, false))
++            captureNext();
+     };
+     return true;
+ }
+@@ -407,7 +418,13 @@ void ScreenCastStream::handleStateChanged(int previous, int state, const char *e
+         break;
+     case PW_STREAM_STATE_STREAMING:
+         m_streaming = true;
+-        captureNext();
++        // A session's later frames wait for the screen to change, and a still
++        // screen would leave a consumer that starts again without a picture.
++        // The first frame of a new session is painted at once.
++        if (m_delivered)
++            replaceSession();
++        else
++            captureNext();
+         break;
+     default:
+         break;
+@@ -637,9 +654,25 @@ void ScreenCastStream::removeBuffer(pw_buffer *buffer)
+         buffer->buffer->datas[plane].fd = -1;
+ }
+ 
++void ScreenCastStream::replaceSession()
++{
++    if (m_current)
++        returnCurrent();
++    if (!openSession()) {
++        captureNext();
++        return;
++    }
++    m_awaitingConstraints = true;
++    // Damage counts from the session's previous frame, and this one has none.
++    for (Buffer *buffer : m_buffers) {
++        buffer->filled = false;
++        buffer->missed = base::Rect();
++    }
++}
++
+ void ScreenCastStream::captureNext()
+ {
+-    if (m_finished || !m_streaming || m_current || m_throttle.isActive() || !m_session
++    if (m_finished || !m_streaming || m_awaitingConstraints || m_current || m_throttle.isActive() || !m_session
+         || m_session->capturing())
+         return;
+     m_current = pw_stream_dequeue_buffer(m_stream);
+@@ -683,6 +716,7 @@ void ScreenCastStream::frameReady(uint64_t presentationNs, uint32_t transform,
+     if (!m_current)
+         return;
+     m_failures = 0;
++    m_delivered = true;
+     spa_buffer *buffer = m_current->buffer;
+     if (auto *header = static_cast<spa_meta_header *>(
+                 spa_buffer_find_meta_data(buffer, SPA_META_Header, sizeof(spa_meta_header)))) {
+diff --git a/src/screencaststream.h b/src/screencaststream.h
+index 664d502..fcd9057 100644
+--- a/src/screencaststream.h
++++ b/src/screencaststream.h
+@@ -79,6 +79,8 @@ private:
+     void frameReady(uint64_t presentationNs, uint32_t transform, const std::vector<cutefish::base::Rect> &damage);
+     void frameFailed(uint32_t reason);
+     void returnCurrent();
++    bool openSession();
++    void replaceSession();
+     void destroyStream();
+     void finish();
+ 
+@@ -103,6 +105,9 @@ private:
+     std::vector<Buffer *> m_buffers;
+     cutefish::base::ElapsedTimer m_lastCapture;
+     cutefish::base::Timer m_throttle;
++    // Whether the session painted a frame, after which it waits for changes.
++    bool m_delivered = false;
++    bool m_awaitingConstraints = false;
+     // DMA-BUF negotiation: the device the compositor named, and what the
+     // consumer settled on. A failed allocation withdraws the offer.
+     int m_gbmFd = -1;
+-- 
+2.43.0
+

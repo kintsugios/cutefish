@@ -1,0 +1,36 @@
+From a44b96ab84f0206395fd7f03464e0a0a15f58901 Mon Sep 17 00:00:00 2001
+From: rschaskos <41809912+rschaskos@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 14:31:27 -0300
+Subject: [PATCH 2/3] fix(computer-control): trust the portal backend for
+ computer control
+
+The portal backend is already trusted for screen capture. The RemoteDesktop
+portal (xdg-desktop-portal-cutefish) needs the computer control global too, to
+turn a remote desktop client's input into controls of the seat. Without this
+the portal has to be listed with --computer-control-client by hand.
+
+The user is still asked for every control, as before. The portal names the
+application that asked in the consent dialog.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ src/core/compositor_shell.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/core/compositor_shell.cpp b/src/core/compositor_shell.cpp
+index 29b3a4d..7243a27 100644
+--- a/src/core/compositor_shell.cpp
++++ b/src/core/compositor_shell.cpp
+@@ -994,7 +994,8 @@ bool CompositorShell::initWayland()
+             std::vector<std::string> {"/usr/bin/cutefish-services",
+                                       "/usr/bin/cutefish-polkit-agent"},
+             !m_options.noDrm,
+-            withExecutables({"/usr/bin/cutefish-computer-use"}, m_options.computerControlClients),
++            withExecutables({"/usr/bin/cutefish-computer-use", CUTEFISH_PORTAL_BACKEND},
++                            m_options.computerControlClients),
+             withExecutables({"/usr/bin/reef"}, m_options.windowPlacementClients));
+ 
+     wayland::ProtocolGlobals::Dependencies dependencies;
+-- 
+2.43.0
+

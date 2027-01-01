@@ -1,0 +1,1239 @@
+From 6018e0667b986976cb2bf8fee5835350201eb5f1 Mon Sep 17 00:00:00 2001
+From: Christian Manivong <13945902+chrismanivong@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 23:26:44 +0100
+Subject: [PATCH 2/2] fix(remote-desktop): name the application, type its
+ characters, leave the pointer alone
+
+- Relative motion no longer nudges the pointer to find out where it is; the
+  compositor is asked, and what follows waits for the answer.
+- Characters are typed as text, so they come out right on every layout.
+  Shortcuts and keys without a character stay key presses.
+- Absolute motion is in the logical coordinates of the stream, looked up
+  each time, so scaled and rearranged monitors are hit correctly.
+- The dialog shows the name from the desktop entry, and the compositor
+  gets the application ID to remember. An application without an ID stays
+  unnamed instead of being given the name of a process.
+- A session that controls the pointer offers monitors only when monitors
+  were asked for.
+- The proxy is freed when the compositor goes away.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CMakeLists.txt                             |   3 +-
+ README.md                                  |   4 +-
+ protocols/cutefish-computer-control-v1.xml |  18 +-
+ src/computercontrol.cpp                    | 234 +++++++++++++++------
+ src/computercontrol.h                      |  39 ++--
+ src/remotedesktopportal.cpp                |  96 +++------
+ src/remotedesktopportal.h                  |   9 +-
+ src/screencastportal.cpp                   |  31 ++-
+ src/screencastportal.h                     |  17 +-
+ tests/remotedesktop_test.cpp               | 203 ++++++++++++++++--
+ 10 files changed, 451 insertions(+), 203 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index bcae09d..9edd5c3 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -11,6 +11,7 @@ find_package(PkgConfig REQUIRED)
+ pkg_check_modules(Systemd REQUIRED IMPORTED_TARGET libsystemd)
+ pkg_check_modules(PipeWire REQUIRED IMPORTED_TARGET libpipewire-0.3)
+ pkg_check_modules(WaylandClient REQUIRED IMPORTED_TARGET wayland-client)
++pkg_check_modules(XkbCommon REQUIRED IMPORTED_TARGET xkbcommon)
+ pkg_check_modules(Gbm REQUIRED IMPORTED_TARGET gbm)
+ pkg_check_modules(Libdrm REQUIRED IMPORTED_TARGET libdrm)
+ pkg_check_modules(WaylandProtocols REQUIRED wayland-protocols>=1.39)
+@@ -82,7 +83,7 @@ portal_wayland_protocol(portal-core linux-dmabuf-v1 stable/linux-dmabuf)
+ portal_local_wayland_protocol(portal-core cutefish-computer-control-v1)
+ target_include_directories(portal-core PRIVATE ${PROTOCOL_DIR})
+ target_include_directories(portal-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+-target_link_libraries(portal-core PUBLIC Cutefish::ToolkitBase PkgConfig::Systemd
++target_link_libraries(portal-core PUBLIC Cutefish::ToolkitBase PkgConfig::Systemd PkgConfig::XkbCommon
+     PRIVATE PkgConfig::PipeWire PkgConfig::WaylandClient PkgConfig::Gbm PkgConfig::Libdrm)
+ 
+ add_executable(xdg-desktop-portal-cutefish src/main.cpp)
+diff --git a/README.md b/README.md
+index 74f8abe..c766687 100644
+--- a/README.md
++++ b/README.md
+@@ -1,7 +1,7 @@
+ # xdg-desktop-portal-cutefish
+ 
+ The `xdg-desktop-portal` backend for Cutefish: Settings, FileChooser,
+-AppChooser, Inhibit and ScreenCast.
++AppChooser, Inhibit, ScreenCast and RemoteDesktop.
+ 
+ ## Dependencies
+ 
+@@ -11,7 +11,7 @@ first.
+ 
+ ```sh
+ sudo apt install cmake ninja-build pkg-config libsystemd-dev libpipewire-0.3-dev \
+-    libwayland-dev wayland-protocols libgbm-dev libdrm-dev
++    libwayland-dev wayland-protocols libgbm-dev libdrm-dev libxkbcommon-dev
+ ```
+ 
+ At runtime it needs `xdg-desktop-portal`, `xdg-desktop-portal-gtk`, PipeWire,
+diff --git a/protocols/cutefish-computer-control-v1.xml b/protocols/cutefish-computer-control-v1.xml
+index 64eaa70..d089e60 100644
+--- a/protocols/cutefish-computer-control-v1.xml
++++ b/protocols/cutefish-computer-control-v1.xml
+@@ -15,7 +15,7 @@
+     the control for a short while.
+   </description>
+ 
+-  <interface name="cutefish_computer_control_manager_v1" version="1">
++  <interface name="cutefish_computer_control_manager_v1" version="2">
+     <description summary="asks for control of the seat">
+       A factory for cutefish_computer_control_v1 objects.
+     </description>
+@@ -39,9 +39,23 @@
+       <arg name="agent_name" type="string"
+            summary="the agent application's name, shown to the user"/>
+     </request>
++
++    <request name="request_control_for_app" since="2">
++      <description summary="ask the user for control on behalf of an application">
++        As request_control, for a client that passes on the input of other
++        applications, such as the desktop portal. The user is asked about the
++        application app_id names, and allowing it from then on holds for that
++        application alone. An empty app_id is an application the client cannot
++        tell apart from others, which the user is asked about every time.
++      </description>
++      <arg name="id" type="new_id" interface="cutefish_computer_control_v1"/>
++      <arg name="app_name" type="string"
++           summary="the application's name, shown to the user; empty when unknown"/>
++      <arg name="app_id" type="string" summary="the application's ID, possibly empty"/>
++    </request>
+   </interface>
+ 
+-  <interface name="cutefish_computer_control_v1" version="1">
++  <interface name="cutefish_computer_control_v1" version="2">
+     <description summary="one control of the seat">
+       A control starts pending, becomes granted when the user allows it, and
+       ends with revoked. A revoked control rejects every input request; asking
+diff --git a/src/computercontrol.cpp b/src/computercontrol.cpp
+index 4808152..d157a80 100644
+--- a/src/computercontrol.cpp
++++ b/src/computercontrol.cpp
+@@ -7,27 +7,80 @@
+ #include "base/event_loop.h"
+ #include "base/logging.h"
+ 
++#include <algorithm>
+ #include <cerrno>
+-#include <cstdlib>
+ #include <cstring>
++#include <iterator>
+ #include <string>
+ #include <utility>
+ #include <vector>
+ 
++#include <linux/input-event-codes.h>
+ #include <sys/epoll.h>
+ #include <wayland-client.h>
++#include <xkbcommon/xkbcommon.h>
+ 
+ #include <cutefish-computer-control-v1-client-protocol.h>
+ 
+ using namespace cutefish;
+ 
++namespace {
++
++uint32_t stateOf(bool pressed)
++{
++    return pressed ? CUTEFISH_COMPUTER_CONTROL_V1_STATE_PRESSED : CUTEFISH_COMPUTER_CONTROL_V1_STATE_RELEASED;
++}
++
++// Shift and AltGr choose which of its characters a key types; every other
++// modifier makes a shortcut of it.
++bool isLevelModifier(uint32_t key)
++{
++    return key == KEY_LEFTSHIFT || key == KEY_RIGHTSHIFT || key == KEY_RIGHTALT;
++}
++
++bool isModifier(uint32_t key)
++{
++    return isLevelModifier(key) || key == KEY_LEFTCTRL || key == KEY_RIGHTCTRL || key == KEY_LEFTALT
++            || key == KEY_LEFTMETA || key == KEY_RIGHTMETA;
++}
++
++uint32_t modifierKey(uint32_t keysym)
++{
++    switch (keysym) {
++    case XKB_KEY_Shift_L: return KEY_LEFTSHIFT;
++    case XKB_KEY_Shift_R: return KEY_RIGHTSHIFT;
++    case XKB_KEY_Control_L: return KEY_LEFTCTRL;
++    case XKB_KEY_Control_R: return KEY_RIGHTCTRL;
++    case XKB_KEY_Alt_L: return KEY_LEFTALT;
++    case XKB_KEY_Alt_R:
++    case XKB_KEY_ISO_Level3_Shift: return KEY_RIGHTALT;
++    case XKB_KEY_Meta_L:
++    case XKB_KEY_Super_L: return KEY_LEFTMETA;
++    case XKB_KEY_Meta_R:
++    case XKB_KEY_Super_R: return KEY_RIGHTMETA;
++    default: return 0;
++    }
++}
++
++// Empty for a keysym that types no character, such as Return or F1.
++std::string characterOf(uint32_t keysym)
++{
++    const uint32_t character = xkb_keysym_to_utf32(keysym);
++    char text[8] = {};
++    if (character < 0x20 || (character >= 0x7f && character < 0xa0)
++        || (keysym >= XKB_KEY_KP_Space && keysym <= XKB_KEY_KP_9)
++        || xkb_keysym_to_utf8(keysym, text, sizeof(text)) <= 1)
++        return {};
++    return text;
++}
++
++} // namespace
++
+ struct RemoteControlEvents {
+     static void granted(void *data, cutefish_computer_control_v1 *)
+     {
+         auto *control = static_cast<RemoteControl *>(data);
+         control->m_granted = true;
+-        // Where the pointer starts, for the relative motion that follows.
+-        cutefish_computer_control_v1_get_pointer(control->m_control);
+         if (control->onGranted)
+             control->onGranted();
+     }
+@@ -36,6 +89,7 @@ struct RemoteControlEvents {
+     {
+         auto *control = static_cast<RemoteControl *>(data);
+         control->m_granted = false;
++        control->m_waiting.clear();
+         if (std::exchange(control->m_revoked, true))
+             return;
+         if (control->onRevoked)
+@@ -55,8 +109,7 @@ struct RemoteControlEvents {
+ 
+     static void pointer(void *data, cutefish_computer_control_v1 *, wl_fixed_t x, wl_fixed_t y)
+     {
+-        static_cast<RemoteControl *>(data)->m_pointer =
+-                base::PointF(wl_fixed_to_double(x), wl_fixed_to_double(y));
++        static_cast<RemoteControl *>(data)->runWaiting(base::PointF(wl_fixed_to_double(x), wl_fixed_to_double(y)));
+     }
+ };
+ 
+@@ -89,111 +142,151 @@ RemoteControl::~RemoteControl()
+ 
+ void RemoteControl::lose()
+ {
++    // There is nobody left to send a destroy request to.
++    wl_proxy_destroy(reinterpret_cast<wl_proxy *>(m_control));
+     m_control = nullptr;
+     m_owner = nullptr;
+     m_granted = false;
++    m_waiting.clear();
+     if (!std::exchange(m_revoked, true) && onRevoked)
+         onRevoked(Unavailable);
+ }
+ 
+ void RemoteControl::motion(const base::PointF &position)
+ {
+-    if (!m_granted)
+-        return;
+-    m_pointer = position;
+-    cutefish_computer_control_v1_motion(m_control, wl_fixed_from_double(position.x()),
+-                                        wl_fixed_from_double(position.y()));
+-    m_owner->flush();
++    inOrder([this, position] {
++        cutefish_computer_control_v1_motion(m_control, wl_fixed_from_double(position.x()),
++                                            wl_fixed_from_double(position.y()));
++    });
+ }
+ 
+-// CUTEFISH_PORTAL_NUDGE=0 turns the pointer nudge off (to measure the repaint
+-// delay without it).
+-static bool nudgeEnabled()
++void RemoteControl::moveBy(double dx, double dy)
+ {
+-    static const bool enabled = [] {
+-        const char *value = std::getenv("CUTEFISH_PORTAL_NUDGE");
+-        return !value || std::string(value) != "0";
+-    }();
+-    return enabled;
++    if (!m_granted)
++        return;
++    if (!m_waiting.empty() && !m_waiting.back().request) {
++        base::PointF &delta = m_waiting.back().delta;
++        delta = base::PointF(delta.x() + dx, delta.y() + dy);
++        return;
++    }
++    m_waiting.push_back({base::PointF(dx, dy), {}});
++    if (m_waiting.size() == 1) {
++        cutefish_computer_control_v1_get_pointer(m_control);
++        m_owner->flush();
++    }
+ }
+ 
+-void RemoteControl::nudge()
++void RemoteControl::inOrder(std::function<void()> request)
+ {
+-    if (!nudgeEnabled() || !m_granted || m_nudging)
++    if (!m_granted)
+         return;
+-    m_nudging = true;
+-    m_nudgeStep = 0;
+-    static const std::chrono::milliseconds delays[] = {std::chrono::milliseconds(50), std::chrono::milliseconds(90),
+-                                                       std::chrono::milliseconds(160), std::chrono::milliseconds(200)};
+-    m_nudgeTimer.setSingleShot(true);
+-    m_nudgeTimer.onTimeout = [this] {
+-        if (!m_granted) {
+-            m_nudging = false;
+-            return;
+-        }
+-        const int step = m_nudgeStep++;
+-        if (step < 3) {
+-            const base::PointF home = m_pointer;
+-            motion(base::PointF(home.x() + 1, home.y()));
+-            motion(home);
+-            m_nudgeTimer.start(delays[step + 1]);
+-        } else {
+-            m_nudging = false;
+-        }
+-    };
+-    m_nudgeTimer.start(delays[0]);
++    if (!m_waiting.empty()) {
++        m_waiting.push_back({{}, std::move(request)});
++        return;
++    }
++    request();
++    m_owner->flush();
+ }
+ 
+-void RemoteControl::moveBy(double dx, double dy)
++// The pointer is at `position`: moves it on from there, then what came after.
++void RemoteControl::runWaiting(const base::PointF &position)
+ {
+-    motion(base::PointF(m_pointer.x() + dx, m_pointer.y() + dy));
++    if (!m_granted || m_waiting.empty())
++        return;
++    const base::PointF delta = m_waiting.front().delta;
++    m_waiting.pop_front();
++    cutefish_computer_control_v1_motion(m_control, wl_fixed_from_double(position.x() + delta.x()),
++                                        wl_fixed_from_double(position.y() + delta.y()));
++    while (!m_waiting.empty() && m_waiting.front().request) {
++        const auto request = std::move(m_waiting.front().request);
++        m_waiting.pop_front();
++        request();
++    }
++    if (!m_waiting.empty())
++        cutefish_computer_control_v1_get_pointer(m_control);
++    m_owner->flush();
+ }
+ 
+ void RemoteControl::button(uint32_t button, bool pressed)
+ {
+-    if (!m_granted)
+-        return;
+-    cutefish_computer_control_v1_button(m_control, button,
+-                                        pressed ? CUTEFISH_COMPUTER_CONTROL_V1_STATE_PRESSED
+-                                                : CUTEFISH_COMPUTER_CONTROL_V1_STATE_RELEASED);
+-    m_owner->flush();
++    inOrder([this, button, pressed] {
++        cutefish_computer_control_v1_button(m_control, button, stateOf(pressed));
++    });
+ }
+ 
+ void RemoteControl::axis(int horizontal, int vertical)
+ {
+-    if (!m_granted)
+-        return;
+-    cutefish_computer_control_v1_axis(m_control, horizontal, vertical);
+-    m_owner->flush();
++    inOrder([this, horizontal, vertical] {
++        cutefish_computer_control_v1_axis(m_control, horizontal, vertical);
++    });
+ }
+ 
+ void RemoteControl::key(uint32_t key, bool pressed)
+ {
+-    if (!m_granted)
+-        return;
+-    cutefish_computer_control_v1_key(m_control, key,
+-                                     pressed ? CUTEFISH_COMPUTER_CONTROL_V1_STATE_PRESSED
+-                                             : CUTEFISH_COMPUTER_CONTROL_V1_STATE_RELEASED);
+-    m_owner->flush();
++    inOrder([this, key, pressed] { sendKey(key, pressed); });
+ }
+ 
+ void RemoteControl::keysym(uint32_t keysym, bool pressed)
+ {
+-    if (!m_granted)
++    inOrder([this, keysym, pressed] { sendKeysym(keysym, pressed); });
++}
++
++void RemoteControl::sendKey(uint32_t key, bool pressed)
++{
++    if (isModifier(key)) {
++        if (pressed)
++            m_modifiers.insert(key);
++        else
++            m_modifiers.erase(key);
++    }
++    cutefish_computer_control_v1_key(m_control, key, stateOf(pressed));
++}
++
++void RemoteControl::sendKeysym(uint32_t keysym, bool pressed)
++{
++    // A modifier is the key at its usual place, and then known to be held.
++    if (const uint32_t key = modifierKey(keysym)) {
++        sendKey(key, pressed);
+         return;
+-    cutefish_computer_control_v1_keysym(m_control, keysym,
+-                                        pressed ? CUTEFISH_COMPUTER_CONTROL_V1_STATE_PRESSED
+-                                                : CUTEFISH_COMPUTER_CONTROL_V1_STATE_RELEASED);
+-    m_owner->flush();
++    }
++    if (!pressed) {
++        // A typed character was pressed and released at once.
++        if (m_keysyms.erase(keysym))
++            cutefish_computer_control_v1_keysym(m_control, keysym, stateOf(false));
++        return;
++    }
++    const bool shortcut = std::any_of(m_modifiers.begin(), m_modifiers.end(),
++                                      [](uint32_t key) { return !isLevelModifier(key); });
++    const std::string text = shortcut ? std::string() : characterOf(keysym);
++    if (!text.empty()) {
++        typeCharacter(text);
++        return;
++    }
++    m_keysyms.insert(keysym);
++    cutefish_computer_control_v1_keysym(m_control, keysym, stateOf(true));
++}
++
++// The client's keyboard may need Shift where the user's does not, as for "@"
++// on a US and a German one, so the level keys it holds are let go meanwhile.
++void RemoteControl::typeCharacter(const std::string &text)
++{
++    std::vector<uint32_t> held;
++    std::copy_if(m_modifiers.begin(), m_modifiers.end(), std::back_inserter(held), isLevelModifier);
++    for (const uint32_t key : held)
++        cutefish_computer_control_v1_key(m_control, key, stateOf(false));
++    cutefish_computer_control_v1_type_text(m_control, text.c_str());
++    for (const uint32_t key : held)
++        cutefish_computer_control_v1_key(m_control, key, stateOf(true));
+ }
+ 
+ struct ComputerControlEvents {
+-    static void global(void *data, wl_registry *registry, uint32_t name, const char *interface, uint32_t)
++    static void global(void *data, wl_registry *registry, uint32_t name, const char *interface,
++                       uint32_t version)
+     {
+         auto *self = static_cast<ComputerControl *>(data);
+         if (!strcmp(interface, cutefish_computer_control_manager_v1_interface.name) && !self->m_manager) {
+             self->m_manager = static_cast<cutefish_computer_control_manager_v1 *>(wl_registry_bind(
+-                    registry, name, &cutefish_computer_control_manager_v1_interface, 1));
++                    registry, name, &cutefish_computer_control_manager_v1_interface, std::min(version, 2u)));
+         }
+     }
+ 
+@@ -244,12 +337,15 @@ bool ComputerControl::available()
+     return true;
+ }
+ 
+-std::unique_ptr<RemoteControl> ComputerControl::request(const std::string &agentName)
++std::unique_ptr<RemoteControl> ComputerControl::request(const std::string &appName, const std::string &appId)
+ {
+     if (!available())
+         return nullptr;
++    // A compositor that cannot tell the applications apart asks every time.
+     cutefish_computer_control_v1 *control =
+-            cutefish_computer_control_manager_v1_request_control(m_manager, agentName.c_str());
++            wl_proxy_get_version(reinterpret_cast<wl_proxy *>(m_manager)) >= 2
++            ? cutefish_computer_control_manager_v1_request_control_for_app(m_manager, appName.c_str(), appId.c_str())
++            : cutefish_computer_control_manager_v1_request_control(m_manager, appName.c_str());
+     if (!control)
+         return nullptr;
+     std::unique_ptr<RemoteControl> remote(new RemoteControl(this, control));
+diff --git a/src/computercontrol.h b/src/computercontrol.h
+index a89d1f0..6c3a5ea 100644
+--- a/src/computercontrol.h
++++ b/src/computercontrol.h
+@@ -5,9 +5,9 @@
+ 
+ #include "base/geometry.h"
+ #include "base/signal.h"
+-#include "base/timer.h"
+ 
+ #include <cstdint>
++#include <deque>
+ #include <functional>
+ #include <memory>
+ #include <set>
+@@ -44,20 +44,18 @@ public:
+     };
+ 
+     bool granted() const { return m_granted; }
+-    // Where the pointer is, as far as this control knows.
+-    cutefish::base::PointF pointer() const { return m_pointer; }
+-
+     void motion(const cutefish::base::PointF &position);
++    // From where the pointer is, which the user may have moved meanwhile. What
++    // follows a relative motion waits for it, so everything keeps its order.
+     void moveBy(double dx, double dy);
+     void button(uint32_t button, bool pressed);
+     // Whole wheel clicks; positive scrolls down and to the right.
+     void axis(int horizontal, int vertical);
+     void key(uint32_t key, bool pressed);
++    // A character is typed as such on the press, with the Shift or AltGr level
++    // it needs on the user's layout. Together with Ctrl, Alt or Meta, or for a
++    // key that types none, it is the key itself.
+     void keysym(uint32_t keysym, bool pressed);
+-    // The compositor hands a window's repaint to the capture only with the next
+-    // periodic frame or when the pointer moves, so after input the pointer is
+-    // wiggled a pixel and back to make the result show up at once.
+-    void nudge();
+ 
+     std::function<void()> onGranted;
+     // After this the control is inert; destroy it.
+@@ -70,15 +68,27 @@ private:
+     RemoteControl(ComputerControl *owner, cutefish_computer_control_v1 *control);
+     // The connection is gone: the proxy is released, the control revoked.
+     void lose();
++    // Runs at once, or after the relative motions before it.
++    void inOrder(std::function<void()> request);
++    void runWaiting(const cutefish::base::PointF &position);
++    void sendKey(uint32_t key, bool pressed);
++    void sendKeysym(uint32_t keysym, bool pressed);
++    void typeCharacter(const std::string &text);
+ 
+     ComputerControl *m_owner;
+     cutefish_computer_control_v1 *m_control;
+     bool m_granted = false;
+     bool m_revoked = false;
+-    cutefish::base::PointF m_pointer;
+-    cutefish::base::Timer m_nudgeTimer;
+-    int m_nudgeStep = 0;
+-    bool m_nudging = false;
++    // Requests behind a relative motion; an entry without a request is such a
++    // motion, and the first one has asked where the pointer is.
++    struct Waiting {
++        cutefish::base::PointF delta;
++        std::function<void()> request;
++    };
++    std::deque<Waiting> m_waiting;
++    // What the client holds: modifier keys by code, and the keysyms sent as keys.
++    std::set<uint32_t> m_modifiers;
++    std::set<uint32_t> m_keysyms;
+ };
+ 
+ // The Cutefish compositor's computer-control global, which it shows only to
+@@ -96,8 +106,9 @@ public:
+     // False when the compositor does not offer the global to this executable.
+     bool available();
+ 
+-    // Asks the user; `agentName` is what the compositor shows. Null when not available().
+-    std::unique_ptr<RemoteControl> request(const std::string &agentName);
++    // Asks the user about the application; both are empty for one without an ID.
++    // Null when not available().
++    std::unique_ptr<RemoteControl> request(const std::string &appName, const std::string &appId);
+ 
+ private:
+     friend class RemoteControl;
+diff --git a/src/remotedesktopportal.cpp b/src/remotedesktopportal.cpp
+index 08ca3a3..bdc5333 100644
+--- a/src/remotedesktopportal.cpp
++++ b/src/remotedesktopportal.cpp
+@@ -4,19 +4,17 @@
+ #include "remotedesktopportal.h"
+ #include "computercontrol.h"
+ 
+-#include <algorithm>
+-#include <cstdlib>
+-#include <vector>
+ #include "options.h"
+ #include "requestobject.h"
+ #include "screencastportal.h"
+ 
++#include "base/desktop_entry.h"
+ #include "base/file.h"
+-#include "base/timer.h"
+ #include "base/logging.h"
+ 
+ #include <cmath>
+ #include <optional>
++#include <utility>
+ 
+ using namespace cutefish;
+ using base::dbus::MethodCall;
+@@ -42,28 +40,43 @@ int takeClicks(double &pending)
+     return int(clicks);
+ }
+ 
++// The name the user knows the application by. The caller is always the
++// frontend, so one without an ID stays unnamed.
++std::string applicationName(const std::string &appId, const std::vector<std::string> &directories)
++{
++    if (appId.empty())
++        return {};
++    for (const std::string &directory : directories) {
++        const std::string path = directory + '/' + appId + ".desktop";
++        const auto contents = base::file::read(path);
++        if (!contents)
++            continue;
++        const auto entry = base::DesktopEntry::parse(appId, path, *contents);
++        return entry && !entry->name.empty() ? entry->name : appId;
++    }
++    return appId;
++}
++
+ } // namespace
+ 
+ struct RemoteDesktopPortal::Session {
+     std::string path;
+     std::string sender;
+     std::string appId;
+-    // What the compositor shows when it asks the user.
+-    std::string agentName;
+     uint32_t devices = deviceKeyboard | devicePointer;
+     bool answered = false;
+     std::unique_ptr<RemoteControl> control;
+-    std::map<uint32_t, StreamGeometry> geometries;
+     double pendingHorizontal = 0;
+     double pendingVertical = 0;
+-    cutefish::base::dbus::PendingCall nameLookup;
+ };
+ 
+-RemoteDesktopPortal::RemoteDesktopPortal(base::dbus::Connection *bus, ScreenCastPortal *screenCast)
++RemoteDesktopPortal::RemoteDesktopPortal(base::dbus::Connection *bus, ScreenCastPortal *screenCast,
++                                         std::vector<std::string> applications)
+     : m_bus(bus)
+     , m_object(bus, "/org/freedesktop/portal/desktop", "org.freedesktop.impl.portal.RemoteDesktop")
+     , m_screenCast(screenCast)
+     , m_control(std::make_unique<ComputerControl>())
++    , m_applications(std::move(applications))
+ {
+     m_object.addProperty("version", [this] { return version(); });
+     m_object.addProperty("AvailableDeviceTypes", [this] { return availableDeviceTypes(); });
+@@ -97,21 +110,11 @@ RemoteDesktopPortal::RemoteDesktopPortal(base::dbus::Connection *bus, ScreenCast
+                 double y = 0;
+                 call.read(handle, options, stream, x, y);
+                 Session *found = session(call, handle.path);
++                // In the stream's logical coordinates, as the portal defines them.
++                // Asked every time: the displays can be rearranged meanwhile.
+                 if (found && (found->devices & devicePointer)) {
+-                    auto known = found->geometries.find(stream);
+-                    if (known == found->geometries.end()) {
+-                        if (const auto geometry = m_screenCast->streamGeometry(handle.path, stream))
+-                            known = found->geometries.emplace(stream, *geometry).first;
+-                    }
+-                    if (known != found->geometries.end()) {
+-                        // The stream's pixels onto the logical rectangle it shows.
+-                        const StreamGeometry &geometry = known->second;
+-                        const double scaleX = geometry.pixelWidth > 0 ? geometry.size.width() / geometry.pixelWidth : 1;
+-                        const double scaleY =
+-                                geometry.pixelHeight > 0 ? geometry.size.height() / geometry.pixelHeight : 1;
+-                        found->control->motion(base::PointF(geometry.position.x() + x * scaleX,
+-                                                            geometry.position.y() + y * scaleY));
+-                    }
++                    if (const auto origin = m_screenCast->streamPosition(handle.path, stream))
++                        found->control->motion(base::PointF(origin->x() + x, origin->y() + y));
+                 }
+                 call.reply();
+             },
+@@ -125,11 +128,7 @@ RemoteDesktopPortal::RemoteDesktopPortal(base::dbus::Connection *bus, ScreenCast
+                            call.read(handle, options, button, state);
+                            Session *found = session(call, handle.path);
+                            if (found && (found->devices & devicePointer) && button > 0)
+-                               {
+-                                found->control->button(uint32_t(button), state != 0);
+-                                if (state == 0)
+-                                    found->control->nudge();
+-                            }
++                               found->control->button(uint32_t(button), state != 0);
+                            call.reply();
+                        },
+                        {{"sessionHandle", "options", "button", "state"}, {}});
+@@ -147,10 +146,7 @@ RemoteDesktopPortal::RemoteDesktopPortal(base::dbus::Connection *bus, ScreenCast
+                                const int horizontal = takeClicks(found->pendingHorizontal);
+                                const int vertical = takeClicks(found->pendingVertical);
+                                if (horizontal || vertical)
+-                                   {
+                                    found->control->axis(horizontal, vertical);
+-                                   found->control->nudge();
+-                               }
+                            }
+                            call.reply();
+                        },
+@@ -168,7 +164,6 @@ RemoteDesktopPortal::RemoteDesktopPortal(base::dbus::Connection *bus, ScreenCast
+                                    found->control->axis(0, steps);
+                                else
+                                    found->control->axis(steps, 0);
+-                               found->control->nudge();
+                            }
+                            call.reply();
+                        },
+@@ -181,11 +176,8 @@ RemoteDesktopPortal::RemoteDesktopPortal(base::dbus::Connection *bus, ScreenCast
+                            uint32_t state = 0;
+                            call.read(handle, options, keycode, state);
+                            Session *found = session(call, handle.path);
+-                           if (found && (found->devices & deviceKeyboard) && keycode > 0) {
++                           if (found && (found->devices & deviceKeyboard) && keycode > 0)
+                                found->control->key(uint32_t(keycode), state != 0);
+-                               if (state == 0)
+-                                   found->control->nudge();
+-                           }
+                            call.reply();
+                        },
+                        {{"sessionHandle", "options", "keycode", "state"}, {}});
+@@ -198,11 +190,7 @@ RemoteDesktopPortal::RemoteDesktopPortal(base::dbus::Connection *bus, ScreenCast
+                            call.read(handle, options, keysym, state);
+                            Session *found = session(call, handle.path);
+                            if (found && (found->devices & deviceKeyboard) && keysym > 0)
+-                               {
+-                                found->control->keysym(uint32_t(keysym), state != 0);
+-                                if (state == 0)
+-                                    found->control->nudge();
+-                            }
++                               found->control->keysym(uint32_t(keysym), state != 0);
+                            call.reply();
+                        },
+                        {{"sessionHandle", "options", "keysym", "state"}, {}});
+@@ -243,7 +231,6 @@ void RemoteDesktopPortal::createSession(MethodCall &call)
+     state->path = path;
+     state->sender = sender;
+     state->appId = appId;
+-    state->agentName = appId.empty() ? std::string("Remote desktop") : appId;
+ 
+     RemoteSessionHooks hooks;
+     hooks.beforeReply = [this, path](std::function<void(uint32_t, const VariantMap &)> proceed) {
+@@ -259,28 +246,6 @@ void RemoteDesktopPortal::createSession(MethodCall &call)
+     }
+     m_sessions.emplace(path, std::move(state));
+ 
+-    // A client without an application ID is named by its process, which is
+-    // what the user knows it by.
+-    if (appId.empty()) {
+-        base::dbus::Message pidCall = m_bus->newMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
+-                                                           "org.freedesktop.DBus", "GetConnectionUnixProcessID");
+-        pidCall.append(sender);
+-        m_sessions[path]->nameLookup = m_bus->callAsync(pidCall, [this, path, alive = m_alive](const base::dbus::Reply &reply) {
+-            if (!*alive)
+-                return;
+-            const std::optional<uint32_t> pid = reply.isError() ? std::nullopt : reply.value<uint32_t>();
+-            const auto it = m_sessions.find(path);
+-            if (!pid || it == m_sessions.end())
+-                return;
+-            if (const auto name = base::file::read("/proc/" + std::to_string(*pid) + "/comm")) {
+-                std::string comm = *name;
+-                while (!comm.empty() && (comm.back() == '\n' || comm.back() == ' '))
+-                    comm.pop_back();
+-                if (!comm.empty())
+-                    it->second->agentName = comm;
+-            }
+-        });
+-    }
+     call.reply(uint32_t(0), VariantMap{{"session_id", Variant(path.substr(path.rfind('/') + 1))}});
+ }
+ 
+@@ -301,6 +266,7 @@ void RemoteDesktopPortal::selectDevices(MethodCall &call)
+     // No type asks for everything there is.
+     const uint32_t types = optionUInt(options, "types", availableDeviceTypes());
+     it->second->devices = types & availableDeviceTypes();
++    m_screenCast->setRemotePointer(sessionHandle.path, it->second->devices & devicePointer);
+     call.reply(uint32_t(0), VariantMap());
+ }
+ 
+@@ -322,7 +288,7 @@ void RemoteDesktopPortal::askForControl(const std::string &path,
+         proceed(0, VariantMap{{"devices", Variant(uint32_t(0))}});
+         return;
+     }
+-    found->control = m_control->request(found->agentName);
++    found->control = m_control->request(applicationName(found->appId, m_applications), found->appId);
+     if (!found->control) {
+         CF_WARNING(base::LogCategory::defaultCategory()) << "Remote desktop input is unavailable";
+         proceed(2, {});
+diff --git a/src/remotedesktopportal.h b/src/remotedesktopportal.h
+index 0c4a1c0..fb08fa4 100644
+--- a/src/remotedesktopportal.h
++++ b/src/remotedesktopportal.h
+@@ -3,25 +3,27 @@
+ 
+ #pragma once
+ 
++#include "base/application_registry.h"
+ #include "base/dbus.h"
+ 
+ #include <map>
+ #include <memory>
+ #include <string>
++#include <vector>
+ 
+ class ComputerControl;
+ class RemoteControl;
+ class ScreenCastPortal;
+ 
+-struct StreamGeometry;
+-
+ // org.freedesktop.impl.portal.RemoteDesktop. Its sessions are ScreenCast
+ // sessions, so the streams come from there; the input goes to the
+ // compositor through a computer control the user allows.
+ class RemoteDesktopPortal
+ {
+ public:
+-    RemoteDesktopPortal(cutefish::base::dbus::Connection *bus, ScreenCastPortal *screenCast);
++    // `applications` are the directories with the desktop files that name them.
++    RemoteDesktopPortal(cutefish::base::dbus::Connection *bus, ScreenCastPortal *screenCast,
++                        std::vector<std::string> applications = cutefish::base::ApplicationRegistry::desktopPaths());
+     ~RemoteDesktopPortal();
+ 
+     bool publish();
+@@ -44,6 +46,7 @@ private:
+     cutefish::base::dbus::Object m_object;
+     ScreenCastPortal *m_screenCast;
+     std::unique_ptr<ComputerControl> m_control;
++    std::vector<std::string> m_applications;
+     std::map<std::string, std::unique_ptr<Session>> m_sessions;
+     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+ };
+diff --git a/src/screencastportal.cpp b/src/screencastportal.cpp
+index 004af01..8033004 100644
+--- a/src/screencastportal.cpp
++++ b/src/screencastportal.cpp
+@@ -156,6 +156,7 @@ public:
+     bool closed = false;
+     // A RemoteDesktop session: one session for the streams and the input.
+     bool remote = false;
++    bool remotePointer = true;
+     bool sourcesSelected = false;
+     RemoteSessionHooks hooks;
+     uint32_t types = sourceMonitor;
+@@ -215,6 +216,8 @@ public:
+             finish(2);
+             return;
+         }
++        if (session->remote && session->remotePointer && (session->types & sourceMonitor))
++            session->types = sourceMonitor;
+         const auto known = [&](const std::string &name) {
+             return findOutput(outputs, name) != nullptr;
+         };
+@@ -606,12 +609,6 @@ bool ScreenCastPortal::createRemoteSession(const std::string &path, const std::s
+     return true;
+ }
+ 
+-bool ScreenCastPortal::hasRemoteSession(const std::string &path, const std::string &sender) const
+-{
+-    const ScreenCastSession *found = session(path, sender);
+-    return found && found->remote && !found->closed;
+-}
+-
+ bool ScreenCastPortal::selectRemoteDevices(const std::string &path, const std::string &sender,
+                                            const VariantMap &options)
+ {
+@@ -659,7 +656,14 @@ void ScreenCastPortal::closeRemoteSession(const std::string &path)
+         it->second->close(true);
+ }
+ 
+-std::optional<StreamGeometry> ScreenCastPortal::streamGeometry(const std::string &path, uint32_t node) const
++void ScreenCastPortal::setRemotePointer(const std::string &path, bool pointer)
++{
++    const auto it = m_sessions.find(path);
++    if (it != m_sessions.end())
++        it->second->remotePointer = pointer;
++}
++
++std::optional<base::PointF> ScreenCastPortal::streamPosition(const std::string &path, uint32_t node) const
+ {
+     const auto it = m_sessions.find(path);
+     if (it == m_sessions.end())
+@@ -667,16 +671,9 @@ std::optional<StreamGeometry> ScreenCastPortal::streamGeometry(const std::string
+     for (const auto &stream : it->second->streams) {
+         if (stream->nodeId() != node || stream->target().kind != CaptureTarget::Kind::Monitor)
+             continue;
+-        for (const CaptureOutput &output : m_wayland->outputs()) {
+-            if (output.name != stream->target().name)
+-                continue;
+-            StreamGeometry geometry;
+-            geometry.position = base::PointF(output.logicalPosition.x(), output.logicalPosition.y());
+-            geometry.size = base::SizeF(output.logicalSize.width(), output.logicalSize.height());
+-            geometry.pixelWidth = stream->size().width();
+-            geometry.pixelHeight = stream->size().height();
+-            return geometry;
+-        }
++        const auto outputs = m_wayland->outputs();
++        if (const CaptureOutput *output = findOutput(outputs, stream->target().name))
++            return base::PointF(output->logicalPosition.x(), output->logicalPosition.y());
+     }
+     return std::nullopt;
+ }
+diff --git a/src/screencastportal.h b/src/screencastportal.h
+index bb32c53..dcd49fd 100644
+--- a/src/screencastportal.h
++++ b/src/screencastportal.h
+@@ -25,15 +25,6 @@ cutefish::base::dbus::VariantMap screenCastSourceOptions(
+ uint32_t screenCastCursorMode(const cutefish::base::dbus::VariantMap &options);
+ bool screenCastPaintsCursor(uint32_t cursorMode);
+ 
+-// Where a stream sits on the desktop: its logical rectangle, and the size in
+-// pixels of the frames it carries.
+-struct StreamGeometry {
+-    cutefish::base::PointF position;
+-    cutefish::base::SizeF size;
+-    int32_t pixelWidth = 0;
+-    int32_t pixelHeight = 0;
+-};
+-
+ // What the RemoteDesktop portal adds to a screen cast session it shares.
+ struct RemoteSessionHooks {
+     // Runs once the streams run (at once when no source was selected), before
+@@ -66,9 +57,11 @@ public:
+     void startRemoteSession(cutefish::base::dbus::MethodCall &call);
+     // Closes a remote session on the portal's own account, telling the frontend.
+     void closeRemoteSession(const std::string &path);
+-    // The stream the session runs on a PipeWire node, if any.
+-    std::optional<StreamGeometry> streamGeometry(const std::string &path, uint32_t node) const;
+-    bool hasRemoteSession(const std::string &path, const std::string &sender) const;
++    // Whether the session's input has a pointer, which only reaches a monitor:
++    // the compositor does not tell where a shared window is.
++    void setRemotePointer(const std::string &path, bool pointer);
++    // Where the monitor the session streams on a PipeWire node is now.
++    std::optional<cutefish::base::PointF> streamPosition(const std::string &path, uint32_t node) const;
+ 
+     uint32_t version() const { return 4; }
+     // Monitors and windows; the compositor exposes no virtual sources.
+diff --git a/tests/remotedesktop_test.cpp b/tests/remotedesktop_test.cpp
+index bb5c92a..3ad3070 100644
+--- a/tests/remotedesktop_test.cpp
++++ b/tests/remotedesktop_test.cpp
+@@ -11,12 +11,15 @@
+ 
+ #include <cutefish-computer-control-v1-server-protocol.h>
+ 
++#include <algorithm>
+ #include <atomic>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <mutex>
++#include <optional>
+ #include <thread>
+ #include <wayland-server.h>
++#include <xkbcommon/xkbcommon-keysyms.h>
+ 
+ namespace {
+ 
+@@ -30,11 +33,11 @@ class FakeCompositor
+ public:
+     enum class Answer { Grant, Deny };
+ 
+-    explicit FakeCompositor(Answer answer)
++    explicit FakeCompositor(Answer answer, uint32_t version = 2)
+         : m_answer(answer)
+     {
+         EXPECT_EQ(wl_display_add_socket(m_display, kSocket), 0);
+-        m_global = wl_global_create(m_display, &cutefish_computer_control_manager_v1_interface, 1, this,
++        m_global = wl_global_create(m_display, &cutefish_computer_control_manager_v1_interface, int(version), this,
+                                     [](wl_client *client, void *data, uint32_t version, uint32_t id) {
+                                         static_cast<FakeCompositor *>(data)->bindManager(client, version, id);
+                                     });
+@@ -73,6 +76,21 @@ public:
+         return m_agent;
+     }
+ 
++    // Unset when the portal asked without naming an application.
++    std::optional<std::string> appId()
++    {
++        std::lock_guard lock(m_mutex);
++        return m_appId;
++    }
++
++    // As the user's own mouse does.
++    void movePointer(double x, double y)
++    {
++        std::lock_guard lock(m_mutex);
++        m_x = x;
++        m_y = y;
++    }
++
+     // Takes the control away, as the user stopping it would.
+     void revoke(uint32_t reason)
+     {
+@@ -113,7 +131,10 @@ private:
+         static const struct cutefish_computer_control_manager_v1_interface implementation = {
+                 destroy,
+                 [](wl_client *client, wl_resource *resource, uint32_t id, const char *agent) {
+-                    self(resource)->requestControl(client, id, agent);
++                    self(resource)->requestControl(client, resource, id, agent, std::nullopt);
++                },
++                [](wl_client *client, wl_resource *resource, uint32_t id, const char *name, const char *appId) {
++                    self(resource)->requestControl(client, resource, id, name, appId);
+                 },
+         };
+         wl_resource *resource = wl_resource_create(client, &cutefish_computer_control_manager_v1_interface,
+@@ -121,7 +142,22 @@ private:
+         wl_resource_set_implementation(resource, &implementation, this, nullptr);
+     }
+ 
+-    void requestControl(wl_client *client, uint32_t id, const char *agent)
++    // The screen is 1920 by 1080, and the pointer stays on it.
++    void moveOnScreen(double x, double y)
++    {
++        std::lock_guard lock(m_mutex);
++        m_x = std::clamp(x, 0.0, 1919.0);
++        m_y = std::clamp(y, 0.0, 1079.0);
++    }
++
++    void sendPointer(wl_resource *control)
++    {
++        std::lock_guard lock(m_mutex);
++        cutefish_computer_control_v1_send_pointer(control, wl_fixed_from_double(m_x), wl_fixed_from_double(m_y));
++    }
++
++    void requestControl(wl_client *client, wl_resource *manager, uint32_t id, const char *agent,
++                        std::optional<std::string> appId)
+     {
+         static const struct cutefish_computer_control_v1_interface implementation = {
+                 destroy,
+@@ -130,6 +166,7 @@ private:
+                     std::snprintf(text, sizeof(text), "motion %.1f %.1f", wl_fixed_to_double(x),
+                                   wl_fixed_to_double(y));
+                     self(r)->record(text);
++                    self(r)->moveOnScreen(wl_fixed_to_double(x), wl_fixed_to_double(y));
+                 },
+                 [](wl_client *, wl_resource *r, uint32_t button, uint32_t state) {
+                     self(r)->record("button " + std::to_string(button) + " " + std::to_string(state));
+@@ -143,17 +180,17 @@ private:
+                 [](wl_client *, wl_resource *r, uint32_t keysym, uint32_t state) {
+                     self(r)->record("keysym " + std::to_string(keysym) + " " + std::to_string(state));
+                 },
++                [](wl_client *, wl_resource *r, const char *text) { self(r)->record(std::string("type ") + text); },
+                 nullptr,
+                 nullptr,
+-                nullptr,
+-                // Asked for on the grant, to learn where the pointer is.
+-                [](wl_client *, wl_resource *r) { cutefish_computer_control_v1_send_pointer(r, 0, 0); },
++                [](wl_client *, wl_resource *r) { self(r)->sendPointer(r); },
+                 nullptr,
+                 nullptr,
+                 nullptr,
+                 nullptr,
+         };
+-        wl_resource *control = wl_resource_create(client, &cutefish_computer_control_v1_interface, 1, id);
++        wl_resource *control = wl_resource_create(client, &cutefish_computer_control_v1_interface,
++                                                  wl_resource_get_version(manager), id);
+         wl_resource_set_implementation(control, &implementation, this, [](wl_resource *resource) {
+             FakeCompositor *compositor = self(resource);
+             if (compositor->m_control == resource)
+@@ -163,6 +200,7 @@ private:
+             std::lock_guard lock(m_mutex);
+             ++m_controlRequests;
+             m_agent = agent;
++            m_appId = std::move(appId);
+         }
+         m_control = control;
+         if (m_answer == Answer::Grant)
+@@ -180,6 +218,9 @@ private:
+     std::vector<std::function<void()>> m_queue;
+     int m_controlRequests = 0;
+     std::string m_agent;
++    std::optional<std::string> m_appId;
++    double m_x = 0;
++    double m_y = 0;
+     std::jthread m_thread;
+ };
+ 
+@@ -213,11 +254,9 @@ class RemoteDesktopTest : public PortalTest
+ protected:
+     void SetUp() override
+     {
+-        // Without this the pointer is wiggled after a release, which would
+-        // add requests the tests are not about.
+-        setenv("CUTEFISH_PORTAL_NUDGE", "0", 1);
+         startPortal();
+-        remote = std::make_unique<RemoteDesktopPortal>(portalBus.get(), screenCast.get());
++        remote = std::make_unique<RemoteDesktopPortal>(portalBus.get(), screenCast.get(),
++                                                       std::vector<std::string> {directory.path() + "/applications"});
+         ASSERT_TRUE(remote->publish());
+         base::dbus::MatchRule rule;
+         rule.interface = kSessionInterface;
+@@ -234,9 +273,9 @@ protected:
+         PortalTest::TearDown();
+     }
+ 
+-    void startCompositor(FakeCompositor::Answer answer = FakeCompositor::Answer::Grant)
++    void startCompositor(FakeCompositor::Answer answer = FakeCompositor::Answer::Grant, uint32_t version = 2)
+     {
+-        compositor = std::make_unique<FakeCompositor>(answer);
++        compositor = std::make_unique<FakeCompositor>(answer, version);
+         setenv("WAYLAND_DISPLAY", kSocket, 1);
+     }
+ 
+@@ -248,11 +287,11 @@ protected:
+         return {response, results};
+     }
+ 
+-    Reply create(const std::string &name, Client *from = nullptr)
++    Reply create(const std::string &name, Client *from = nullptr, const std::string &appId = "org.test.Remote")
+     {
+         return (from ? *from : client)
+                 .call(kRemoteDesktop, "CreateSession", ObjectPath {kRequest + name}, ObjectPath {kSession + name},
+-                      std::string("org.test.Remote"), VariantMap());
++                      appId, VariantMap());
+     }
+ 
+     Reply select(const std::string &name, const VariantMap &options, Client *from = nullptr)
+@@ -298,7 +337,6 @@ protected:
+     }
+ 
+     EnvGuard m_display {"WAYLAND_DISPLAY"};
+-    EnvGuard m_nudge {"CUTEFISH_PORTAL_NUDGE"};
+     std::unique_ptr<FakeCompositor> compositor;
+     std::unique_ptr<RemoteDesktopPortal> remote;
+     std::vector<std::string> closed;
+@@ -324,6 +362,7 @@ TEST_F(RemoteDesktopTest, GrantedSessionForwardsKeyboardAndPointer)
+     EXPECT_EQ(compositor->controlRequests(), 1);
+     // The compositor shows the application's name in the consent dialog.
+     EXPECT_EQ(compositor->agent(), "org.test.Remote");
++    EXPECT_EQ(compositor->appId(), "org.test.Remote");
+ 
+     notify("grant", "NotifyPointerMotion", 10.0, 20.0);
+     notify("grant", "NotifyPointerButton", int32_t(272), uint32_t(1));
+@@ -334,7 +373,7 @@ TEST_F(RemoteDesktopTest, GrantedSessionForwardsKeyboardAndPointer)
+     notify("grant", "NotifyPointerAxisDiscrete", uint32_t(0), int32_t(3));
+     notify("grant", "NotifyPointerAxisDiscrete", uint32_t(1), int32_t(-2));
+     EXPECT_EQ(received(8), (std::vector<std::string> {"motion 10.0 20.0", "button 272 1", "button 272 0", "key 30 1",
+-                                                      "key 30 0", "keysym 97 1", "axis 0 3", "axis -2 0"}));
++                                                      "key 30 0", "type a", "axis 0 3", "axis -2 0"}));
+ }
+ 
+ TEST_F(RemoteDesktopTest, SmoothScrollingAccumulatesIntoWheelClicks)
+@@ -434,4 +473,132 @@ TEST_F(RemoteDesktopTest, ASessionNeedsDistinctPathsAndValidOptions)
+     EXPECT_EQ(result(select("unknown", {})).first, 2u);
+ }
+ 
++TEST_F(RemoteDesktopTest, AnApplicationIsAskedAboutByTheNameTheUserKnows)
++{
++    ASSERT_TRUE(base::file::writeAtomically(directory.path() + "/applications/org.test.Named.desktop",
++                                            "[Desktop Entry]\nType=Application\nName=Remote Help\nExec=true\n"));
++    startCompositor();
++    ASSERT_EQ(result(create("named", nullptr, "org.test.Named")).first, 0u);
++    ASSERT_EQ(result(start("named")).first, 0u);
++    EXPECT_EQ(compositor->agent(), "Remote Help");
++    EXPECT_EQ(compositor->appId(), "org.test.Named");
++}
++
++// Every call comes from the frontend, so its process says nothing about who asks.
++TEST_F(RemoteDesktopTest, AnApplicationWithoutAnIdStaysUnnamed)
++{
++    startCompositor();
++    ASSERT_EQ(result(create("unnamed", nullptr, "")).first, 0u);
++    runFor(50ms);
++    ASSERT_EQ(result(start("unnamed")).first, 0u);
++    EXPECT_EQ(compositor->agent(), "");
++    EXPECT_EQ(compositor->appId(), "");
++}
++
++TEST_F(RemoteDesktopTest, AnOlderCompositorIsAskedWithoutTheApplication)
++{
++    startCompositor(FakeCompositor::Answer::Grant, 1);
++    ASSERT_EQ(open("older").first, 0u);
++    EXPECT_EQ(compositor->agent(), "org.test.Remote");
++    EXPECT_FALSE(compositor->appId());
++}
++
++TEST_F(RemoteDesktopTest, RelativeMotionLeavesTheEdgeAtOnce)
++{
++    startCompositor();
++    ASSERT_EQ(open("edge").first, 0u);
++    notify("edge", "NotifyPointerMotion", -100.0, 0.0);
++    ASSERT_EQ(received(1).back(), "motion -100.0 0.0");
++    notify("edge", "NotifyPointerMotion", 10.0, 0.0);
++    EXPECT_EQ(received(2).back(), "motion 10.0 0.0");
++}
++
++TEST_F(RemoteDesktopTest, RelativeMotionStartsWhereTheUserLeftThePointer)
++{
++    startCompositor();
++    ASSERT_EQ(open("moved").first, 0u);
++    notify("moved", "NotifyPointerMotion", 10.0, 10.0);
++    ASSERT_EQ(received(1).back(), "motion 10.0 10.0");
++    compositor->movePointer(500, 400);
++    notify("moved", "NotifyPointerMotion", 1.0, 2.0);
++    EXPECT_EQ(received(2).back(), "motion 501.0 402.0");
++}
++
++TEST_F(RemoteDesktopTest, InputKeepsItsOrderAroundRelativeMotion)
++{
++    startCompositor();
++    ASSERT_EQ(open("order").first, 0u);
++    // Sent without waiting for the answers, as a client does.
++    std::vector<std::optional<Reply>> replies(5);
++    std::vector<base::dbus::PendingCall> calls;
++    const auto send = [&](const std::string &method, const auto &...args) {
++        const size_t index = calls.size();
++        calls.push_back(client.callAsync(replies[index], kService, kPath, kRemoteDesktop, method,
++                                         ObjectPath {kSession + "order"}, VariantMap(), args...));
++    };
++    send("NotifyPointerMotion", 20.0, 0.0);
++    send("NotifyPointerButton", int32_t(272), uint32_t(1));
++    send("NotifyPointerMotion", 5.0, 5.0);
++    send("NotifyPointerButton", int32_t(272), uint32_t(0));
++    send("NotifyKeyboardKeycode", int32_t(30), uint32_t(1));
++    EXPECT_EQ(received(5), (std::vector<std::string> {"motion 20.0 0.0", "button 272 1", "motion 25.0 5.0",
++                                                      "button 272 0", "key 30 1"}));
++}
++
++TEST_F(RemoteDesktopTest, AKeyboardSessionLeavesThePointerAlone)
++{
++    startCompositor();
++    ASSERT_EQ(open("still", 1).first, 0u);
++    notify("still", "NotifyKeyboardKeycode", int32_t(30), uint32_t(1));
++    notify("still", "NotifyKeyboardKeycode", int32_t(30), uint32_t(0));
++    runFor(300ms);
++    EXPECT_EQ(compositor->requests(), (std::vector<std::string> {"key 30 1", "key 30 0"}));
++}
++
++TEST_F(RemoteDesktopTest, ACharacterIsTypedWithTheLevelItNeeds)
++{
++    startCompositor();
++    ASSERT_EQ(open("text").first, 0u);
++    const auto press = [&](int32_t keysym, bool pressed) {
++        notify("text", "NotifyKeyboardKeysym", keysym, uint32_t(pressed));
++    };
++    press('A', true);
++    press('A', false);
++    press(XKB_KEY_EuroSign, true);
++    press(XKB_KEY_EuroSign, false);
++    EXPECT_EQ(received(2), (std::vector<std::string> {"type A", "type \u20ac"}));
++
++    // Shift+2 is "@" where the client sits, but not on a German keyboard.
++    press(XKB_KEY_Shift_L, true);
++    press('@', true);
++    press('@', false);
++    press(XKB_KEY_Shift_L, false);
++    const auto got = received(7);
++    EXPECT_EQ((std::vector<std::string>(got.begin() + 2, got.end())),
++              (std::vector<std::string> {"key 42 1", "key 42 0", "type @", "key 42 1", "key 42 0"}));
++}
++
++TEST_F(RemoteDesktopTest, AShortcutAndAKeyWithoutACharacterStayKeys)
++{
++    startCompositor();
++    ASSERT_EQ(open("shortcut").first, 0u);
++    // Control held by its code, the letter by its keysym.
++    notify("shortcut", "NotifyKeyboardKeycode", int32_t(29), uint32_t(1));
++    notify("shortcut", "NotifyKeyboardKeysym", int32_t('z'), uint32_t(1));
++    notify("shortcut", "NotifyKeyboardKeycode", int32_t(29), uint32_t(0));
++    notify("shortcut", "NotifyKeyboardKeysym", int32_t('z'), uint32_t(0));
++    notify("shortcut", "NotifyKeyboardKeysym", int32_t(XKB_KEY_Return), uint32_t(1));
++    notify("shortcut", "NotifyKeyboardKeysym", int32_t(XKB_KEY_Return), uint32_t(0));
++    EXPECT_EQ(received(6), (std::vector<std::string> {"key 29 1", "keysym 122 1", "key 29 0", "keysym 122 0",
++                                                      "keysym 65293 1", "keysym 65293 0"}));
++}
++
++TEST_F(RemoteDesktopTest, ACompositorThatGoesAwayClosesTheSession)
++{
++    startCompositor();
++    ASSERT_EQ(open("gone").first, 0u);
++    compositor.reset();
++    EXPECT_TRUE(runUntil([&] { return !exists("gone"); }));
++}
++
+ } // namespace
+-- 
+2.43.0
+

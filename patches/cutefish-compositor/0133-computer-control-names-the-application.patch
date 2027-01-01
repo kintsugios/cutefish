@@ -1,0 +1,433 @@
+From 68a8cf4494b67c3bc63b362c861dc47c08d5d5c7 Mon Sep 17 00:00:00 2001
+From: KintsugiOS <build@localhost>
+Date: Fri, 1 Jan 2027 23:19:23 +0100
+Subject: [PATCH 3/3] feat(computer-control): let the portal ask for the
+ application behind it
+
+The desktop portal asks for control on behalf of other applications. Named
+only by its own process, all of them looked alike: the question could not be
+remembered, and remembering it for the portal would have allowed every one.
+
+request_control_for_app passes the application's ID on. The dialog shows that
+application, and "Always allow" holds for it alone; Settings lists and
+removes it like the others. An application without an ID is asked about every
+time.
+---
+ protocols/cutefish-computer-control-v1.xml    | 18 +++++++++++--
+ src/computer_control/controller.cpp           |  4 +--
+ src/computer_control/controller.h             | 16 +++++++++---
+ src/computer_control/permission_consent.cpp   |  8 +++---
+ src/computer_control/permission_consent.h     |  2 +-
+ src/computer_control/remembered_apps.cpp      |  7 +++++
+ src/computer_control/remembered_apps.h        |  3 +++
+ src/core/computer_control_environment.cpp     |  5 ++--
+ .../protocols/cutefish_computer_control.cpp   | 22 ++++++++++++----
+ tests/computer_control_test.cpp               | 26 +++++++++----------
+ tests/remembered_apps_test.cpp                | 20 ++++++++++++++
+ tests/shell_test.cpp                          |  6 ++---
+ 12 files changed, 102 insertions(+), 35 deletions(-)
+
+diff --git a/protocols/cutefish-computer-control-v1.xml b/protocols/cutefish-computer-control-v1.xml
+index 64eaa70..d089e60 100644
+--- a/protocols/cutefish-computer-control-v1.xml
++++ b/protocols/cutefish-computer-control-v1.xml
+@@ -15,7 +15,7 @@
+     the control for a short while.
+   </description>
+ 
+-  <interface name="cutefish_computer_control_manager_v1" version="1">
++  <interface name="cutefish_computer_control_manager_v1" version="2">
+     <description summary="asks for control of the seat">
+       A factory for cutefish_computer_control_v1 objects.
+     </description>
+@@ -39,9 +39,23 @@
+       <arg name="agent_name" type="string"
+            summary="the agent application's name, shown to the user"/>
+     </request>
++
++    <request name="request_control_for_app" since="2">
++      <description summary="ask the user for control on behalf of an application">
++        As request_control, for a client that passes on the input of other
++        applications, such as the desktop portal. The user is asked about the
++        application app_id names, and allowing it from then on holds for that
++        application alone. An empty app_id is an application the client cannot
++        tell apart from others, which the user is asked about every time.
++      </description>
++      <arg name="id" type="new_id" interface="cutefish_computer_control_v1"/>
++      <arg name="app_name" type="string"
++           summary="the application's name, shown to the user; empty when unknown"/>
++      <arg name="app_id" type="string" summary="the application's ID, possibly empty"/>
++    </request>
+   </interface>
+ 
+-  <interface name="cutefish_computer_control_v1" version="1">
++  <interface name="cutefish_computer_control_v1" version="2">
+     <description summary="one control of the seat">
+       A control starts pending, becomes granted when the user allows it, and
+       ends with revoked. A revoked control rejects every input request; asking
+diff --git a/src/computer_control/controller.cpp b/src/computer_control/controller.cpp
+index 374927a..1eb92f2 100644
+--- a/src/computer_control/controller.cpp
++++ b/src/computer_control/controller.cpp
+@@ -59,7 +59,7 @@ Controller::~Controller()
+ }
+ 
+ std::unique_ptr<Control> Controller::request(ControlClient *client, const void *owner,
+-                                             const std::string &agentName, int64_t pid)
++                                             const Agent &agent)
+ {
+     std::unique_ptr<Control> control(new Control(this, client, owner));
+     m_controls.insert(control.get());
+@@ -79,7 +79,7 @@ std::unique_ptr<Control> Controller::request(ControlClient *client, const void *
+     m_current = control.get();
+     control->m_serial = ++m_serial;
+     auto withdraw = m_environment.askConsent(
+-            agentName, pid, [this, raw = control.get(), serial = control->m_serial](ConsentResult result) {
++            agent, [this, raw = control.get(), serial = control->m_serial](ConsentResult result) {
+                 answer(raw, serial, result);
+             });
+     // The answer can come at once, when the user cannot be asked.
+diff --git a/src/computer_control/controller.h b/src/computer_control/controller.h
+index 044c937..291c269 100644
+--- a/src/computer_control/controller.h
++++ b/src/computer_control/controller.h
+@@ -82,10 +82,20 @@ public:
+     virtual void pointer(const base::PointF &position) = 0;
+ };
+ 
++// Who asks for a control.
++struct Agent {
++    std::string name;
++    // 0 when unknown.
++    int64_t pid = 0;
++    // Set when the client asks for another application: that one's ID, empty
++    // when the client does not know it.
++    std::optional<std::string> behalfOf;
++};
++
+ struct Environment {
+-    // `pid` is 0 when unknown. `answer` runs once, at once or later; the returned
++    // `answer` runs once, at once or later; the returned
+     // function withdraws the question before then.
+-    std::function<std::function<void()>(const std::string &agentName, int64_t pid,
++    std::function<std::function<void()>(const Agent &agent,
+                                         std::function<void(ConsentResult)> answer)>
+             askConsent;
+     // A window the user answers in person (a system dialog or a shell prompt,
+@@ -135,7 +145,7 @@ public:
+     // `owner` is its wl_client. A second pending or granted control is revoked at once
+     // with Busy. The control ends when the returned handle is destroyed.
+     std::unique_ptr<Control> request(ControlClient *client, const void *owner,
+-                                     const std::string &agentName, int64_t pid = 0);
++                                     const Agent &agent);
+ 
+     bool isActive() const;
+ 
+diff --git a/src/computer_control/permission_consent.cpp b/src/computer_control/permission_consent.cpp
+index a4225cb..4bf8b07 100644
+--- a/src/computer_control/permission_consent.cpp
++++ b/src/computer_control/permission_consent.cpp
+@@ -50,16 +50,16 @@ PermissionConsent::PermissionConsent(std::function<bool(int64_t pid)> showsSyste
+ 
+ PermissionConsent::~PermissionConsent() = default;
+ 
+-std::function<void()> PermissionConsent::ask(const std::string &agentName, int64_t pid,
+-                                             const std::string &appId,
++std::function<void()> PermissionConsent::ask(const Agent &agent, const std::string &appId,
+                                              std::function<void(ConsentResult)> answer)
+ {
+     auto request = std::make_shared<Request>();
+-    request->agentName = agentName;
++    request->agentName = agent.name;
+     request->appId = appId;
+     request->answer = std::move(answer);
+     if (m_remembered)
+-        request->application = RememberedApps::applicationOf(pid);
++        request->application = agent.behalfOf ? RememberedApps::applicationNamed(*agent.behalfOf)
++                                              : RememberedApps::applicationOf(agent.pid);
+     if (request->application && m_remembered->allows(*request->application)) {
+         request->finish(ConsentResult::Allowed);
+         return [] {};
+diff --git a/src/computer_control/permission_consent.h b/src/computer_control/permission_consent.h
+index f66feb2..2244a42 100644
+--- a/src/computer_control/permission_consent.h
++++ b/src/computer_control/permission_consent.h
+@@ -31,7 +31,7 @@ public:
+     ~PermissionConsent();
+ 
+     // Must outlive the questions it asks. `appId` is empty when the agent has none.
+-    std::function<void()> ask(const std::string &agentName, int64_t pid, const std::string &appId,
++    std::function<void()> ask(const Agent &agent, const std::string &appId,
+                               std::function<void(ConsentResult)> answer);
+ 
+ private:
+diff --git a/src/computer_control/remembered_apps.cpp b/src/computer_control/remembered_apps.cpp
+index 310d6f3..c8a558f 100644
+--- a/src/computer_control/remembered_apps.cpp
++++ b/src/computer_control/remembered_apps.cpp
+@@ -131,6 +131,13 @@ std::optional<AgentApplication> RememberedApps::applicationOf(int64_t pid)
+                                          file.st_ctim.tv_sec, file.st_ctim.tv_nsec)};
+ }
+ 
++std::optional<AgentApplication> RememberedApps::applicationNamed(const std::string &appId)
++{
++    if (appId.empty() || appId.find('/') != std::string::npos)
++        return std::nullopt;
++    return AgentApplication {appId, "app-id"};
++}
++
+ bool RememberedApps::allows(const AgentApplication &application) const
+ {
+     return std::any_of(m_entries.begin(), m_entries.end(), [&application](const Entry &entry) {
+diff --git a/src/computer_control/remembered_apps.h b/src/computer_control/remembered_apps.h
+index 87174e5..fbfc0ba 100644
+--- a/src/computer_control/remembered_apps.h
++++ b/src/computer_control/remembered_apps.h
+@@ -42,6 +42,9 @@ public:
+ 
+     // Empty when the parent can stand for any program: an interpreter, a shell or init.
+     static std::optional<AgentApplication> applicationOf(int64_t pid);
++    // The application a trusted client asks for by its ID. Empty for an empty
++    // ID, and for a path, which could pass for a program's own entry.
++    static std::optional<AgentApplication> applicationNamed(const std::string &appId);
+ 
+     bool allows(const AgentApplication &application) const;
+     void remember(const AgentApplication &application, const std::string &agentName,
+diff --git a/src/core/computer_control_environment.cpp b/src/core/computer_control_environment.cpp
+index 32e142d..a3ee36d 100644
+--- a/src/core/computer_control_environment.cpp
++++ b/src/core/computer_control_environment.cpp
+@@ -59,9 +59,10 @@ computer_control::Environment computerControlEnvironment(ComputerControlHosts ho
+         return std::string();
+     };
+     environment.askConsent = [consent = hosts.consent, agentApplication](
+-                                     const std::string &agentName, int64_t pid,
++                                     const computer_control::Agent &agent,
+                                      std::function<void(computer_control::ConsentResult)> answer) {
+-        return consent->ask(agentName, pid, agentApplication(pid), std::move(answer));
++        return consent->ask(agent, agent.behalfOf ? *agent.behalfOf : agentApplication(agent.pid),
++                            std::move(answer));
+     };
+     // Shell windows have no process.
+     const auto protects = [showsSystemDialogs](const wm::Window *window) {
+diff --git a/src/wayland/protocols/cutefish_computer_control.cpp b/src/wayland/protocols/cutefish_computer_control.cpp
+index a6082de..19c4fea 100644
+--- a/src/wayland/protocols/cutefish_computer_control.cpp
++++ b/src/wayland/protocols/cutefish_computer_control.cpp
+@@ -194,7 +194,8 @@ const struct cutefish_computer_control_v1_interface controlImplementation = {
+         settle,
+ };
+ 
+-void requestControl(wl_client *client, wl_resource *manager, uint32_t id, const char *agentName)
++void createControl(wl_client *client, wl_resource *manager, uint32_t id, const char *name,
++                   std::optional<std::string> behalfOf)
+ {
+     auto *controller = getUserDataAs<Controller>(manager);
+     wl_resource *resource = wl_resource_create(client, &cutefish_computer_control_v1_interface,
+@@ -210,14 +211,25 @@ void requestControl(wl_client *client, wl_resource *manager, uint32_t id, const
+                                    });
+     pid_t pid = 0;
+     wl_client_get_credentials(client, &pid, nullptr, nullptr);
+-    control->control = controller->request(control, client,
+-                                           base::strings::sanitizedUtf8(agentName ? agentName : ""),
+-                                           pid);
++    control->control = controller->request(
++            control, client, {base::strings::sanitizedUtf8(name), pid, std::move(behalfOf)});
++}
++
++void requestControl(wl_client *client, wl_resource *manager, uint32_t id, const char *agentName)
++{
++    createControl(client, manager, id, agentName, std::nullopt);
++}
++
++void requestControlForApp(wl_client *client, wl_resource *manager, uint32_t id, const char *appName,
++                          const char *appId)
++{
++    createControl(client, manager, id, appName, base::strings::sanitizedUtf8(appId));
+ }
+ 
+ const struct cutefish_computer_control_manager_v1_interface managerImplementation = {
+         destroy,
+         requestControl,
++        requestControlForApp,
+ };
+ 
+ } // namespace
+@@ -227,7 +239,7 @@ WaylandComputerControl::WaylandComputerControl(wl_display *display, Controller *
+     : m_controller(controller)
+     , m_authorize(std::move(authorize))
+ {
+-    m_global = wl_global_create(display, &cutefish_computer_control_manager_v1_interface, 1, this,
++    m_global = wl_global_create(display, &cutefish_computer_control_manager_v1_interface, 2, this,
+                                 bind);
+ }
+ 
+diff --git a/tests/computer_control_test.cpp b/tests/computer_control_test.cpp
+index 1592f2b..1c70198 100644
+--- a/tests/computer_control_test.cpp
++++ b/tests/computer_control_test.cpp
+@@ -133,7 +133,7 @@ protected:
+         input.setEventSink(&sink);
+ 
+         Environment environment;
+-        environment.askConsent = [this](const std::string &, int64_t,
++        environment.askConsent = [this](const computer_control::Agent &,
+                                         std::function<void(ConsentResult)> reply) {
+             ++questions;
+             answer = std::move(reply);
+@@ -211,7 +211,7 @@ protected:
+ 
+     std::unique_ptr<Control> grant(FakeClient &client)
+     {
+-        auto control = controller->request(&client, &client, "Agent");
++        auto control = controller->request(&client, &client, {"Agent"});
+         EXPECT_TRUE(answer);
+         std::exchange(answer, {})(ConsentResult::Allowed);
+         EXPECT_EQ(1, client.granteds);
+@@ -225,7 +225,7 @@ protected:
+ TEST_F(ComputerControlTest, NothingIsInjectedBeforeTheUserAgrees)
+ {
+     FakeClient client;
+-    auto control = controller->request(&client, &client, "Agent");
++    auto control = controller->request(&client, &client, {"Agent"});
+     EXPECT_EQ(1, questions);
+     EXPECT_FALSE(controller->isActive());
+ 
+@@ -248,14 +248,14 @@ TEST_F(ComputerControlTest, NothingIsInjectedBeforeTheUserAgrees)
+ TEST_F(ComputerControlTest, ARefusalRevokes)
+ {
+     FakeClient denied;
+-    auto control = controller->request(&denied, &denied, "Agent");
++    auto control = controller->request(&denied, &denied, {"Agent"});
+     answer(ConsentResult::Denied);
+     EXPECT_EQ(std::vector<RevokeReason> {RevokeReason::Denied}, denied.revokes);
+     EXPECT_FALSE(controller->isActive());
+     EXPECT_TRUE(activeChanges.empty());
+ 
+     FakeClient unavailable;
+-    auto other = controller->request(&unavailable, &unavailable, "Agent");
++    auto other = controller->request(&unavailable, &unavailable, {"Agent"});
+     answer(ConsentResult::Unavailable);
+     EXPECT_EQ(std::vector<RevokeReason> {RevokeReason::Unavailable}, unavailable.revokes);
+ }
+@@ -263,16 +263,16 @@ TEST_F(ComputerControlTest, ARefusalRevokes)
+ TEST_F(ComputerControlTest, OneControlAtATime)
+ {
+     FakeClient first;
+-    auto control = controller->request(&first, &first, "Agent");
++    auto control = controller->request(&first, &first, {"Agent"});
+     FakeClient second;
+-    auto other = controller->request(&second, &second, "Other");
++    auto other = controller->request(&second, &second, {"Other"});
+     EXPECT_EQ(std::vector<RevokeReason> {RevokeReason::Busy}, second.revokes);
+     EXPECT_EQ(1, questions);
+ 
+     control.reset();
+     EXPECT_EQ(1, withdrawals);
+     FakeClient third;
+-    auto last = controller->request(&third, &third, "Agent");
++    auto last = controller->request(&third, &third, {"Agent"});
+     EXPECT_TRUE(third.revokes.empty());
+     EXPECT_EQ(2, questions);
+ }
+@@ -281,13 +281,13 @@ TEST_F(ComputerControlTest, ABlockedSessionEndsControl)
+ {
+     blocked = true;
+     FakeClient refused;
+-    auto control = controller->request(&refused, &refused, "Agent");
++    auto control = controller->request(&refused, &refused, {"Agent"});
+     EXPECT_EQ(std::vector<RevokeReason> {RevokeReason::Locked}, refused.revokes);
+     EXPECT_EQ(0, questions);
+ 
+     blocked = false;
+     FakeClient pending;
+-    auto asking = controller->request(&pending, &pending, "Agent");
++    auto asking = controller->request(&pending, &pending, {"Agent"});
+     controller->sessionBlocked();
+     EXPECT_EQ(std::vector<RevokeReason> {RevokeReason::Locked}, pending.revokes);
+     EXPECT_EQ(1, withdrawals);
+@@ -528,7 +528,7 @@ TEST_F(ComputerControlTest, OnlyTheGrantedClientMayCapture)
+ {
+     FakeClient client;
+     int other = 0;
+-    auto control = controller->request(&client, &client, "Agent");
++    auto control = controller->request(&client, &client, {"Agent"});
+     EXPECT_FALSE(controller->allowsCapture(&client));
+     answer(ConsentResult::Allowed);
+     EXPECT_TRUE(controller->allowsCapture(&client));
+@@ -560,7 +560,7 @@ TEST_F(ComputerControlTest, WindowsAreListedWhileGranted)
+                 WindowInfo::Active},
+                {3, "firefox", "Mail", base::Rect(), 0}};
+     FakeClient client;
+-    auto control = controller->request(&client, &client, "Agent");
++    auto control = controller->request(&client, &client, {"Agent"});
+     control->listWindows();
+     control->queryPointer();
+     EXPECT_EQ((std::vector<Rejection> {Rejection::NotGranted, Rejection::NotGranted}),
+@@ -618,7 +618,7 @@ TEST_F(ComputerControlTest, AWindowIsActivatedByItsHandle)
+ TEST_F(ComputerControlTest, TheClipboardIsSetOnlyWhileGrantedAndNotPaused)
+ {
+     FakeClient client;
+-    auto control = controller->request(&client, &client, "Agent");
++    auto control = controller->request(&client, &client, {"Agent"});
+     control->setClipboard("pending");
+     EXPECT_EQ(std::vector<Rejection> {Rejection::NotGranted}, client.rejections);
+ 
+diff --git a/tests/remembered_apps_test.cpp b/tests/remembered_apps_test.cpp
+index 5bfed16..147f040 100644
+--- a/tests/remembered_apps_test.cpp
++++ b/tests/remembered_apps_test.cpp
+@@ -70,6 +70,26 @@ TEST_F(RememberedAppsTest, RememberedAcrossInstances)
+     EXPECT_TRUE(apps.allows(application));
+ }
+ 
++TEST_F(RememberedAppsTest, AnApplicationAskedForByNameIsRememberedAlone)
++{
++    const auto remote = RememberedApps::applicationNamed("org.example.Remote");
++    const auto other = RememberedApps::applicationNamed("org.example.Other");
++    ASSERT_TRUE(remote && other);
++    {
++        RememberedApps apps(file);
++        apps.remember(*remote, "Remote", "org.example.Remote");
++    }
++    RememberedApps apps(file);
++    EXPECT_TRUE(apps.allows(*remote));
++    EXPECT_FALSE(apps.allows(*other));
++    apps.forget("org.example.Remote");
++    EXPECT_FALSE(apps.allows(*remote));
++
++    // Nobody in particular, and what would read as a program's path.
++    EXPECT_FALSE(RememberedApps::applicationNamed(""));
++    EXPECT_FALSE(RememberedApps::applicationNamed("/usr/bin/agent"));
++}
++
+ TEST_F(RememberedAppsTest, AnotherFileAtThePathIsAnotherApplication)
+ {
+     RememberedApps apps(file);
+diff --git a/tests/shell_test.cpp b/tests/shell_test.cpp
+index 8d315fe..d9614c8 100644
+--- a/tests/shell_test.cpp
++++ b/tests/shell_test.cpp
+@@ -1098,8 +1098,8 @@ TEST_F(ShellTest, ComputerControlLeavesTheShellsSecretPromptsAlone)
+     };
+     computer_control::Environment environment = core::computerControlEnvironment(std::move(hosts));
+     std::function<void(computer_control::ConsentResult)> answer;
+-    environment.askConsent = [&answer](const std::string &, int64_t,
+-                                       std::function<void(computer_control::ConsentResult)> reply) {
++    environment.askConsent = [&answer](const computer_control::Agent &,
++                                        std::function<void(computer_control::ConsentResult)> reply) {
+         answer = std::move(reply);
+         return std::function<void()>([] {});
+     };
+@@ -1111,7 +1111,7 @@ TEST_F(ShellTest, ComputerControlLeavesTheShellsSecretPromptsAlone)
+     };
+     computer_control::Controller controller(&input, std::move(environment));
+     RejectionRecorder agent;
+-    std::unique_ptr<computer_control::Control> control = controller.request(&agent, &agent, "Agent");
++    std::unique_ptr<computer_control::Control> control = controller.request(&agent, &agent, {"Agent"});
+     ASSERT_TRUE(answer);
+     answer(computer_control::ConsentResult::Allowed);
+     ASSERT_EQ(1, agent.granteds);
+-- 
+2.43.0
+
