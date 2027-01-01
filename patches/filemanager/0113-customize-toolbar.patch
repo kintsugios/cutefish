@@ -11,7 +11,7 @@ index a0c887f..47cf160 100644
      src/dialogs/archivepassworddialog.cpp
      src/dialogs/archivepasswordprompt.cpp
 diff --git a/po/de.po b/po/de.po
-index f6f6083..32cf93f 100644
+index f6f6083..96cca73 100644
 --- a/po/de.po
 +++ b/po/de.po
 @@ -1468,3 +1468,43 @@ msgstr "Verbinden als …"
@@ -21,7 +21,7 @@ index f6f6083..32cf93f 100644
 +
 +#: src/views/toolbar.cpp
 +msgid "Back/Forward"
-+msgstr "Zurück/Vorwärts"
++msgstr "Zurück/Vor"
 +
 +#: src/views/toolbar.cpp
 +msgid "Path"
@@ -59,7 +59,7 @@ index f6f6083..32cf93f 100644
 +msgid "Remove Item"
 +msgstr "Objekt entfernen"
 diff --git a/src/core/preferences.cpp b/src/core/preferences.cpp
-index cd56703..ee3e902 100644
+index cd56703..9c6da42 100644
 --- a/src/core/preferences.cpp
 +++ b/src/core/preferences.cpp
 @@ -40,6 +40,7 @@ Preferences::Preferences(const std::string& path)
@@ -70,17 +70,19 @@ index cd56703..ee3e902 100644
      // Type sorting used to be stored as 6, which is not a model column.
      if (m_sortMode == 6)
          m_sortMode = Type;
-@@ -70,6 +71,9 @@ void Preferences::save()
+@@ -70,6 +71,11 @@ void Preferences::save()
      s.setValue("sidebarWidth", m_sidebarWidth);
      s.setValue("showHiddenFiles", m_showHiddenFiles);
      s.setValue("showPreview", m_showPreview);
 +    // Left out until the toolbar is customized, so a later default reaches it.
 +    if (!m_toolbarItems.empty())
 +        s.setValue("toolbarItems", m_toolbarItems);
++    else
++        s.remove("toolbarItems");
      s.sync();
      changed.emit();
  }
-@@ -90,6 +94,14 @@ void Preferences::setShowPreview(bool show)
+@@ -90,6 +96,14 @@ void Preferences::setShowPreview(bool show)
      save();
  }
  
@@ -158,7 +160,7 @@ index 0fc76c8..8fc2e79 100644
  // editor; it lists a directory once and filters it as the text grows.
  class PathCompletion
 diff --git a/src/views/folderwindow.cpp b/src/views/folderwindow.cpp
-index a600f4f..ab6b3f9 100644
+index 3beb917..6faa5f5 100644
 --- a/src/views/folderwindow.cpp
 +++ b/src/views/folderwindow.cpp
 @@ -7,6 +7,7 @@
@@ -207,7 +209,7 @@ index a600f4f..ab6b3f9 100644
  static constexpr double kMinimumWidth = 600;
  static constexpr double kMinimumContentWidth = kMinimumWidth - SideBar::kDefaultWidth;
  // A disk image's window when its image keeps no arrangement.
-@@ -338,52 +342,140 @@ private:
+@@ -338,52 +342,145 @@ private:
      ui::DialogButton* m_button;
  };
  
@@ -240,6 +242,7 @@ index a600f4f..ab6b3f9 100644
 -        search = searchPlate->addButton("search");
 -        search->setName("searchButton");
 +        pathBar = addItem<PathBar>(toolbar::kLocation);
++        pathBar->onContextMenu = [this](ui::PointF position) { contextMenu(position); };
 +        viewMode = addItem<ViewModeButtons>("view");
 +        viewMode->onContextMenu = [this](ui::PointF position) { contextMenu(position); };
 +        for (const std::string& item : toolbar::paletteItems()) {
@@ -325,7 +328,11 @@ index a600f4f..ab6b3f9 100644
 +            view->setOpacity(lifted >= 0 && size_t(lifted) < items.size() && items[size_t(lifted)] == item ? 0.4 : 1);
 +        setItems(items);
 +    }
-+    void commitToolbar(const toolbar::Items& items) override { Preferences::instance().setToolbarItems(items); }
++    // The default set is stored as none, so a later version's reaches it.
++    void commitToolbar(const toolbar::Items& items) override
++    {
++        Preferences::instance().setToolbarItems(items == toolbar::defaultItems() ? toolbar::Items {} : items);
++    }
 +    int toolbarItemAt(ui::PointF point) const override
 +    {
 +        const ui::PointF local = mapFromWindow(point);
@@ -368,7 +375,7 @@ index a600f4f..ab6b3f9 100644
  protected:
      void layout() override
      {
-@@ -391,28 +483,133 @@ protected:
+@@ -391,28 +488,133 @@ protected:
              layoutTitle();
              return;
          }
@@ -521,7 +528,7 @@ index a600f4f..ab6b3f9 100644
      // Centred on the window, clear of the controls by as much at the end as
      // they take at the start; the capitals centred on the controls' line.
      void layoutTitle()
-@@ -432,6 +629,10 @@ private:
+@@ -432,6 +634,10 @@ private:
  
      ui::WindowHeader* m_header;
      bool m_titleOnly = false;
@@ -532,7 +539,7 @@ index a600f4f..ab6b3f9 100644
  };
  
  class FolderWindowRoot : public ui::View
-@@ -490,6 +691,8 @@ public:
+@@ -490,6 +696,8 @@ public:
      ServerBar* serverBar;
      ui::WindowHeader* header;
      HeaderRow* row;
@@ -541,7 +548,7 @@ index a600f4f..ab6b3f9 100644
      bool tabsShown = false;
      bool scopeShown = false;
      bool trashShown = false;
-@@ -539,6 +742,8 @@ protected:
+@@ -539,6 +747,8 @@ protected:
          serverBar->setGeometry({left, y, content.width, serverShown ? kBarHeight : 0});
  
          header->setGeometry({0, 0, width, FolderWindow::kHeaderInset});
@@ -550,7 +557,7 @@ index a600f4f..ab6b3f9 100644
          m_window->updateBlur();
      }
  
-@@ -657,7 +862,9 @@ FolderWindow::FolderWindow(FileManagerHost* host, const FolderPage::Start& start
+@@ -657,7 +867,9 @@ FolderWindow::FolderWindow(FileManagerHost* host, const FolderPage::Start& start
              page->goForward();
      };
      m_root->row->viewMode->onChosen = [this](int method) { chooseView(method); };
@@ -561,7 +568,7 @@ index a600f4f..ab6b3f9 100644
  
      m_pathBar->onItemClicked = [this](const std::string& path) {
          if (FolderPage* page = currentPage())
-@@ -764,6 +971,8 @@ void FolderWindow::retranslate()
+@@ -764,6 +976,8 @@ void FolderWindow::retranslate()
      m_sidebar->retranslate();
      m_pathBar->retranslate();
      m_root->row->viewMode->retranslate();
@@ -570,7 +577,7 @@ index a600f4f..ab6b3f9 100644
      m_root->scopeBar->retranslate();
      m_root->trashBar->retranslate();
      for (const Tab& tab : m_tabs)
-@@ -968,6 +1177,10 @@ void FolderWindow::openTabSelecting(const FolderPage::Start& start, int index)
+@@ -970,6 +1184,10 @@ void FolderWindow::openTabSelecting(const FolderPage::Start& start, int index)
          if (currentPage() == raw)
              updateHeader();
      }));
@@ -581,7 +588,7 @@ index a600f4f..ab6b3f9 100644
      tab.subscriptions.push_back(raw->model().notification.connect([this](const std::string& message) {
          notify(message);
      }));
-@@ -1258,6 +1471,9 @@ void FolderWindow::updateHeader()
+@@ -1260,6 +1478,9 @@ void FolderWindow::updateHeader()
      m_back->setEnabled(model.canGoBack());
      m_forward->setEnabled(model.canGoForward());
      m_root->row->viewMode->updateMode(page->arrangement() != nullptr, model.isTrash());
@@ -591,7 +598,7 @@ index a600f4f..ab6b3f9 100644
  
      // A tab being dragged out or in keeps the bar up even with one tab, so
      // it can be dragged back.
-@@ -1277,6 +1493,172 @@ void FolderWindow::updateHeader()
+@@ -1279,6 +1500,173 @@ void FolderWindow::updateHeader()
      m_root->requestLayout();
  }
  
@@ -678,8 +685,9 @@ index a600f4f..ab6b3f9 100644
 +            if (FolderPage* page = currentPage())
 +                page->openUrl(path);
 +        });
-+        std::string icon = folder.path == "/" ? "computer" : standardFolderIconName(folder.path);
-+        menu.setItemIcon(row, icon.empty() ? "folder" : icon);
++        // The icon theme's small folders are drawn for a light menu; this takes
++        // the text's colour.
++        menu.setItemGlyph(row, "folder");
 +    }
 +}
 +
@@ -724,8 +732,8 @@ index a600f4f..ab6b3f9 100644
 +    const toolbar::Items items = m_root->row->toolbarItems();
 +    m_menu = std::make_unique<ui::Menu>();
 +    if (index >= 0 && size_t(index) < items.size() && items[size_t(index)] != toolbar::kLocation) {
-+        m_menu->addItem(tr("Remove Item"), [items, index] {
-+            Preferences::instance().setToolbarItems(toolbar::withoutItem(items, index));
++        m_menu->addItem(tr("Remove Item"), [this, items, index] {
++            m_root->row->commitToolbar(toolbar::withoutItem(items, index));
 +        });
 +        m_menu->addSeparator();
 +    }
@@ -764,7 +772,7 @@ index a600f4f..ab6b3f9 100644
  void FolderWindow::updateBackground()
  {
      const bool active = m_window->isActive();
-@@ -1460,6 +1842,10 @@ void FolderWindow::buildMainMenu()
+@@ -1462,6 +1850,10 @@ void FolderWindow::buildMainMenu()
      view->addSeparator();
      const size_t refresh = view->addItem(tr("Refresh"), onPage([](FolderPage& page) { page.model().refresh(); }));
      view->setItemKeyEquivalent(refresh, "F5", 0);
@@ -775,7 +783,7 @@ index a600f4f..ab6b3f9 100644
      view->onAboutToShow = [this, prepare, view, icons, list, columns, hidden, preview] {
          prepare();
          const Preferences& preferences = Preferences::instance();
-@@ -1479,27 +1865,7 @@ void FolderWindow::buildMainMenu()
+@@ -1481,27 +1873,7 @@ void FolderWindow::buildMainMenu()
      };
      sort->onAboutToShow = [this, sort] {
          sort->clear();
@@ -804,7 +812,7 @@ index a600f4f..ab6b3f9 100644
      };
  
      ui::Menu* go = m_mainMenu->addSubmenu(tr("Go"));
-@@ -1537,6 +1903,31 @@ void FolderWindow::buildMainMenu()
+@@ -1539,6 +1911,31 @@ void FolderWindow::buildMainMenu()
      m_window->setMainMenu(m_mainMenu.get());
  }
  
@@ -872,6 +880,62 @@ index 65e0396..ba57658 100644
      void openPlace(const std::string& path);
      // The server the current page is in as a guest: sign in, and come back.
      void connectAs(const std::string& folder);
+diff --git a/src/views/pathbar.cpp b/src/views/pathbar.cpp
+index 03c9847..6b2a235 100644
+--- a/src/views/pathbar.cpp
++++ b/src/views/pathbar.cpp
+@@ -272,6 +272,10 @@ void Breadcrumbs::pointerRelease(const ui::PointerEvent& event)
+         onEmptyClicked();
+         return;
+     }
++    if (!m_dragged && pressed == -1 && event.button == ui::MouseButton::Right && onEmptyContextMenu) {
++        onEmptyContextMenu(mapToWindow(event.position));
++        return;
++    }
+     if (m_dragged || pressed == -1 || crumbAt(event.position) != pressed)
+         return;
+ 
+@@ -388,6 +392,10 @@ PathBar::PathBar()
+             onOpenInNewWindow(path);
+     };
+     m_crumbs->onEmptyClicked = [this] { openEditor(); };
++    m_crumbs->onEmptyContextMenu = [this](ui::PointF position) {
++        if (onContextMenu)
++            onContextMenu(position);
++    };
+     // A window opened on a new mount can come before the mount's own listing does.
+     m_mountsChanged = MountsClient::instance().mountsChanged.connect([this] {
+         if (!m_url.empty())
+@@ -621,6 +629,8 @@ void PathBar::pointerRelease(const ui::PointerEvent& event)
+ {
+     if (!m_dragged && event.button == ui::MouseButton::Left)
+         openEditor();
++    else if (!m_dragged && event.button == ui::MouseButton::Right && onContextMenu)
++        onContextMenu(mapToWindow(event.position));
+ }
+ 
+ } // namespace fm
+diff --git a/src/views/pathbar.h b/src/views/pathbar.h
+index f4fdf2b..c6a746c 100644
+--- a/src/views/pathbar.h
++++ b/src/views/pathbar.h
+@@ -46,6 +46,7 @@ public:
+     std::function<void(const std::string& path)> onOpenInNewWindow;
+     // A press outside every crumb.
+     std::function<void()> onEmptyClicked;
++    std::function<void(ui::PointF windowPosition)> onEmptyContextMenu;
+     // A press moved past the drag distance.
+     std::function<void()> onDragStarted;
+ 
+@@ -108,6 +109,8 @@ public:
+     std::function<void(const std::string& path)> onEditorAccepted;
+     std::function<void(const std::string& path)> onOpenInNewTab;
+     std::function<void(const std::string& path)> onOpenInNewWindow;
++    // A right click outside every crumb.
++    std::function<void(ui::PointF windowPosition)> onContextMenu;
+     // The editor gave the keys back to the folder view.
+     std::function<void()> onFinished;
+ 
 diff --git a/src/views/toolbar.cpp b/src/views/toolbar.cpp
 new file mode 100644
 index 0000000..67aeb40
@@ -1748,10 +1812,10 @@ index ceb99e2..6f80b6a 100644
      int ticks = 0;
 diff --git a/tests/toolbar_test.cpp b/tests/toolbar_test.cpp
 new file mode 100644
-index 0000000..5fa52fd
+index 0000000..3fd31e3
 --- /dev/null
 +++ b/tests/toolbar_test.cpp
-@@ -0,0 +1,302 @@
+@@ -0,0 +1,323 @@
 +// SPDX-FileCopyrightText: 2026 KintsugiOS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -1763,6 +1827,7 @@ index 0000000..5fa52fd
 +#include "model/pathbarmodel.h"
 +#include "views/folderpage.h"
 +#include "views/folderwindow.h"
++#include "views/pathbar.h"
 +#include "views/toolbar.h"
 +
 +#include "base/url.h"
@@ -1909,6 +1974,8 @@ index 0000000..5fa52fd
 +        preferences.setToolbarItems({"location", "space", "path"});
 +    }
 +    EXPECT_EQ(fm::Preferences(file).toolbarItems(), (Items {"location", "space", "path"}));
++    fm::Preferences(file).setToolbarItems({});
++    EXPECT_TRUE(fm::Preferences(file).toolbarItems().empty());
 +}
 +
 +TEST_F(ToolbarTest, PathButtonListsTheFoldersAbove)
@@ -1971,10 +2038,13 @@ index 0000000..5fa52fd
 +
 +    // Out of it.
 +    drag(middle(find("newFolderButton")), {400, 600});
-+    EXPECT_EQ(stored(), (Items {"navigation", "path", "location", "view", "search"}));
++    // That is the default set again, which is stored as nothing.
++    EXPECT_TRUE(stored().empty());
++    EXPECT_FALSE(shown("newFolderButton"));
 +    // The path bar stays.
 +    drag(middle(find("pathBar")), {400, 600});
-+    EXPECT_EQ(stored(), (Items {"navigation", "path", "location", "view", "search"}));
++    EXPECT_TRUE(stored().empty());
++    EXPECT_TRUE(shown("pathBar"));
 +
 +    // Two gaps, one after the other.
 +    drag(middle(find("sample-space")), {end, 20});
@@ -1984,7 +2054,22 @@ index 0000000..5fa52fd
 +
 +    // The default set puts all of it back.
 +    drag(middle(find("default-view")), {500, 20});
-+    EXPECT_EQ(stored(), fm::toolbar::defaultItems());
++    EXPECT_TRUE(stored().empty());
++    EXPECT_TRUE(shown("pathButton"));
++    EXPECT_TRUE(shown("searchButton"));
++}
++
++// The path bar fills the toolbar: where it is empty, a right click is the toolbar's.
++TEST_F(ToolbarTest, RightClickBesideTheCrumbsIsTheToolbars)
++{
++    auto* bar = dynamic_cast<fm::PathBar*>(find("pathBar"));
++    ASSERT_TRUE(bar && bar->onContextMenu);
++    int clicks = 0;
++    bar->onContextMenu = [&](ui::PointF) { ++clicks; };
++    const double middle = bar->geometry().height / 2;
++    ui::TestInput::click(window(), bar->mapToWindow({bar->geometry().width - 10, middle}), ui::MouseButton::Right);
++    EXPECT_EQ(clicks, 1);
++    EXPECT_FALSE(bar->isEditing());
 +}
 +
 +TEST_F(ToolbarTest, LetGoOutsideTheToolbarNothingChanges)
