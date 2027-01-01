@@ -1,0 +1,27 @@
+Connect to Server: show the addresses of the recent servers
+
+The rows have no width of their own and did not ask for the one of the list, so
+they were 0 px wide: only the icon was there, and no row could be clicked. On a
+Mac the list shows the addresses, and a click puts one into the field.
+
+diff --git a/src/dialogs/serverdialogs.cpp b/src/dialogs/serverdialogs.cpp
+index 8cfa603..edee342 100644
+--- a/src/dialogs/serverdialogs.cpp
++++ b/src/dialogs/serverdialogs.cpp
+@@ -164,7 +164,7 @@ public:
+         base::EventLoop::current()->post([gone] {});
+         const auto servers = m_dialog->m_places.recentServers();
+         for (const std::string& server : servers) {
+-            recent->addChild<RecentServer>(
++            auto* row = recent->addChild<RecentServer>(
+                     server,
+                     [this](const std::string& address, int clicks) {
+                         if (clicks == 2)
+@@ -176,6 +176,7 @@ public:
+                         m_dialog->m_places.removeRecentServer(address);
+                         rebuild();
+                     });
++            row->setLayoutHints({.fillWidth = true});
+         }
+         recentTitle->setVisible(!servers.empty());
+         recent->setVisible(!servers.empty());
