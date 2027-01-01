@@ -254,7 +254,7 @@ The tests are `MainMenuTest` in `filemanager-tests`, and `main_menu_protocol_tes
 ## Users and Shared
 
 `/home` is called "Users" in the file manager and `/home/Shared` "Shared"
-(`patches/filemanager/0116`), as on a Mac. [kintsugios-look](https://github.com/kintsugios/look)
+(`patches/filemanager/0116`), as on a Mac. [kintsugios-base](https://github.com/kintsugios/base)
 makes that folder, and `/Users` as a link to `/home`. A path such as `/Users/anna` opens
 `/home/anna`, and the link is not listed, as it would be a second "Users".
 The Disk Utility does not take `Shared` for a user (`patches/disk-utility/0008`).
