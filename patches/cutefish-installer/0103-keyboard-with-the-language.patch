@@ -1,0 +1,171 @@
+The keyboard follows the language at once, not with the next page
+
+The menu bar leads to a terminal while the first page is open. It had the US layout until
+"Continue", although the language was already chosen there.
+
+diff --git a/src/installerwindow.cpp b/src/installerwindow.cpp
+index fe86893..5c30841 100644
+--- a/src/installerwindow.cpp
++++ b/src/installerwindow.cpp
+@@ -228,6 +228,8 @@ void InstallerWindow::languageChosen()
+     const std::vector<std::string> languages {m_language->selectedLanguage().code};
+     if (!bus || !service.send("setPreferredLanguagesQuietly", languages))
+         CF_WARNING(kLog) << "cutefish-installer: cannot ask the session to change the language";
++    // At once, not with the next page: the menu bar leads to a terminal from here.
++    loadKeyboards();
+ }
+ 
+ void InstallerWindow::activate()
+@@ -608,8 +610,10 @@ void InstallerWindow::suggestLanguage()
+     if (language.empty())
+         return;
+     const size_t index = installerLanguageFor(language);
+-    if (installerLanguages()[index].code == m_language->selectedLanguage().code)
++    if (installerLanguages()[index].code == m_language->selectedLanguage().code) {
++        loadKeyboards();
+         return;
++    }
+     m_language->selectLanguage(index);
+     languageChosen();
+ }
+@@ -656,6 +660,23 @@ std::string InstallerWindow::locale() const
+ {
+     if (!m_locale.empty())
+         return m_locale;
++    return suggestedRegion();
++}
++
++// The region of the language chosen: what the computer says, where it is, or the language's own.
++std::string InstallerWindow::suggestedRegion() const
++{
++    const std::string& code = m_language->selectedLanguage().code;
++    const std::vector<Choice> regions = regionsOf(code);
++    const auto has = [&regions](const std::string& id) {
++        return std::any_of(regions.begin(), regions.end(), [&id](const Choice& region) { return region.id == id; });
++    };
++    const std::string known = valueOf<std::string>(m_defaults, "language");
++    if (has(known))
++        return known;
++    const std::string here = code.substr(0, code.find('_')) + '_' + valueOf<std::string>(m_location, "country");
++    if (has(here))
++        return here;
+     const std::string& locale = m_language->selectedLanguage().locale;
+     return locale.substr(0, locale.find('.'));
+ }
+@@ -667,18 +688,8 @@ void InstallerWindow::loadRegions()
+     const auto has = [&regions](const std::string& id) {
+         return std::any_of(regions.begin(), regions.end(), [&id](const Choice& region) { return region.id == id; });
+     };
+-    if (!has(m_locale)) {
+-        // Of another language: what the computer says, or the language's own.
+-        m_locale.clear();
+-        const std::string known = valueOf<std::string>(m_defaults, "language");
+-        const std::string here = code.substr(0, code.find('_')) + '_' + valueOf<std::string>(m_location, "country");
+-        if (has(known))
+-            m_locale = known;
+-        else if (has(here))
+-            m_locale = here;
+-        else
+-            m_locale = locale();
+-    }
++    if (!has(m_locale)) // none yet, or one of another language
++        m_locale = suggestedRegion();
+     m_region->setChoices(std::move(regions), m_locale);
+     updateButtons();
+ }
+@@ -687,7 +698,9 @@ void InstallerWindow::loadKeyboards()
+ {
+     m_keyboard->setLoading();
+     updateButtons();
+-    m_backend.loadKeyboards(locale(), [this](std::vector<Row> rows, std::string error) {
++    // On the page for the language the region may still be that of another one.
++    const std::string language = m_step == Step::Language ? suggestedRegion() : locale();
++    m_backend.loadKeyboards(language, [this, language](std::vector<Row> rows, std::string error) {
+         if (!error.empty()) {
+             m_keyboard->setError(error);
+             updateButtons();
+@@ -695,7 +708,7 @@ void InstallerWindow::loadKeyboards()
+         }
+         std::vector<Choice> choices;
+         std::string suggested;
+-        const std::string known = valueOf<std::string>(m_defaults, "language") == locale()
++        const std::string known = valueOf<std::string>(m_defaults, "language") == language
+                 ? valueOf<std::string>(m_defaults, "keyboard")
+                 : std::string();
+         bool hasKnown = false;
+@@ -705,8 +718,8 @@ void InstallerWindow::loadKeyboards()
+                 suggested = choices.back().id;
+             hasKnown = hasKnown || choices.back().id == known;
+         }
+-        if (m_layoutLocale != locale()) {
+-            m_layoutLocale = locale();
++        if (m_layoutLocale != language) {
++            m_layoutLocale = language;
+             m_layout = hasKnown ? known : suggested;
+         }
+         m_backend.setKeyboardLayout(m_layout);
+diff --git a/src/installerwindow.h b/src/installerwindow.h
+index 1d63858..e1f61f0 100644
+--- a/src/installerwindow.h
++++ b/src/installerwindow.h
+@@ -111,6 +111,7 @@ private:
+     void backClicked();
+     void otherClicked();
+     void languageChosen();
++    std::string suggestedRegion() const;
+     void suggestLanguage();
+     void loadNetworks();
+     void connectNetwork();
+diff --git a/tests/flow_test.cpp b/tests/flow_test.cpp
+index d3177d9..3819375 100644
+--- a/tests/flow_test.cpp
++++ b/tests/flow_test.cpp
+@@ -183,3 +183,48 @@ TEST(InstallerWindow, renewsWithTheSettingsFound)
+     EXPECT_EQ(savedOn, "/dev/sdb1");
+     ASSERT_TRUE(next(Step::Result));
+ }
++
++// The menu bar leads to a terminal while the first page is still open: the
++// keyboard is the one of the language marked there.
++TEST(InstallerWindow, theKeyboardFollowsTheLanguageAtOnce)
++{
++    int argc = 1;
++    char name[] = "installer-tests";
++    char* argv[] = {name, nullptr};
++    ui::Application app(argc, argv, ui::Application::Platform::Headless);
++    base::EventLoop& loop = app.loop();
++    const auto open = [&loop] { return base::dbus::Connection::open(base::dbus::Connection::Bus::Session, &loop); };
++    const std::unique_ptr<base::dbus::Connection> services = open();
++    const std::unique_ptr<base::dbus::Connection> bus = open();
++    if (!services || !bus)
++        GTEST_SKIP() << "No session bus";
++
++    std::string layout;
++    base::dbus::Object keyboard(services.get(), "/org/cutefish/Keyboard1", "org.cutefish.Keyboard1");
++    keyboard.addMethod("setLayout", [&layout](const std::string& value) {
++        layout = value;
++        return true;
++    });
++    base::dbus::Object service(services.get(), installer::kPath, installer::kInterface);
++    // As a Mac's firmware says it, without the layout
++    service.addMethod("GetDefaults", [] { return Row {{"language", text("de_DE")}}; });
++    service.addMethod("GetLocation", [] { return Row {}; });
++    service.addMethod("GetKeyboards", [](const std::string& language) {
++        return std::vector<Row> {{{"id", text("de")}, {"name", text("German")}, {"suggested", Variant(language == "de_DE")}},
++                                 {{"id", text("fr")}, {"name", text("French")}, {"suggested", Variant(language == "fr_FR")}}};
++    });
++    ASSERT_TRUE(keyboard.publish());
++    ASSERT_TRUE(service.publish());
++    if (!services->requestName("org.cutefish.Keyboard1"))
++        GTEST_SKIP() << "The session's own keyboard service is on this bus";
++    ASSERT_TRUE(services->requestName(installer::kService));
++
++    Backend backend(bus.get(), bus.get());
++    InstallerWindow window(backend);
++    window.window().show();
++    EXPECT_TRUE(runUntil(loop, [&] { return layout == "de"; })) << layout;
++    window.languagePage()->selectLanguage(installerLanguageFor("fr_FR"));
++    window.languagePage()->onSelectionChanged();
++    EXPECT_TRUE(runUntil(loop, [&] { return layout == "fr"; })) << layout;
++    EXPECT_EQ(window.step(), Step::Language);
++}
