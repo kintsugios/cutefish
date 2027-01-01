@@ -243,6 +243,8 @@ Two patches of the compositor belong to it:
 
 - `0120`: an entry of the menu bar may bring windows of its application to the front.
   Without it the window list and Bring All to Front do nothing.
+- `0128`: a window without menus, such as the preferences of an application, keeps the menus of its application.
+- `0129`: shortcuts with a symbol show the symbol (⌘-) instead of its name (⌘minus).
 - `0121`: with the desktop in front the menu bar shows the name of the file manager,
   as a Mac shows "Finder", not "Desktop".
 

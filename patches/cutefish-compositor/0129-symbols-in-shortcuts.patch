@@ -1,0 +1,48 @@
+Menus show the symbols of shortcuts instead of their names
+
+Programs send symbols by their X11 name, so menus showed ⌘apostrophe and
+⌘minus. They now show ⌘' and ⌘-.
+
+diff --git a/src/accelerators/menu_shortcut.cpp b/src/accelerators/menu_shortcut.cpp
+index 25d21a4..2f8c258 100644
+--- a/src/accelerators/menu_shortcut.cpp
++++ b/src/accelerators/menu_shortcut.cpp
+@@ -82,6 +82,14 @@ std::string keyText(const std::string &key, uint32_t keysym, bool symbols)
+         char name[64];
+         return xkb_keysym_get_name(keysym, name, sizeof(name)) > 0 ? name : std::string();
+     }
++    if (key.size() > 1) {
++        // Programs send symbols by their X11 name, such as "minus": show what is
++        // on the key. Keys that type nothing visible keep their name.
++        char text[8];
++        if (xkb_keysym_to_utf8(keysym, text, sizeof(text)) > 1 && static_cast<unsigned char>(text[0]) > 0x20
++            && text[0] != 0x7f)
++            return text;
++    }
+     return key;
+ }
+ 
+diff --git a/tests/menu_shortcut_test.cpp b/tests/menu_shortcut_test.cpp
+index 8f416ad..1738185 100644
+--- a/tests/menu_shortcut_test.cpp
++++ b/tests/menu_shortcut_test.cpp
+@@ -61,6 +61,19 @@ TEST(MenuShortcut, CommandShowsTheSymbolsOfAMacKeyboard)
+     EXPECT_EQ("F5", menuShortcutText("F5", 0, command, false, false, nullptr));
+ }
+ 
++TEST(MenuShortcut, SymbolsSentByNameAreShownAsSymbols)
++{
++    const auto command = input::ShortcutConvention::Command;
++    const auto pc = input::ShortcutConvention::Pc;
++    EXPECT_EQ("\u2318-", menuShortcutText("minus", kControl, command, false, false, nullptr));
++    EXPECT_EQ("\u2318=", menuShortcutText("equal", kControl, command, false, false, nullptr));
++    EXPECT_EQ("\u2325\u2318]", menuShortcutText("bracketright", kControlAlt, command, false, false, nullptr));
++    EXPECT_EQ("Ctrl+'", menuShortcutText("apostrophe", kControl, pc, false, false, nullptr));
++    EXPECT_EQ("Ctrl+space", menuShortcutText("space", kControl, pc, false, false, nullptr));
++    EXPECT_EQ("Ctrl+Delete", menuShortcutText("Delete", kControl, pc, false, false, nullptr));
++    EXPECT_EQ("Ctrl+Page_Up", menuShortcutText("Page_Up", kControl, pc, false, false, nullptr));
++}
++
+ TEST(MenuShortcut, TellsTheKeysOfTheCompositorsOwnActions)
+ {
+     input_test::TemporaryDirectory directory;

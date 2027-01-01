@@ -1,0 +1,228 @@
+A window without menus keeps those of its application
+
+The bar went empty while a window without menus was active, such as the
+preferences of an application. As on macOS the menus belong to the application:
+the bar now shows those of the window it belongs to, or of the application's
+window that was active last. Another application of the same process keeps its own.
+
+diff --git a/src/shell/menubar/application_menu.cpp b/src/shell/menubar/application_menu.cpp
+index 6e82d6d..61ab3ae 100644
+--- a/src/shell/menubar/application_menu.cpp
++++ b/src/shell/menubar/application_menu.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "shell/menubar/application_menu.h"
+ 
++#include <algorithm>
+ #include <set>
+ #include <vector>
+ 
+@@ -45,17 +46,27 @@ ApplicationMenu::ApplicationMenu(base::dbus::Connection *bus, TaskWindows &windo
+         pruneImports();
+     };
+ 
+-    m_subscriptions.push_back(m_windows.activeWindowChanged.connect([this](uint64_t) { scheduleUpdate(); }));
++    m_subscriptions.push_back(m_windows.activeWindowChanged.connect([this](uint64_t id) {
++        std::erase(m_recent, id);
++        if (id)
++            m_recent.push_back(id);
++        scheduleUpdate();
++    }));
+     m_subscriptions.push_back(m_windows.windowChanged.connect([this](uint64_t id, uint32_t changes) {
+         constexpr uint32_t relevant =
+                 kTitleChange | kAppIdChange | kPidChange | kApplicationMenuChange | kSkipTaskbarChange;
+-        if (id == m_windows.activeWindow() && (changes & relevant))
++        // The active window may show the menus of another one.
++        if ((changes & (kApplicationMenuChange | kParentChange))
++            || (id == m_windows.activeWindow() && (changes & relevant)))
+             scheduleUpdate();
+         if (changes & (kApplicationMenuChange | kSkipTaskbarChange))
+             prefetch(id);
+     }));
+     m_subscriptions.push_back(m_windows.windowAdded.connect([this](uint64_t id) { prefetch(id); }));
+-    m_subscriptions.push_back(m_windows.windowRemoved.connect([this](uint64_t) { scheduleUpdate(); }));
++    m_subscriptions.push_back(m_windows.windowRemoved.connect([this](uint64_t id) {
++        std::erase(m_recent, id);
++        scheduleUpdate();
++    }));
+     m_subscriptions.push_back(m_tasks.windowEntryChanged.connect([this](uint64_t id) {
+         if (id == m_windows.activeWindow())
+             scheduleUpdate();
+@@ -76,6 +87,8 @@ ApplicationMenu::ApplicationMenu(base::dbus::Connection *bus, TaskWindows &windo
+ 
+     for (uint64_t id : m_windows.windows())
+         prefetch(id);
++    if (const uint64_t active = m_windows.activeWindow())
++        m_recent.push_back(active);
+     update();
+ }
+ 
+@@ -125,6 +138,42 @@ ApplicationMenu::Address ApplicationMenu::addressOf(uint64_t window) const
+     return address;
+ }
+ 
++bool ApplicationMenu::hasMenu(uint64_t window) const
++{
++    const TaskWindow *client = m_windows.window(window);
++    return client && (client->mainMenu || !importKey(addressOf(window)).empty());
++}
++
++// As on macOS the menus belong to the application: a window without menus,
++// such as its preferences, keeps those of the window it belongs to, or of the
++// application's window that was active last.
++uint64_t ApplicationMenu::menuWindow(uint64_t window) const
++{
++    const TaskWindow *client = m_windows.window(window);
++    if (!client || hasMenu(window))
++        return window;
++
++    std::set<uint64_t> seen{window};
++    for (const TaskWindow *above = m_windows.window(client->parent); above && seen.insert(above->id).second;
++         above = m_windows.window(above->parent)) {
++        if (hasMenu(above->id))
++            return above->id;
++    }
++
++    // One process may run several applications, which the id tells apart.
++    const auto shares = [&](uint64_t id) {
++        const TaskWindow *other = m_windows.window(id);
++        return other && id != window && other->isTaskListWindow() && client->pid > 0 && other->pid == client->pid
++                && other->appId == client->appId && hasMenu(id);
++    };
++    if (const auto it = std::find_if(m_recent.rbegin(), m_recent.rend(), shares); it != m_recent.rend())
++        return *it;
++    const std::vector<uint64_t> windows = m_windows.windows();
++    if (const auto it = std::find_if(windows.begin(), windows.end(), shares); it != windows.end())
++        return *it;
++    return window;
++}
++
+ ApplicationMenu::Import *ApplicationMenu::importFor(const Address &address)
+ {
+     const std::string key = importKey(address);
+@@ -262,12 +311,13 @@ void ApplicationMenu::update()
+         return;
+     }
+ 
+-    if (const TaskWindow *client = m_windows.window(m_windows.activeWindow()); client && client->mainMenu) {
++    const uint64_t window = menuWindow(m_windows.activeWindow());
++    if (const TaskWindow *client = m_windows.window(window); client && client->mainMenu) {
+         commit(title, client->mainMenu.get(), client->mainMenu);
+         return;
+     }
+ 
+-    const Address address = addressOf(m_windows.activeWindow());
++    const Address address = addressOf(window);
+     Import *import = importFor(address);
+     if (!import) {
+         commit(title, nullptr);
+diff --git a/src/shell/menubar/application_menu.h b/src/shell/menubar/application_menu.h
+index 26a4d45..5b224da 100644
+--- a/src/shell/menubar/application_menu.h
++++ b/src/shell/menubar/application_menu.h
+@@ -69,6 +69,9 @@ private:
+     static std::string importKey(const Address &address);
+     Import *importFor(const Address &address);
+     Address addressOf(uint64_t window) const;
++    bool hasMenu(uint64_t window) const;
++    // The window whose menus are shown while this one is active.
++    uint64_t menuWindow(uint64_t window) const;
+     void prefetch(uint64_t window);
+     void onImported(const std::string &key, int32_t id);
+     void dropService(const std::string &service);
+@@ -85,6 +88,8 @@ private:
+     TaskManager &m_tasks;
+     AppMenuRegistrar *m_registrar;
+     bool m_desktop = false;
++    // The windows that were active, the last one at the end.
++    std::vector<uint64_t> m_recent;
+     std::string m_title;
+     compositor::MenuModel *m_menu = nullptr;
+     // A main menu stays while shown, even after its client let it go.
+diff --git a/tests/shell/app_menus_test.cpp b/tests/shell/app_menus_test.cpp
+index 365dbc8..5b2617d 100644
+--- a/tests/shell/app_menus_test.cpp
++++ b/tests/shell/app_menus_test.cpp
+@@ -891,6 +891,82 @@ TEST_F(AppMenusTest, AMainMenuShowsItsApplicationMenuUnderTheName)
+     EXPECT_EQ((std::vector<int32_t> {10, 20}), menu->activated);
+ }
+ 
++TEST_F(AppMenusTest, AWindowWithoutMenusKeepsThoseOfItsApplication)
++{
++    const auto editorWindow = [](const std::string &title, const std::string &menuLabel) {
++        auto menu = std::make_shared<FakeMainMenu>();
++        menu->add(0, 1, menuLabel);
++        menu->add(1, 10, "Open");
++        shell::TaskWindow window;
++        window.appId = "editor";
++        window.title = title;
++        window.pid = 4343;
++        window.mainMenu = menu;
++        return window;
++    };
++    const auto last = [&] { return titles().back(); };
++    const uint64_t first = windows->add(editorWindow("One", "First"));
++    const uint64_t second = windows->add(editorWindow("Two", "Second"));
++
++    shell::TaskWindow preferences;
++    preferences.appId = "editor";
++    preferences.title = "Preferences";
++    preferences.pid = 4343;
++    const uint64_t dialog = windows->add(preferences);
++
++    // The window that was active last.
++    windows->setActive(second);
++    ASSERT_TRUE(test::runUntil([&] { return last() == "Second"; }));
++    windows->setActive(first);
++    ASSERT_TRUE(test::runUntil([&] { return last() == "First"; }));
++    windows->setActive(dialog);
++    test::runFor(std::chrono::milliseconds(50));
++    EXPECT_EQ("First", last());
++
++    // The window it belongs to comes before that.
++    windows->change(dialog, [&](shell::TaskWindow &window) { window.parent = second; }, shell::kParentChange);
++    EXPECT_TRUE(test::runUntil([&] { return last() == "Second"; }));
++
++    // Its own menus come first, and the shown ones may go while it is active.
++    auto own = std::make_shared<FakeMainMenu>();
++    own->add(0, 1, "Own");
++    windows->change(dialog, [&](shell::TaskWindow &window) { window.mainMenu = own; }, shell::kApplicationMenuChange);
++    EXPECT_TRUE(test::runUntil([&] { return last() == "Own"; }));
++    windows->change(dialog, [&](shell::TaskWindow &window) { window.mainMenu = nullptr; },
++                    shell::kApplicationMenuChange);
++    EXPECT_TRUE(test::runUntil([&] { return last() == "Second"; }));
++    windows->remove(second);
++    EXPECT_TRUE(test::runUntil([&] { return last() == "First"; }));
++    windows->change(first, [&](shell::TaskWindow &window) { window.mainMenu = nullptr; }, shell::kApplicationMenuChange);
++    EXPECT_TRUE(test::runUntil([&] { return view->model().count() == 2; }));
++}
++
++TEST_F(AppMenusTest, AnotherApplicationsMenusAreNotBorrowed)
++{
++    auto menu = std::make_shared<FakeMainMenu>();
++    menu->add(0, 1, "File");
++    shell::TaskWindow editor;
++    editor.appId = "editor";
++    editor.title = "Editor";
++    editor.pid = 4343;
++    editor.mainMenu = menu;
++    windows->setActive(windows->add(editor));
++    ASSERT_TRUE(test::runUntil([&] { return view->model().count() == 3; }));
++
++    shell::TaskWindow other;
++    other.title = "Other";
++    other.appId = "editor";
++    other.pid = 5454;
++    windows->setActive(windows->add(other));
++    EXPECT_TRUE(test::runUntil([&] { return view->model().count() == 2; })) << "another process";
++
++    other.appId = "player";
++    other.pid = 4343;
++    windows->setActive(windows->add(other));
++    test::runFor(std::chrono::milliseconds(50));
++    EXPECT_EQ(2, int(view->model().count())) << "another application of the same process";
++}
++
+ TEST_F(AppMenusTest, AnApplicationThatLeavesTakesItsOpenMenu)
+ {
+     auto application = std::make_unique<test::DBusTestClient>();
