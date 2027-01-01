@@ -73,8 +73,8 @@ Not submitted yet:
 - the search (`cutefish-compositor/0105`): not as it is, as Cutefish doesn't want it [inside the compositor](https://github.com/cutefishos/cutefish-compositor/pull/89)
 
 What is KintsugiOS's own stays here and is not offered: its look and name, iCloud, the installer, the disk encryption
-with its login (`cutefish-dm/0101`, `settings/0110`, `settings/0111`), and RescueOS (`disk-utility/0007`,
-`settings/0113`).
+with its login (`cutefish-dm/0101`, `settings/0110`, `settings/0111`), RescueOS (`disk-utility/0007`,
+`settings/0113`), and going back to an earlier state of the system (`settings/0114`).
 
 ## How
 

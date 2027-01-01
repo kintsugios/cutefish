@@ -434,9 +434,9 @@ shown. `cups-browsed` may bring a printer back that was removed.
 The tests are `printers_test` in `settings-logic-tests` and `settings-scenario-tests`.
 With `SETTINGS_TEST_PRINTER` set they also change a real CUPS: only in a container.
 
-## Disk encryption and Startup Disk
+## Disk encryption, Startup Disk and earlier states
 
-Two places in System Settings that only show with the package behind them:
+Three places in System Settings that only show with the package behind them:
 
 - **Privacy > Disk encryption** (`settings/0110`, `settings/0111`) is the switch for
   [encryption](https://github.com/kintsugios/encryption), with the recovery key. A disk
@@ -445,6 +445,9 @@ Two places in System Settings that only show with the package behind them:
   access to the disk and could not hand it on.
 - **General > Startup Disk** (`settings/0113`) restarts into RescueOS, through
   [boot](https://github.com/kintsugios/boot).
+- **General > Software Update** (`settings/0114`) lists the states of the system from before
+  the last updates and goes back to one, through
+  [snapshots](https://github.com/kintsugios/snapshots).
 
 ## Folders in the Dock
 

@@ -1,0 +1,500 @@
+Software Update: the earlier states of the system, and the way back to one
+
+The package kintsugios-snapshots makes a snapshot before every update. The page lists the
+newest ones under the updates and goes back to one, with a restart. Without the package,
+or while there is no snapshot, the page is as it was.
+
+diff --git a/po/de.po b/po/de.po
+index 44fa85f..387cc1f 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -3807,3 +3807,51 @@ msgstr "Control Strip, fn-Taste, Funktionstasten"
+ #: src/window/pagelist.cpp
+ msgid "Touch Bar, F1, F2"
+ msgstr "Touch Bar, F1, F2"
++
++#: src/pages/softwareupdate/snapshots.cpp
++msgid "Earlier states of the system"
++msgstr "Frühere Stände des Systems"
++
++#: src/pages/softwareupdate/snapshots.cpp
++msgid "The system could not go back. Nothing has changed."
++msgstr "Das Zurückgehen hat nicht geklappt. Es wurde nichts geändert."
++
++#: src/pages/softwareupdate/snapshots.cpp
++msgid "KintsugiOS keeps the system as it was before every update. If something no longer works after an update, go back. Your files, passwords and known networks stay as they are now."
++msgstr "KintsugiOS bewahrt vor jedem Update den Stand des Systems auf. Funktioniert nach einem Update etwas nicht mehr, gehen Sie einfach zurück. Ihre Dateien, Passwörter und bekannten Netzwerke bleiben, wie sie jetzt sind."
++
++#: src/pages/softwareupdate/snapshots.cpp
++msgid "Before an update"
++msgstr "Vor einem Update"
++
++#: src/pages/softwareupdate/snapshots.cpp
++msgid "Before an update: {packages}"
++msgstr "Vor einem Update: {packages}"
++
++#: src/pages/softwareupdate/snapshots.cpp
++msgid "Before going back"
++msgstr "Vor dem Zurückgehen"
++
++#: src/pages/softwareupdate/snapshots.cpp
++msgid "Made automatically"
++msgstr "Automatisch erstellt"
++
++#: src/pages/softwareupdate/snapshots.cpp
++msgid "Made by hand"
++msgstr "Von Hand erstellt"
++
++#: src/pages/softwareupdate/snapshots.cpp
++msgid "Go Back…"
++msgstr "Zurückgehen …"
++
++#: src/pages/softwareupdate/snapshots.cpp
++msgid "Go back to this state?"
++msgstr "Zu diesem Stand zurückgehen?"
++
++#: src/pages/softwareupdate/snapshots.cpp
++msgid "The system and its programs become what they were on {date}. Your files stay. The applications close and the computer restarts, so save your work first. You can return to today's state in the same way."
++msgstr "Das System und seine Programme werden wieder so, wie sie am {date} waren. Ihre Dateien bleiben. Die Programme werden geschlossen, und der Computer startet neu. Sichern Sie also vorher Ihre Arbeit. Zum heutigen Stand kommen Sie auf demselben Weg wieder."
++
++#: src/pages/softwareupdate/snapshots.cpp
++msgid "Go Back and Restart"
++msgstr "Zurückgehen und neu starten"
+diff --git a/src/pages/softwareupdate/snapshots.cpp b/src/pages/softwareupdate/snapshots.cpp
+new file mode 100644
+index 0000000..e335645
+--- /dev/null
++++ b/src/pages/softwareupdate/snapshots.cpp
+@@ -0,0 +1,180 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "pages/softwareupdate/snapshots.h"
++
++#include <cstdlib>
++#include <utility>
++
++#include <unistd.h>
++
++#include "base/i18n.h"
++#include "base/json.h"
++#include "base/locale.h"
++#include "ui/button.h"
++#include "ui/color_provider.h"
++#include "ui/label.h"
++#include "ui/layout.h"
++#include "widgets/card.h"
++#include "widgets/listrow.h"
++#include "widgets/metrics.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using cutefish::i18n::format;
++using cutefish::i18n::tr;
++
++namespace settings {
++
++namespace {
++
++// pkexec's own exit codes: not allowed, and the question for it dismissed.
++constexpr int kNotAuthorized = 127;
++constexpr int kDismissed = 126;
++// The newest ones; Timeshift shows the rest.
++constexpr size_t kShown = 5;
++
++// For tests, called without pkexec
++const char* directTool()
++{
++    return std::getenv("KINTSUGIOS_SNAPSHOTS");
++}
++
++std::string toolPath()
++{
++    return directTool() ? directTool() : "/usr/sbin/kintsugios-snapshots";
++}
++
++bool startTool(base::Process& process, std::vector<std::string> arguments)
++{
++    if (directTool())
++        return process.start(toolPath(), arguments);
++    arguments.insert(arguments.begin(), toolPath());
++    return process.start("pkexec", arguments);
++}
++
++std::string reasonText(const std::string& kind, const std::string& comment)
++{
++    if (kind == "update") {
++        // The comment ends with what was updated, in parentheses
++        const size_t open = comment.find('(');
++        if (open == std::string::npos || comment.back() != ')')
++            return tr("Before an update");
++        // TRANSLATORS: {packages} names what was updated, such as "curl + 3".
++        return format(tr("Before an update: {packages}"),
++                      {{"packages", comment.substr(open + 1, comment.size() - open - 2)}});
++    }
++    if (kind == "before-restore")
++        return tr("Before going back");
++    if (kind == "schedule")
++        return tr("Made automatically");
++    return comment.empty() ? std::string(tr("Made by hand")) : comment;
++}
++
++} // namespace
++
++SnapshotsSection::SnapshotsSection(Window& window, std::function<void()> restart)
++    : Section(tr("Earlier states of the system"))
++    , m_window(window)
++    , m_restart(std::move(restart))
++{
++    setName("snapshots");
++    setVisible(false);
++    m_card = addChild<Card>(Card::Style::List);
++    m_problem = addChild<Footnote>(tr("The system could not go back. Nothing has changed."));
++    m_problem->setName("snapshots:problem");
++    m_problem->setColor(accent::red);
++    m_problem->setVisible(false);
++    addChild<Footnote>(
++            tr("KintsugiOS keeps the system as it was before every update. If something no longer works after an "
++               "update, go back. Your files, passwords and known networks stay as they are now."));
++    m_list.onFinished = [this](int exitCode, bool crashed) {
++        if (crashed || exitCode != 0)
++            return;
++        std::vector<Snapshot> snapshots;
++        const auto list = base::json::Value::parse(m_list.standardOutput()).value_or(base::json::Value());
++        for (const base::json::Value& entry : list.toArray()) {
++            if (!entry["usable"].toBool() || snapshots.size() == kShown)
++                continue;
++            snapshots.push_back({entry["name"].toString(),
++                                 base::Locale::system().toString(
++                                         base::DateTime::fromSecondsSinceEpoch(entry["created"].toInt()),
++                                         base::Locale::FormatType::Short),
++                                 reasonText(entry["kind"].toString(), entry["comment"].toString())});
++        }
++        show(std::move(snapshots));
++    };
++    reload();
++}
++
++void SnapshotsSection::reload()
++{
++    if (access(toolPath().c_str(), X_OK) == 0 && !m_list.isRunning())
++        startTool(m_list, {"list"});
++}
++
++void SnapshotsSection::show(std::vector<Snapshot> snapshots)
++{
++    setVisible(!snapshots.empty());
++    if (snapshots == m_snapshots)
++        return;
++    m_snapshots = std::move(snapshots);
++    for (ListRow* row : m_rows)
++        m_card->takeChild(row);
++    m_rows.clear();
++    m_buttons.clear();
++    for (const Snapshot& snapshot : m_snapshots) {
++        ListRow* row = m_card->addChild<ListRow>();
++        row->setInteractive(false);
++        row->setMinimumRowHeight(metrics::twoLineRowHeight);
++        ColumnLayout* texts = row->addContent<ColumnLayout>();
++        texts->setSpacing(metrics::textSpacing);
++        texts->setLayoutHints({.fillWidth = true, .verticalAlignment = Alignment::Center});
++        texts->addChild<Label>(snapshot.date)->setLayoutHints({.fillWidth = true});
++        Label* reason = texts->addChild<SecondaryLabel>(snapshot.reason);
++        reason->setElide(Label::Elide::Right);
++        reason->setLayoutHints({.fillWidth = true});
++        Button* button = row->addContent<Button>(tr("Go Back…"));
++        button->setName("snapshots:restore:" + snapshot.name);
++        button->setEnabled(!m_restore.isRunning());
++        button->onClicked = [this, snapshot] { confirm(snapshot); };
++        m_rows.push_back(row);
++        m_buttons.push_back(button);
++    }
++}
++
++void SnapshotsSection::confirm(const Snapshot& snapshot)
++{
++    m_problem->setVisible(false);
++    m_confirm = std::make_unique<ConfirmDialog>(
++            &m_window, tr("Go back to this state?"),
++            // TRANSLATORS: {date} is a date with the time.
++            format(tr("The system and its programs become what they were on {date}. Your files stay. The applications "
++                      "close and the computer restarts, so save your work first. You can return to today's state in "
++                      "the same way."),
++                   {{"date", snapshot.date}}));
++    m_confirm->setCancelText(tr("Cancel"));
++    m_confirm->setConfirmText(tr("Go Back and Restart"));
++    m_confirm->onAccepted = [this, name = snapshot.name] { restore(name); };
++    m_confirm->show();
++}
++
++void SnapshotsSection::restore(const std::string& name)
++{
++    const auto setEnabled = [this](bool enabled) {
++        for (Button* button : m_buttons)
++            button->setEnabled(enabled);
++    };
++    m_restore.onFinished = [this, setEnabled](int exitCode, bool crashed) {
++        if (!crashed && exitCode == 0) {
++            m_restart();
++            return;
++        }
++        setEnabled(true);
++        m_problem->setVisible(crashed || (exitCode != kDismissed && exitCode != kNotAuthorized));
++    };
++    setEnabled(false);
++    if (!startTool(m_restore, {"restore", name}))
++        m_restore.onFinished(-1, true);
++}
++
++} // namespace settings
+diff --git a/src/pages/softwareupdate/snapshots.h b/src/pages/softwareupdate/snapshots.h
+new file mode 100644
+index 0000000..86b6ca2
+--- /dev/null
++++ b/src/pages/softwareupdate/snapshots.h
+@@ -0,0 +1,63 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <functional>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "base/process.h"
++#include "ui/dialog_window.h"
++#include "widgets/sections.h"
++
++namespace cutefish::ui {
++class Button;
++class Window;
++}
++
++namespace settings {
++
++class Card;
++class ListRow;
++
++// The states of the system the computer can go back to: the package
++// kintsugios-snapshots makes one before every update. Hidden without it, and
++// while there is none.
++class SnapshotsSection : public Section
++{
++public:
++    // restart runs once the computer starts with the old state.
++    SnapshotsSection(cutefish::ui::Window& window, std::function<void()> restart);
++
++    // Reads the list again.
++    void reload();
++
++private:
++    struct Snapshot
++    {
++        std::string name;
++        std::string date;
++        std::string reason;
++
++        bool operator==(const Snapshot&) const = default;
++    };
++
++    void show(std::vector<Snapshot> snapshots);
++    void confirm(const Snapshot& snapshot);
++    void restore(const std::string& name);
++
++    cutefish::ui::Window& m_window;
++    std::function<void()> m_restart;
++    // Apart, so a list that is read does not stop the way back.
++    cutefish::base::Process m_list;
++    cutefish::base::Process m_restore;
++    std::vector<Snapshot> m_snapshots;
++    std::vector<ListRow*> m_rows;
++    std::vector<cutefish::ui::Button*> m_buttons;
++    std::unique_ptr<cutefish::ui::ConfirmDialog> m_confirm;
++    Card* m_card;
++    Footnote* m_problem;
++};
++
++} // namespace settings
+diff --git a/src/pages/softwareupdate/softwareupdatepage.cpp b/src/pages/softwareupdate/softwareupdatepage.cpp
+index fd684a0..c473f2e 100644
+--- a/src/pages/softwareupdate/softwareupdatepage.cpp
++++ b/src/pages/softwareupdate/softwareupdatepage.cpp
+@@ -13,6 +13,7 @@
+ #include "base/i18n.h"
+ #include "base/signal.h"
+ #include "cutefish/packagekit/updates.h"
++#include "pages/softwareupdate/snapshots.h"
+ #include "pages/softwareupdate/softwareupdate.h"
+ #include "ui/button.h"
+ #include "ui/color_mixer.h"
+@@ -230,6 +231,8 @@ public:
+         header->addChild<View>()->setLayoutHints({.fillWidth = true});
+         m_listCard = m_list->addChild<Card>(Card::Style::List);
+ 
++        m_snapshots = content()->addChild<SnapshotsSection>(window.window(), [this] { m_update.restart(); });
++
+         m_subscription = m_update.changed.connect([this] { update(); });
+         // Application icons come once the registry has read the desktop entries.
+         m_registry = base::ApplicationRegistry::instance().changed.connect([this] {
+@@ -271,6 +274,10 @@ private:
+     void update()
+     {
+         const SoftwareUpdate::State state = m_update.state();
++        // An update has made one
++        if (state != SoftwareUpdate::State::Updating && m_lastState == SoftwareUpdate::State::Updating)
++            m_snapshots->reload();
++        m_lastState = state;
+         if (state == SoftwareUpdate::State::Checking || state == SoftwareUpdate::State::Updating)
+             m_lastBusyState = state;
+         const uint64_t count = m_update.updates().size();
+@@ -348,6 +355,7 @@ private:
+     SoftwareUpdate m_update;
+     base::Subscription m_subscription;
+     base::Subscription m_registry;
++    SoftwareUpdate::State m_lastState = SoftwareUpdate::State::Unknown;
+     SoftwareUpdate::State m_lastBusyState = SoftwareUpdate::State::Checking;
+     std::vector<SoftwareUpdate::Update> m_shownUpdates;
+ 
+@@ -355,6 +363,7 @@ private:
+     ColumnLayout* m_list;
+     IconButton* m_check;
+     Card* m_listCard;
++    SnapshotsSection* m_snapshots;
+     std::vector<ListRow*> m_rows;
+     std::unique_ptr<ConfirmDialog> m_confirm;
+ };
+diff --git a/tests/scenarios/softwareupdate_snapshots_test.cpp b/tests/scenarios/softwareupdate_snapshots_test.cpp
+new file mode 100644
+index 0000000..7178a7c
+--- /dev/null
++++ b/tests/scenarios/softwareupdate_snapshots_test.cpp
+@@ -0,0 +1,129 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <gtest/gtest.h>
++
++#include <algorithm>
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++#include <memory>
++
++#include "base/dbus.h"
++#include "pages/softwareupdate/softwareupdate.h"
++#include "scenario.h"
++#include "softwareupdate_fake.h"
++#include "ui/button.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using namespace settings;
++using settings::testing::FakeService;
++
++namespace {
++
++constexpr const char* kTwo = R"json([{"name": "b", "created": 1798835297, "kind": "update", "comment": "x (curl + 3)", "usable": true},
++ {"name": "a", "created": 1798800000, "kind": "schedule", "comment": "", "usable": true},
++ {"name": "old", "created": 1798700000, "kind": "schedule", "comment": "", "usable": false}])json";
++
++// Stands in for kintsugios-snapshots: "restore" leaves a file.
++struct SnapshotsTest : ::testing::Test
++{
++    void SetUp() override
++    {
++        SoftwareUpdate::setPackageKitBus(base::dbus::Connection::session());
++        service = std::make_unique<FakeService>();
++        ASSERT_TRUE(service->ownPackageKit());
++        std::filesystem::create_directories(directory);
++        setenv("KINTSUGIOS_SNAPSHOTS", tool.c_str(), 1);
++    }
++
++    void TearDown() override
++    {
++        unsetenv("KINTSUGIOS_SNAPSHOTS");
++        std::filesystem::remove_all(directory);
++        service.reset();
++        SoftwareUpdate::setPackageKitBus(nullptr);
++    }
++
++    void write(const std::string& list, const std::string& restore)
++    {
++        std::ofstream(directory + "/list") << list;
++        std::ofstream(tool) << "#!/bin/sh\ncd \"" << directory << "\"\ncase $1 in\nlist) cat list; echo x >asked ;;\nrestore) "
++                            << restore << " ;;\nesac\n";
++        std::filesystem::permissions(tool, std::filesystem::perms::owner_all);
++    }
++
++    bool exists(const char* name) const { return std::filesystem::exists(directory + "/" + name); }
++    size_t restarts() const { return size_t(std::count(service->calls.begin(), service->calls.end(), "restart")); }
++
++    const std::string directory = ::testing::TempDir() + "snapshots";
++    const std::string tool = directory + "/tool";
++    std::unique_ptr<FakeService> service;
++};
++
++} // namespace
++
++TEST_F(SnapshotsTest, GoesBackAndRestartsOnceConfirmed)
++{
++    write(kTwo, "echo $2 >restored");
++    Scenario scenario("softwareupdate");
++    TestDriver& driver = scenario.driver;
++    ASSERT_TRUE(TestDriver::waitFor([&] { driver.layout(); return driver.shows("snapshots:restore:b"); }));
++    EXPECT_TRUE(driver.shows("snapshots:restore:a"));
++    EXPECT_FALSE(driver.shows("snapshots:restore:old"));
++    const char* shots = std::getenv("ENCRYPTION_SHOTS");
++    if (shots)
++        scenario.settingsWindow().window().grab().savePng(std::string(shots) + "/snapshots.png");
++
++    driver.click("snapshots:restore:a");
++    ASSERT_TRUE(driver.dialog());
++    if (shots)
++        driver.dialog()->grab().savePng(std::string(shots) + "/snapshots-confirm.png");
++    scenario.dialog()->typeKey(key::Escape);
++    ASSERT_TRUE(TestDriver::waitFor([&] { return !driver.dialog(); }));
++    EXPECT_FALSE(exists("restored"));
++
++    driver.click("snapshots:restore:a");
++    scenario.dialog()->typeKey(key::Return);
++    EXPECT_TRUE(TestDriver::waitFor([&] { return restarts() == 1; }));
++    std::string name;
++    std::ifstream(directory + "/restored") >> name;
++    EXPECT_EQ(name, "a");
++}
++
++TEST_F(SnapshotsTest, DoesNotRestartWhenItFails)
++{
++    write(kTwo, "echo x >tried; exit 126");
++    Scenario scenario("softwareupdate");
++    TestDriver& driver = scenario.driver;
++    ASSERT_TRUE(TestDriver::waitFor([&] { driver.layout(); return driver.shows("snapshots:restore:b"); }));
++    const auto* button = driver.find<Button>("snapshots:restore:b");
++    const auto restore = [&] {
++        driver.click("snapshots:restore:b");
++        scenario.dialog()->typeKey(key::Return);
++        ASSERT_TRUE(TestDriver::waitFor([&] { return exists("tried") && button->isEnabled(); }));
++    };
++    restore();
++    EXPECT_FALSE(driver.shows("snapshots:problem"));
++    std::filesystem::remove(directory + "/tried");
++    write(kTwo, "echo x >tried; exit 1");
++    restore();
++    EXPECT_TRUE(TestDriver::waitFor([&] { driver.layout(); return driver.shows("snapshots:problem"); }));
++    EXPECT_EQ(restarts(), 0u);
++}
++
++TEST_F(SnapshotsTest, AnUpdateBringsANewOne)
++{
++    write("[]", "exit 1");
++    Scenario scenario("softwareupdate");
++    TestDriver& driver = scenario.driver;
++    ASSERT_TRUE(TestDriver::waitFor([&] { return exists("asked"); }));
++    EXPECT_FALSE(driver.shows("snapshots"));
++    service->state = "updating";
++    service->change();
++    ASSERT_TRUE(TestDriver::waitFor([&] { driver.layout(); return driver.shows("softwareupdate:progress"); }));
++    write(kTwo, "exit 1");
++    service->state = "up-to-date";
++    service->change();
++    EXPECT_TRUE(TestDriver::waitFor([&] { driver.layout(); return driver.shows("snapshots:restore:b"); }));
++}
