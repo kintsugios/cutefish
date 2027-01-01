@@ -540,7 +540,7 @@ desktop, KintsugiOS uses Nemo.
 Of Cutefish's installer only the window is built. Its service, which erases the
 disk, is cut out; the window talks to the one in `iso-builder`, which keeps all
 data. The window also has pages of our own: Wi-Fi, region, keyboard, where to
-install, programs.
+install, programs, and from the menu the way back to an earlier state of a system (`0104`).
 
 Cutefish's calculator, clock and video player are built, too. Videos open in the
 video player by Cutefish's own defaults. `patches/calculator/0101` makes the
