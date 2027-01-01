@@ -1,0 +1,95 @@
+From 9eab11267036332a1c98a3d06a52c08d6d2775f9 Mon Sep 17 00:00:00 2001
+From: Christian Manivong <13945902+chrismanivong@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 00:46:00 +0100
+Subject: [PATCH] Time Travel among the controls of the menu bar
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/pages/menubar/menubarpage.cpp   | 17 +++++++++++++++++
+ tests/scenarios/timetravel_test.cpp | 22 +++++++++++++++++++++-
+ 2 files changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/src/pages/menubar/menubarpage.cpp b/src/pages/menubar/menubarpage.cpp
+index 6c5245c..ba561a1 100644
+--- a/src/pages/menubar/menubarpage.cpp
++++ b/src/pages/menubar/menubarpage.cpp
+@@ -154,6 +154,7 @@ public:
+         addControl(window, list, MenuBarSettings::kBluetooth, "bluetooth");
+         addControl(window, list, MenuBarSettings::kBattery, "battery");
+         addControl(window, list, MenuBarSettings::kSound, "sound");
++        addTimeTravel(window, list);
+     }
+ 
+ private:
+@@ -172,6 +173,22 @@ private:
+         m_watches.push_back(page->watchAvailability(window, [row](bool available) { row->setEnabled(available); }));
+     }
+ 
++    // No control of the shell's: a program of its own, which follows its file.
++    // Listed once it is installed.
++    void addTimeTravel(SettingsWindow& window, Card* list)
++    {
++        const PageInfo* page = findPage("timetravel");
++        if (!page || !page->watchAvailability)
++            return;
++        const std::string path = paths::cutefishConfig("timetravel");
++        ControlRow* row = list->addChild<ControlRow>(tr(page->title.c_str()), page->icon, page->iconColor);
++        row->setName("menubar:timetravel");
++        row->setChecked(Settings(path).boolValue("MenuBar/Show", true));
++        row->onToggled = [path](bool checked) { Settings(path).setValue("MenuBar/Show", checked); };
++        row->setVisible(page->initiallyAvailable);
++        m_watches.push_back(page->watchAvailability(window, [row](bool available) { row->setVisible(available); }));
++    }
++
+     MenuBarSettings m_settings;
+     std::vector<std::unique_ptr<AvailabilityWatch>> m_watches;
+ };
+diff --git a/tests/scenarios/timetravel_test.cpp b/tests/scenarios/timetravel_test.cpp
+index 6cd4762..d9f3230 100644
+--- a/tests/scenarios/timetravel_test.cpp
++++ b/tests/scenarios/timetravel_test.cpp
+@@ -7,8 +7,11 @@
+ #include <fstream>
+ #include <iterator>
+ #include <string>
++#include <unistd.h>
+ 
+ #include "base/i18n.h"
++#include "base/paths.h"
++#include "base/settings.h"
+ #include "scenario.h"
+ #include "ui/button.h"
+ #include "ui/switch.h"
+@@ -75,7 +78,7 @@ struct TimeTravelTest : ::testing::Test
+             window.grab().savePng(std::string(shots) + "/" + name + ".png");
+     }
+ 
+-    const std::string directory = ::testing::TempDir() + "timetravel";
++    const std::string directory = ::testing::TempDir() + "timetravel-" + std::to_string(::getpid());
+     const std::string tool = directory + "/tool";
+ };
+ 
+@@ -87,6 +90,23 @@ bool soon(Scenario& scenario, F condition)
+ 
+ } // namespace
+ 
++// The program in the menu bar follows this file.
++TEST_F(TimeTravelTest, IsAControlOfTheMenuBar)
++{
++    const std::string path = cutefish::base::paths::cutefishConfig("timetravel");
++    std::filesystem::remove(path);
++    Scenario scenario("menubar");
++    TestDriver& driver = scenario.driver;
++    ASSERT_TRUE(TestDriver::waitFor([&] { return driver.shows("menubar:timetravel"); }));
++    driver.click("menubar:timetravel");
++    EXPECT_FALSE(cutefish::base::Settings(path).boolValue("MenuBar/Show", true));
++    driver.click("menubar:timetravel");
++    EXPECT_TRUE(cutefish::base::Settings(path).boolValue("MenuBar/Show", false));
++    std::ifstream file(path);
++    EXPECT_NE(std::string(std::istreambuf_iterator<char>(file), {}).find("[MenuBar]\nShow=true"), std::string::npos);
++    std::filesystem::remove(path);
++}
++
+ TEST_F(TimeTravelTest, ConnectsAShareAndShowsTheRecoveryKey)
+ {
+     write("status", kNothing);
