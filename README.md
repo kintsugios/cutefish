@@ -247,6 +247,14 @@ Two patches of the compositor belong to it:
 The tests are `MainMenuTest` in `filemanager-tests`, and `main_menu_protocol_test` and
 `app_menus_test` of the compositor.
 
+## The menus for the Touch Bar
+
+`cutefish-compositor/0126` puts the active application and the menus the menu bar shows for it on
+the session bus, as `org.kintsugios.ActiveMenu1`. The
+[Touch Bar](https://github.com/kintsugios/touchbar) offers some of the entries as buttons. `Get`
+returns them, `Activate` chooses one, and only one that is shown and enabled; `Prepare` has the
+application bring a submenu up to date. `app_menus_test` covers it.
+
 ## The network in the file manager
 
 `patches/filemanager/0112` shows the computers of the network like the Finder: "Network"

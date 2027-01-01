@@ -1,0 +1,396 @@
+diff --git a/src/shell/menubar/active_menu_service.cpp b/src/shell/menubar/active_menu_service.cpp
+new file mode 100644
+index 0000000..05b6cbe
+--- /dev/null
++++ b/src/shell/menubar/active_menu_service.cpp
+@@ -0,0 +1,164 @@
++// Copyright 2027 The KintsugiOS Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "shell/menubar/active_menu_service.h"
++
++#include <chrono>
++#include <functional>
++
++#include "base/logging.h"
++#include "compositor/menu_model.h"
++#include "shell/common/task_windows.h"
++#include "shell/menubar/app_menus_model.h"
++#include "shell/shell.h"
++
++namespace cutefish::shell {
++
++namespace dbus = base::dbus;
++
++static const base::LogCategory cfActiveMenu("cutefish.shell.activemenu");
++
++// Against a menu that contains itself.
++static constexpr int kMaxDepth = 8;
++
++ActiveMenuService::ActiveMenuService(Shell *shell, AppMenusModel *model)
++    : m_shell(shell)
++    , m_model(model)
++    , m_bus(shell->bus())
++{
++    m_changedTimer.setSingleShot(true);
++    m_changedTimer.onTimeout = [this] {
++        if (m_object)
++            m_object->emitSignal("Changed");
++    };
++    if (!m_bus)
++        return;
++
++    auto object = std::make_unique<dbus::Object>(m_bus, kPath, kService);
++    object->addMethod(
++            "Get", "", "ssba(iissbib)",
++            [this](dbus::MethodCall &call) {
++                call.reply(applicationId(), m_model->applicationTitle(), m_model->isDesktop(), entries());
++            },
++            dbus::ArgumentNames{{}, {"applicationId", "title", "desktop", "entries"}});
++    object->addMethod("Activate", [this](int32_t id) { return activate(id); },
++                      dbus::ArgumentNames{{"id"}, {"activated"}});
++    object->addMethod("Prepare", [this](int32_t id) { prepare(id); }, dbus::ArgumentNames{{"id"}, {}});
++    object->addSignal("Changed", "");
++    if (!object->publish() || !m_bus->requestName(kService, dbus::Connection::DoNotQueue)) {
++        CF_WARNING(cfActiveMenu) << "Cannot serve" << kService;
++        return;
++    }
++    m_object = std::move(object);
++
++    m_subscriptions.push_back(m_model->switched.connect([this] {
++        watch();
++        scheduleChanged();
++    }));
++    m_subscriptions.push_back(m_model->rowsChanged.connect([this] { scheduleChanged(); }));
++    watch();
++}
++
++ActiveMenuService::~ActiveMenuService()
++{
++    m_menuSubscriptions.clear();
++    m_subscriptions.clear();
++    if (m_object && m_bus)
++        m_bus->releaseName(kService);
++}
++
++void ActiveMenuService::watch()
++{
++    m_menuSubscriptions.clear();
++    compositor::MenuModel *menu = m_model->shownMenu();
++    if (!menu)
++        return;
++    m_menuSubscriptions.push_back(menu->menuUpdated.connect([this](int32_t) { scheduleChanged(); }));
++    m_menuSubscriptions.push_back(menu->itemChanged.connect([this](int32_t) { scheduleChanged(); }));
++}
++
++void ActiveMenuService::scheduleChanged()
++{
++    // An application may change its entries one at a time.
++    if (!m_changedTimer.isActive())
++        m_changedTimer.start(std::chrono::milliseconds(20));
++}
++
++std::string ActiveMenuService::applicationId() const
++{
++    if (m_model->isDesktop())
++        return {};
++    const TaskWindows &windows = m_shell->taskWindows();
++    const TaskWindow *active = windows.window(windows.activeWindow());
++    return active ? active->appId : std::string();
++}
++
++std::vector<ActiveMenuService::Entry> ActiveMenuService::entries() const
++{
++    std::vector<Entry> result;
++    const compositor::MenuModel *menu = m_model->shownMenu();
++    if (!menu)
++        return result;
++    const std::function<void(const compositor::MenuItem &, int)> add = [&](const compositor::MenuItem &parent, int depth) {
++        for (const int32_t child : parent.children) {
++            const compositor::MenuItem *item = menu->item(child);
++            if (!item || item->separator || !item->visible)
++                continue;
++            std::string shortcut;
++            if (!item->shortcut.empty()) {
++                for (const std::string &key : item->shortcut.front())
++                    shortcut += (shortcut.empty() ? "" : "+") + key;
++            }
++            const bool toggles = item->toggle != compositor::MenuItem::Toggle::None;
++            result.emplace_back(item->id, parent.id, compositor::plainMenuLabel(item->label), shortcut, item->enabled,
++                                toggles ? item->toggleState : -1, item->hasSubmenu);
++            if (depth < kMaxDepth)
++                add(*item, depth + 1);
++        }
++    };
++    add(menu->root(), 0);
++    return result;
++}
++
++// Through the shown menu alone: ids of other applications' entries are known
++// to the models too.
++const compositor::MenuItem *ActiveMenuService::find(int32_t id) const
++{
++    const compositor::MenuModel *menu = m_model->shownMenu();
++    if (!menu || id == 0)
++        return nullptr;
++    const std::function<const compositor::MenuItem *(const compositor::MenuItem &, int)> search =
++            [&](const compositor::MenuItem &parent, int depth) -> const compositor::MenuItem * {
++        for (const int32_t child : parent.children) {
++            const compositor::MenuItem *item = menu->item(child);
++            if (!item || !item->visible)
++                continue;
++            if (child == id)
++                return item;
++            if (depth < kMaxDepth) {
++                if (const compositor::MenuItem *found = search(*item, depth + 1))
++                    return found;
++            }
++        }
++        return nullptr;
++    };
++    return search(menu->root(), 0);
++}
++
++bool ActiveMenuService::activate(int32_t id)
++{
++    const compositor::MenuItem *item = find(id);
++    if (!item || item->separator || item->hasSubmenu || !item->enabled)
++        return false;
++    m_model->shownMenu()->activate(id);
++    return true;
++}
++
++void ActiveMenuService::prepare(int32_t id)
++{
++    if (find(id))
++        m_model->shownMenu()->prepare(id);
++}
++
++} // namespace cutefish::shell
+diff --git a/src/shell/menubar/active_menu_service.h b/src/shell/menubar/active_menu_service.h
+new file mode 100644
+index 0000000..665b15f
+--- /dev/null
++++ b/src/shell/menubar/active_menu_service.h
+@@ -0,0 +1,71 @@
++// Copyright 2027 The KintsugiOS Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CUTEFISH_SHELL_MENUBAR_ACTIVE_MENU_SERVICE_H_
++#define CUTEFISH_SHELL_MENUBAR_ACTIVE_MENU_SERVICE_H_
++
++#include <cstdint>
++#include <memory>
++#include <string>
++#include <tuple>
++#include <vector>
++
++#include "base/dbus.h"
++#include "base/signal.h"
++#include "base/timer.h"
++
++namespace cutefish::compositor {
++class MenuModel;
++struct MenuItem;
++}
++
++namespace cutefish::shell {
++
++class AppMenusModel;
++class Shell;
++
++// The active application and the menus the menu bar shows for it, on the
++// session bus: the Touch Bar offers some of their entries as buttons.
++class ActiveMenuService
++{
++public:
++    static constexpr const char *kService = "org.kintsugios.ActiveMenu1";
++    static constexpr const char *kPath = "/org/kintsugios/ActiveMenu1";
++
++    // id, parent, label, shortcut ("Control+Shift+n"), enabled, toggle state
++    // (-1 for an entry without a check mark), whether it has a submenu.
++    using Entry = std::tuple<int32_t, int32_t, std::string, std::string, bool, int32_t, bool>;
++
++    // `model` outlives this.
++    ActiveMenuService(Shell *shell, AppMenusModel *model);
++    ~ActiveMenuService();
++
++    ActiveMenuService(const ActiveMenuService &) = delete;
++    ActiveMenuService &operator=(const ActiveMenuService &) = delete;
++
++    std::string applicationId() const;
++    // Visible entries without the separators, each after its parent.
++    std::vector<Entry> entries() const;
++    // False for an entry that is not in the shown menu or is disabled.
++    bool activate(int32_t id);
++    // The application brings the entries of that submenu up to date.
++    void prepare(int32_t id);
++
++private:
++    const compositor::MenuItem *find(int32_t id) const;
++    void watch();
++    void scheduleChanged();
++
++    Shell *m_shell;
++    AppMenusModel *m_model;
++    base::dbus::Connection *m_bus;
++    std::unique_ptr<base::dbus::Object> m_object;
++    std::vector<base::Subscription> m_menuSubscriptions;
++    std::vector<base::Subscription> m_subscriptions;
++    base::Timer m_changedTimer;
++};
++
++} // namespace cutefish::shell
++
++#endif // CUTEFISH_SHELL_MENUBAR_ACTIVE_MENU_SERVICE_H_
+diff --git a/src/shell/menubar/app_menus.cmake b/src/shell/menubar/app_menus.cmake
+index 8d53f99..75d56e1 100644
+--- a/src/shell/menubar/app_menus.cmake
++++ b/src/shell/menubar/app_menus.cmake
+@@ -1,6 +1,8 @@
+ find_package(CutefishClients REQUIRED COMPONENTS accounts)
+ 
+ add_library(cutefish-shell-app-menus STATIC
++    src/shell/menubar/active_menu_service.cpp
++    src/shell/menubar/active_menu_service.h
+     src/shell/menubar/app_menus_model.cpp
+     src/shell/menubar/app_menus_model.h
+     src/shell/menubar/app_menus_view.cpp
+diff --git a/src/shell/menubar/app_menus_model.cpp b/src/shell/menubar/app_menus_model.cpp
+index f0c35c3..9b898fa 100644
+--- a/src/shell/menubar/app_menus_model.cpp
++++ b/src/shell/menubar/app_menus_model.cpp
+@@ -16,6 +16,7 @@
+ #include "input/drag.h"
+ #include "input/seat.h"
+ #include "shell/shell.h"
++#include "shell/menubar/active_menu_service.h"
+ #include "shell/menubar/application_menu.h"
+ #include "shell/menubar/menu_popup.h"
+ #include "shell/menubar/power_actions.h"
+@@ -96,10 +97,17 @@ AppMenusModel::AppMenusModel(Shell *shell, AppMenuRegistrar *registrar, PowerAct
+     updateDesktop();
+     updateDesktopMenu();
+     updateShown();
++    m_activeMenuService = std::make_unique<ActiveMenuService>(shell, this);
++}
++
++const std::string &AppMenusModel::applicationTitle() const
++{
++    return m_applicationMenu->title();
+ }
+ 
+ AppMenusModel::~AppMenusModel()
+ {
++    m_activeMenuService.reset();
+     m_subscriptions.clear();
+     m_shownSubscriptions.clear();
+     m_popups.clear();
+diff --git a/src/shell/menubar/app_menus_model.h b/src/shell/menubar/app_menus_model.h
+index ca3b1c7..600072e 100644
+--- a/src/shell/menubar/app_menus_model.h
++++ b/src/shell/menubar/app_menus_model.h
+@@ -27,6 +27,7 @@ class MenuModel;
+ 
+ namespace cutefish::shell {
+ 
++class ActiveMenuService;
+ class ApplicationMenu;
+ class AppMenuRegistrar;
+ class MenuPopup;
+@@ -71,6 +72,10 @@ public:
+     void trigger(size_t row);
+ 
+     bool isDesktop() const { return m_desktop; }
++    const std::string &applicationTitle() const;
++    // Null for none.
++    compositor::MenuModel *shownMenu() const { return m_shown; }
++    ActiveMenuService *activeMenuService() const { return m_activeMenuService.get(); }
+ 
+     base::Signal<> rowsChanged;
+     // Comes before rowsChanged.
+@@ -122,6 +127,7 @@ private:
+     // By entry id.
+     std::map<int32_t, std::unique_ptr<MenuPopup>> m_popups;
+     std::vector<base::Subscription> m_subscriptions;
++    std::unique_ptr<ActiveMenuService> m_activeMenuService;
+ };
+ 
+ } // namespace cutefish::shell
+diff --git a/tests/shell/app_menus_test.cpp b/tests/shell/app_menus_test.cpp
+index 68da00d..365dbc8 100644
+--- a/tests/shell/app_menus_test.cpp
++++ b/tests/shell/app_menus_test.cpp
+@@ -25,6 +25,7 @@
+ #include "loop_test_util.h"
+ #include "scene/node.h"
+ #include "scene/scene.h"
++#include "shell/menubar/active_menu_service.h"
+ #include "shell/menubar/app_menus_view.h"
+ #include "shell/shell.h"
+ #include "shell/shell_data.h"
+@@ -1210,3 +1211,62 @@ TEST_F(AppMenusTest, TwoBarsShowOneSetOfMenusAndOneOpenAtATime)
+     EXPECT_EQ(-1, second->currentIndex());
+     view->closeMenu();
+ }
++
++TEST_F(AppMenusTest, TheShownMenuIsOnTheSessionBus)
++{
++    using Entries = std::vector<shell::ActiveMenuService::Entry>;
++    const auto menu = desktopMenus();
++    menu->setShortcut(10, {"Control", "n"});
++    menu->setEnabled(13, false);
++    const auto desktop = showDesktop(menu);
++
++    test::DBusTestClient client;
++    const std::string service = shell::ActiveMenuService::kService;
++    const std::string path = shell::ActiveMenuService::kPath;
++    client.listen(service);
++    test::runFor(std::chrono::milliseconds(50));
++
++    std::string applicationId;
++    std::string title;
++    bool isDesktop = false;
++    Entries entries;
++    ASSERT_TRUE(client.call(service, path, service, "Get").read(applicationId, title, isDesktop, entries));
++    EXPECT_EQ(applicationId, "");
++    EXPECT_TRUE(isDesktop);
++    ASSERT_EQ(entries.size(), 7u);
++    EXPECT_EQ(entries[0], shell::ActiveMenuService::Entry(1, 0, "File", "", true, -1, true));
++    EXPECT_EQ(entries[1], shell::ActiveMenuService::Entry(10, 1, "New Window", "Control+n", true, -1, false));
++    EXPECT_EQ(entries[3], shell::ActiveMenuService::Entry(13, 1, "Properties", "", false, -1, false));
++
++    const auto activate = [&](int32_t id) {
++        return client.call(service, path, service, "Activate", id).value<bool>().value_or(false);
++    };
++    EXPECT_TRUE(activate(10));
++    EXPECT_FALSE(activate(13)) << "disabled";
++    EXPECT_FALSE(activate(1)) << "a submenu";
++    EXPECT_FALSE(activate(99)) << "not in the menu";
++    EXPECT_EQ(menu->activated, std::vector<int32_t>({10}));
++
++    client.signalsSeen.clear();
++    client.call(service, path, service, "Prepare", int32_t(1));
++    EXPECT_EQ(menu->prepared(1), 1);
++    EXPECT_TRUE(test::runUntil([&] { return !client.signalsSeen.empty(); })) << "Changed";
++
++    // Another application's menu replaces it, and the old ids are dead.
++    const auto other = std::make_shared<FakeMainMenu>();
++    other->add(0, 50, "Shell");
++    other->add(50, 51, "New Tab");
++    shell::TaskWindow terminal;
++    terminal.appId = "terminal";
++    terminal.pid = 4242;
++    terminal.mainMenu = other;
++    windows->setActive(windows->add(terminal));
++    ASSERT_TRUE(test::runUntil([&] { return view->model().shownMenu() == other.get(); }));
++    ASSERT_TRUE(client.call(service, path, service, "Get").read(applicationId, title, isDesktop, entries));
++    EXPECT_EQ(applicationId, "terminal");
++    EXPECT_FALSE(isDesktop);
++    EXPECT_EQ(entries.size(), 2u);
++    EXPECT_FALSE(activate(10));
++    EXPECT_TRUE(activate(51));
++    EXPECT_EQ(menu->activated.size(), 1u);
++}
