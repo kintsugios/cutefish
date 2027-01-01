@@ -2,7 +2,7 @@ diff --git a/debian/cutefish-core/debian/control b/debian/cutefish-core/debian/c
 index 6cbc38e..289cc59 100644
 --- a/debian/cutefish-core/debian/control
 +++ b/debian/cutefish-core/debian/control
-@@ -38,7 +38,10 @@ Depends: accountsservice,
+@@ -38,7 +38,11 @@ Depends: accountsservice,
           ${misc:Depends},
           ${shlibs:Depends}
  Recommends: va-driver-all | va-driver,
@@ -10,6 +10,7 @@ index 6cbc38e..289cc59 100644
 +            systemd-coredump,
 +            cutefish-calculator,
 +            cutefish-clock,
++            cutefish-terminal,
 +            cutefish-video-player
  Description: CutefishOS System Components
   Provides the desktop session, system services and application launcher

@@ -532,8 +532,8 @@ Cutefish's calculator, clock and video player are built, too. Videos open in the
 video player by Cutefish's own defaults. `patches/calculator/0101` makes the
 calculator look and count as in macOS: orange operators, grey functions, a key
 that changes the sign, and the number format of the region.
-`patches/packaging/0006` lets `cutefish-core` recommend the three, so systems that
-already run KintsugiOS get them with an update, and each can be removed.
+`patches/packaging/0006` lets `cutefish-core` recommend the three and the terminal, so
+systems that already run KintsugiOS get them with an update, and each can be removed.
 
 The terminal is built, too. `patches/terminal/0101` gives it the look of Terminal in
 macOS 26: the colours of its profiles Clear Dark and Clear Light, following the
