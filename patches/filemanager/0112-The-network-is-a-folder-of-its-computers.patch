@@ -1146,8 +1146,22 @@ index ce722b6..7e059f1 100644
      std::vector<base::Subscription> m_subscriptions;
      std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
  };
+diff --git a/src/views/columnbrowser.cpp b/src/views/columnbrowser.cpp
+index ec5878b..53c598f 100644
+--- a/src/views/columnbrowser.cpp
++++ b/src/views/columnbrowser.cpp
+@@ -453,6 +453,9 @@ void ColumnBrowser::retranslate()
+ 
+ std::vector<std::string> ColumnBrowser::columnPaths(const std::string& path, const std::string& start)
+ {
++    // The network and the trash are in no folder: nothing leads up to "/" from there.
++    if (!path.starts_with('/'))
++        return {path};
+     const std::string folder = cleanPath(path);
+     const auto within = [&folder](const std::string& root) {
+         return folder == root || folder.starts_with(root == "/" ? root : root + '/');
 diff --git a/src/views/folderwindow.cpp b/src/views/folderwindow.cpp
-index 216d9a6..a600f4f 100644
+index 216d9a6..3beb917 100644
 --- a/src/views/folderwindow.cpp
 +++ b/src/views/folderwindow.cpp
 @@ -3,6 +3,8 @@
@@ -1285,7 +1299,16 @@ index 216d9a6..a600f4f 100644
      updateMounts();
  
      addShortcuts();
-@@ -898,6 +971,11 @@ void FolderWindow::openTabSelecting(const FolderPage::Start& start, int index)
+@@ -845,6 +918,8 @@ void FolderWindow::updateMounts()
+ void FolderWindow::recoverFolder(FolderPage* page)
+ {
+     std::string path = page->currentUrl();
++    if (!path.starts_with('/'))
++        return;
+     std::string removed;
+     std::error_code error;
+     while (path != "/" && !std::filesystem::is_directory(path, error)) {
+@@ -898,6 +973,11 @@ void FolderWindow::openTabSelecting(const FolderPage::Start& start, int index)
      tab.subscriptions.push_back(raw->model().notification.connect([this](const std::string& message) {
          notify(message);
      }));
@@ -1297,7 +1320,7 @@ index 216d9a6..a600f4f 100644
      tab.subscriptions.push_back(raw->model().countChanged.connect([this, raw] {
          if (currentPage() == raw)
              m_root->trashBar->requestLayout();
-@@ -1186,6 +1264,11 @@ void FolderWindow::updateHeader()
+@@ -1186,6 +1266,11 @@ void FolderWindow::updateHeader()
      m_root->tabsShown = m_tabs.size() > 1 || m_incoming || m_detaching;
      m_root->scopeShown = !model.searchText().empty();
      m_root->trashShown = model.isTrash() && model.searchText().empty();
@@ -1309,7 +1332,7 @@ index 216d9a6..a600f4f 100644
      m_root->scopeBar->setModel(&model, FolderModel::folderName(page->shownUrl()));
      m_root->trashBar->setModel(&model);
      const double height = headerHeight();
-@@ -1494,6 +1577,28 @@ void FolderWindow::openPlace(const std::string& path)
+@@ -1494,6 +1579,28 @@ void FolderWindow::openPlace(const std::string& path)
          page->openFrom(path, path);
  }
  
@@ -1393,12 +1416,49 @@ index e0b0251..4e44122 100644
  pkg_check_modules(FilemanagerTestSystemd REQUIRED IMPORTED_TARGET libsystemd)
  target_link_libraries(filemanager-tests PRIVATE fm-ui GTest::gtest PkgConfig::FilemanagerTestSystemd PkgConfig::LibArchive)
  target_compile_definitions(filemanager-tests PRIVATE
+diff --git a/tests/columnview_test.cpp b/tests/columnview_test.cpp
+index a188a4a..73702a6 100644
+--- a/tests/columnview_test.cpp
++++ b/tests/columnview_test.cpp
+@@ -383,6 +383,32 @@ TEST(ColumnPathsTest, StartsAtTheNearestRoot)
+     EXPECT_EQ(fm::ColumnBrowser::columnPaths(home + "/a/b"), (Paths {home, home + "/a", home + "/a/b"}));
+     // A name that only starts alike is not inside the home folder.
+     EXPECT_EQ(fm::ColumnBrowser::columnPaths(home + "x").front(), "/");
++    // No folder, so there is no way up to one.
++    for (const std::string url : {"network:/", "trash:/", "trash:///"}) {
++        EXPECT_EQ(fm::ColumnBrowser::columnPaths(url), Paths {url});
++        EXPECT_EQ(fm::ColumnBrowser::columnPaths(url, home), Paths {url});
++        EXPECT_EQ(fm::ColumnBrowser::columnPaths(url, url), Paths {url});
++    }
++}
++
++// Opened from the sidebar, a folder is where its columns start; the crumbs, the
++// path menu and Back leave it with openUrl and goBack.
++TEST_F(ColumnBrowserTest, APlaceIsLeftForTheNetworkAndTheTrash)
++{
++    for (const auto method : {fm::Preferences::Columns, fm::Preferences::Grid}) {
++        fm::Preferences::instance().setViewMethod(method);
++        for (const std::string url : {"network:/", "trash:/"}) {
++            m_page->openFrom(m_top, m_top);
++            ASSERT_EQ(m_page->currentUrl(), m_top);
++            m_page->openUrl(url);
++            EXPECT_EQ(m_page->currentUrl(), url);
++            m_page->openFrom(m_top, m_top);
++            m_page->goBack();
++            EXPECT_EQ(m_page->currentUrl(), url);
++            m_page->goBack();
++            EXPECT_EQ(m_page->currentUrl(), m_top);
++        }
++    }
+ }
+ 
+ TEST_F(ColumnBrowserTest, ShowsTheFoldersOfThePath)
 diff --git a/tests/network_test.cpp b/tests/network_test.cpp
 new file mode 100644
-index 0000000..04af12f
+index 0000000..2dbb8fc
 --- /dev/null
 +++ b/tests/network_test.cpp
-@@ -0,0 +1,443 @@
+@@ -0,0 +1,507 @@
 +// SPDX-FileCopyrightText: 2026 KintsugiOS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -1410,9 +1470,14 @@ index 0000000..04af12f
 +#include "model/foldermodel.h"
 +#include "model/pathbarmodel.h"
 +#include "model/places.h"
++#include "views/folderpage.h"
++#include "views/folderwindow.h"
 +
 +#include "base/dbus.h"
++#include "base/url.h"
 +#include "ui/application.h"
++#include "ui/test_input.h"
++#include "ui/window.h"
 +
 +#include <gtest/gtest.h>
 +
@@ -1577,6 +1642,30 @@ index 0000000..04af12f
 +
 +    std::vector<std::string> computers;
 +};
++
++struct WindowHost : public fm::FileManagerHost
++{
++public:
++    fm::FolderWindow* openFolderWindow(const fm::FolderPage::Start&, ui::Window*) override { return nullptr; }
++    void openFolders(const std::vector<std::string>&) override {}
++    void showProperties(const fm::FileItemList&, ui::Window*) override {}
++    void showOpenWith(const std::string&, ui::Window*) override {}
++    void confirmDelete(const std::vector<std::string>&, ui::Window*) override {}
++    void confirmEmptyTrash(ui::Window*) override {}
++    void confirmLaunch(const std::string&, ui::Window*) override {}
++    void windowClosed(fm::FolderWindow*) override {}
++};
++
++static ui::View* findView(ui::View* view, const std::string& name)
++{
++    if (view->name() == name)
++        return view;
++    for (const auto& child : view->children()) {
++        if (ui::View* found = findView(child.get(), name))
++            return found;
++    }
++    return nullptr;
++}
 +
 +std::vector<std::string> names()
 +{
@@ -1748,6 +1837,41 @@ index 0000000..04af12f
 +    EXPECT_TRUE(model.isNetwork());
 +    model.up();
 +    EXPECT_TRUE(model.isNetwork());
++}
++
++// The server was opened from the sidebar, so its columns start there; the
++// network is above that, and no folder.
++TEST(NetworkTest, TheCrumbLeadsFromAServerToTheNetwork)
++{
++    Mountd mountd;
++    fmtest::TemporaryDir server;
++    ASSERT_TRUE(server.isValid());
++    std::filesystem::create_directories(server.filePath("Music"));
++    mountd.setMounts({serverMount(server.path())});
++
++    WindowHost host;
++    fm::FolderPage::Start start;
++    start.url = base::url::fromLocalFile(server.path());
++    start.columnsRoot = start.url;
++    for (const auto method : {fm::Preferences::Grid, fm::Preferences::Columns}) {
++        fm::Preferences::instance().setViewMethod(method);
++        fm::FolderWindow folderWindow(&host, start, {900, 500});
++        folderWindow.show();
++        folderWindow.window().grab();
++        fm::FolderPage* page = folderWindow.currentPage();
++        page->openUrl(server.filePath("Music"));
++        ASSERT_EQ(page->currentUrl(), server.filePath("Music"));
++        folderWindow.window().grab();
++        ui::View* pathBar = findView(folderWindow.window().contentView(), "pathBar");
++        ASSERT_NE(pathBar, nullptr);
++        ui::TestInput::click(folderWindow.window(), pathBar->mapToWindow({20, pathBar->geometry().height / 2}));
++        EXPECT_EQ(page->currentUrl(), "network:/");
++        page->goBack();
++        EXPECT_EQ(page->currentUrl(), server.filePath("Music"));
++        page->goForward();
++        EXPECT_EQ(page->currentUrl(), "network:/");
++    }
++    fm::Preferences::instance().setViewMethod(fm::Preferences::Grid);
 +}
 +
 +TEST(NetworkTest, AComputerIsTriedAsAGuestBeforeItAsks)
