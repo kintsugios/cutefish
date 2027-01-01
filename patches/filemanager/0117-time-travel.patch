@@ -1,0 +1,1895 @@
+From 31fe80ff44492e9fad1a28df9aefca9cd3eceedf Mon Sep 17 00:00:00 2001
+From: Christian Manivong <13945902+chrismanivong@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 00:25:27 +0100
+Subject: [PATCH] Time Travel: a folder as it was, and back again
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CMakeLists.txt                 |   2 +
+ po/de.po                       |  56 +++
+ src/app/application.cpp        |  38 +-
+ src/app/application.h          |   4 +
+ src/app/main.cpp               |  13 +
+ src/core/timetravel.cpp        | 180 ++++++++
+ src/core/timetravel.h          |  83 ++++
+ src/model/foldermodel.cpp      |   4 +
+ src/model/foldermodel.h        |   2 +
+ src/views/folderwindow.cpp     |   5 +
+ src/views/folderwindow.h       |   2 +
+ src/views/timetravelwindow.cpp | 775 +++++++++++++++++++++++++++++++++
+ src/views/timetravelwindow.h   | 103 +++++
+ tests/CMakeLists.txt           |   2 +-
+ tests/capture.cpp              |  39 +-
+ tests/timetravel_test.cpp      | 284 ++++++++++++
+ 16 files changed, 1589 insertions(+), 3 deletions(-)
+ create mode 100644 src/core/timetravel.cpp
+ create mode 100644 src/core/timetravel.h
+ create mode 100644 src/views/timetravelwindow.cpp
+ create mode 100644 src/views/timetravelwindow.h
+ create mode 100644 tests/timetravel_test.cpp
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 3d82043..72223a5 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -121,6 +121,7 @@ add_library(fm-core STATIC
+     src/core/network.cpp
+     src/core/permissions.cpp
+     src/core/thumbnails.cpp
++    src/core/timetravel.cpp
+     src/core/windowsdiscovery.cpp
+     src/model/foldercontents.cpp
+     src/model/foldermodel.cpp
+@@ -154,6 +155,7 @@ add_library(fm-ui STATIC
+     src/views/renameeditor.cpp
+     src/views/sidebar.cpp
+     src/views/style.cpp
++    src/views/timetravelwindow.cpp
+     src/views/toolbar.cpp
+     src/views/viewmodebuttons.cpp
+     src/dialogs/archivepassworddialog.cpp
+diff --git a/po/de.po b/po/de.po
+index 1bea263..99c45be 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1516,3 +1516,59 @@ msgstr "Symbolleiste anpassen …"
+ #: src/views/folderwindow.cpp
+ msgid "Remove Item"
+ msgstr "Objekt entfernen"
++
++#: src/views/timetravelwindow.cpp
++msgid "Time Travel"
++msgstr "Time Travel"
++
++#: src/views/folderwindow.cpp
++msgid "Enter Time Travel"
++msgstr "Time Travel starten"
++
++#: src/views/timetravelwindow.cpp
++msgid "Earlier Version"
++msgstr "Ältere Version"
++
++#: src/views/timetravelwindow.cpp
++msgid "Later Version"
++msgstr "Neuere Version"
++
++#: src/views/timetravelwindow.cpp
++msgid "This folder did not exist at that time."
++msgstr "Diesen Ordner gab es zu diesem Zeitpunkt nicht."
++
++#: src/views/timetravelwindow.cpp
++msgid "This folder cannot be read."
++msgstr "Dieser Ordner kann nicht gelesen werden."
++
++#: src/views/timetravelwindow.cpp
++msgid "Looking for another version…"
++msgstr "Eine andere Version wird gesucht …"
++
++#: src/views/timetravelwindow.cpp
++msgid "There is no earlier version with changes."
++msgstr "Es gibt keine ältere Version mit Änderungen."
++
++#: src/views/timetravelwindow.cpp
++msgid "There is no later version with changes."
++msgstr "Es gibt keine neuere Version mit Änderungen."
++
++#: src/views/timetravelwindow.cpp
++msgid "The folder to restore to cannot be created."
++msgstr "Der Zielordner für die Wiederherstellung kann nicht erstellt werden."
++
++#: src/views/timetravelwindow.cpp
++msgid "Time Travel is not available."
++msgstr "Time Travel ist nicht verfügbar."
++
++#: src/views/timetravelwindow.cpp
++msgid "Looking for backups…"
++msgstr "Backups werden gesucht …"
++
++#: src/views/timetravelwindow.cpp
++msgid "The backups cannot be reached. Only the snapshots on this computer are shown."
++msgstr "Die Backups sind nicht erreichbar. Es werden nur die Schnappschüsse auf diesem Computer gezeigt."
++
++#: src/views/timetravelwindow.cpp
++msgid "There are no earlier versions yet."
++msgstr "Es gibt noch keine älteren Versionen."
+diff --git a/src/app/application.cpp b/src/app/application.cpp
+index 150805c..f49de3c 100644
+--- a/src/app/application.cpp
++++ b/src/app/application.cpp
+@@ -12,11 +12,13 @@
+ #include "core/mounts.h"
+ #include "core/notifications.h"
+ #include "core/standardfolders.h"
++#include "core/timetravel.h"
+ #include "core/thumbnails.h"
+ #include "model/foldermodel.h"
+ #include "ops/operations.h"
+ #include "preview/fontpreview.h"
+ #include "views/gridview.h"
++#include "views/timetravelwindow.h"
+ 
+ #include "base/application_bundle.h"
+ #include "base/application_registry.h"
+@@ -96,6 +98,7 @@ void Application::exportObjects()
+     m_fileManager->addMethod("openFiles", [this](const std::vector<std::string>& paths) { openFiles(paths); });
+     m_fileManager->addMethod("moveToTrash", [this](const std::vector<std::string>& paths) { moveToTrash(paths); });
+     m_fileManager->addMethod("emptyTrash", [this] { emptyTrash(); });
++    m_fileManager->addMethod("openTimeTravel", [this](const std::string& path) { openTimeTravel(path); });
+     thumbnails::serve(*m_fileManager);
+     m_fileManager->publish();
+ 
+@@ -265,6 +268,39 @@ void Application::emptyTrash()
+     m_dialogs->confirmEmptyTrash(nullptr);
+ }
+ 
++void Application::openTimeTravel(const std::string& path)
++{
++    for (const auto& open : m_timeTravels) {
++        if (!open->isLeaving()) {
++            open->window().activate();
++            return;
++        }
++    }
++    std::string folder = path;
++    if (folder.empty()) {
++        const FolderWindow* last = nullptr;
++        for (const FolderWindow* window : folderWindows()) {
++            if (!last || window->lastUsed() > last->lastUsed())
++                last = window;
++        }
++        if (last && last->currentPage())
++            folder = base::url::toLocalFile(FolderModel::resolve(last->currentPage()->shownUrl())).value_or("");
++    }
++    // Only the user folders are kept.
++    const auto inHomes = timeTravelFolder(folder);
++    const auto shown = inHomes ? inHomes : timeTravelFolder(homePath());
++    if (!shown || !timeTravelAvailable())
++        return;
++    auto travel = std::make_unique<TimeTravelWindow>(this, *shown);
++    TimeTravelWindow* raw = travel.get();
++    raw->onDone = [this, raw] {
++        std::erase_if(m_timeTravels, [raw](const auto& entry) { return entry.get() == raw; });
++        scheduleIdleCheck();
++    };
++    m_timeTravels.push_back(std::move(travel));
++    raw->show();
++}
++
+ void Application::showItems(const std::vector<std::string>& urls)
+ {
+     // One window per folder, with every item asked for in it selected.
+@@ -416,7 +452,7 @@ std::vector<std::string> Application::toUrls(const std::vector<std::string>& inp
+ 
+ bool Application::isIdle() const
+ {
+-    return m_windows.empty() && m_diskImageReads.empty() && m_bundlesToOpen.empty() && m_dialogs->isEmpty()
++    return m_windows.empty() && m_timeTravels.empty() && m_diskImageReads.empty() && m_bundlesToOpen.empty() && m_dialogs->isEmpty()
+             && (!m_preview || !m_preview->isVisible()) && OperationsClient::instance().activeTaskCount() == 0;
+ }
+ 
+diff --git a/src/app/application.h b/src/app/application.h
+index f532daa..a9cf950 100644
+--- a/src/app/application.h
++++ b/src/app/application.h
+@@ -26,6 +26,7 @@ class Dialogs;
+ class PreviewService;
+ class ChooserService;
+ class DesktopWindow;
++class TimeTravelWindow;
+ 
+ // The file manager process: its windows, its D-Bus services
+ // (org.cutefish.FileManager, org.freedesktop.FileManager1, Quick Look and,
+@@ -50,6 +51,7 @@ public:
+     void openFiles(const std::vector<std::string>& paths);
+     void moveToTrash(const std::vector<std::string>& paths);
+     void emptyTrash();
++    void openTimeTravel(const std::string& path) override;
+     // org.freedesktop.FileManager1
+     void showItems(const std::vector<std::string>& urls);
+     void showItemProperties(const std::vector<std::string>& urls);
+@@ -96,6 +98,8 @@ private:
+     std::unique_ptr<base::dbus::Object> m_freedesktop;
+     std::unique_ptr<PreviewService> m_preview;
+     std::unique_ptr<ChooserService> m_chooser;
++    // One on the screen; others are still restoring.
++    std::vector<std::unique_ptr<TimeTravelWindow>> m_timeTravels;
+     std::unique_ptr<ui::TrustedConnection> m_trustedConnection;
+     std::unique_ptr<DesktopWindow> m_desktop;
+     base::dbus::NameWatch m_nameWatch;
+diff --git a/src/app/main.cpp b/src/app/main.cpp
+index b5de0ae..343c62f 100644
+--- a/src/app/main.cpp
++++ b/src/app/main.cpp
+@@ -23,6 +23,7 @@ enum class Request {
+     Open,
+     EmptyTrash,
+     MoveToTrash,
++    TimeTravel,
+ };
+ 
+ // Relative paths are resolved here: the instance that serves the request has
+@@ -45,6 +46,11 @@ static std::vector<std::string> localPaths(const std::vector<std::string>& list)
+     return paths;
+ }
+ 
++static std::string timeTravelPath(const std::vector<std::string>& arguments)
++{
++    return arguments.empty() ? std::string() : localPaths(arguments).front();
++}
++
+ // Hands the request to the instance that holds the name. False when there is
+ // none, or it was quitting just now: then this process serves it.
+ static bool forward(base::dbus::Connection& bus, Request request, const std::vector<std::string>& arguments)
+@@ -60,11 +66,14 @@ static bool forward(base::dbus::Connection& bus, Request request, const std::vec
+             bus.newMethodCall("org.cutefish.FileManager", "/FileManager", "org.cutefish.FileManager",
+                               request == Request::EmptyTrash    ? "emptyTrash"
+                               : request == Request::MoveToTrash ? "moveToTrash"
++                              : request == Request::TimeTravel  ? "openTimeTravel"
+                                                                 : "openFiles");
+     if (request == Request::MoveToTrash)
+         call.append(localPaths(arguments));
+     else if (request == Request::Open)
+         call.append(formatUriList(arguments));
++    else if (request == Request::TimeTravel)
++        call.append(timeTravelPath(arguments));
+     return !bus.call(call).isError();
+ }
+ 
+@@ -78,6 +87,7 @@ int main(int argc, char** argv)
+     parser.addOption({"daemon", "Keep running for the session"});
+     parser.addOption({std::vector<std::string> {"e", "empty-trash"}, "Empty Trash"});
+     parser.addOption({std::vector<std::string> {"mtr", "move-to-trash"}, "Move To Trash"});
++    parser.addOption({"time-travel", "Show earlier versions of a folder"});
+     // The session hands the daemon its trusted Wayland connection for the desktop.
+     parser.addOption({"desktop-socket", "Show the desktop on this Wayland socket descriptor", "fd"});
+     parser.addOption({"desktop-window", "Show the desktop in an ordinary window"});
+@@ -100,6 +110,7 @@ int main(int argc, char** argv)
+     const bool dbusActivated = parser.isSet("dbus-activated");
+     const Request request = parser.isSet("empty-trash")    ? Request::EmptyTrash
+                             : parser.isSet("move-to-trash") ? Request::MoveToTrash
++                            : parser.isSet("time-travel")   ? Request::TimeTravel
+                                                             : Request::Open;
+     const std::vector<std::string> arguments = parser.positionalArguments();
+ 
+@@ -150,6 +161,8 @@ int main(int argc, char** argv)
+             application.emptyTrash();
+         else if (request == Request::MoveToTrash)
+             application.moveToTrash(localPaths(arguments));
++        else if (request == Request::TimeTravel)
++            application.openTimeTravel(timeTravelPath(arguments));
+         else
+             application.openFiles(formatUriList(arguments));
+         application.scheduleIdleCheck();
+diff --git a/src/core/timetravel.cpp b/src/core/timetravel.cpp
+new file mode 100644
+index 0000000..5306ae9
+--- /dev/null
++++ b/src/core/timetravel.cpp
+@@ -0,0 +1,180 @@
++// SPDX-FileCopyrightText: 2027 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "core/timetravel.h"
++
++#include "core/fileitem.h"
++
++#include "base/event_loop.h"
++#include "base/json.h"
++
++#include <algorithm>
++#include <cerrno>
++#include <cstdlib>
++#include <dirent.h>
++#include <fcntl.h>
++#include <filesystem>
++#include <sys/stat.h>
++#include <unistd.h>
++
++namespace fm {
++
++static constexpr const char* kTool = "/usr/libexec/kintsugios-time-travel";
++
++// For tests: a program in the service's place, and a folder in /home's.
++static const char* testTool()
++{
++    return std::getenv("KINTSUGIOS_TIME_TRAVEL");
++}
++
++static std::string homes()
++{
++    const char* folder = testTool() ? std::getenv("KINTSUGIOS_TIME_TRAVEL_HOMES") : nullptr;
++    return folder ? folder : "/home";
++}
++
++// The path below the root, without a slash at either end.
++static std::optional<std::string> below(const std::string& root, const std::string& path)
++{
++    if (!path.starts_with(root + "/"))
++        return std::nullopt;
++    std::string rest = path.substr(root.size() + 1);
++    while (!rest.empty() && rest.back() == '/')
++        rest.pop_back();
++    return rest.empty() ? std::nullopt : std::optional(rest);
++}
++
++std::optional<std::string> timeTravelFolder(const std::string& path)
++{
++    if (const auto folder = below(homes(), path))
++        return folder;
++    // /Users and the user's own links to folders in there.
++    std::error_code error;
++    const auto real = std::filesystem::weakly_canonical(path, error);
++    return error ? std::nullopt : below(homes(), real.string());
++}
++
++bool timeTravelAvailable()
++{
++    return testTool() || ::access(kTool, X_OK) == 0;
++}
++
++FolderSignature folderSignature(const std::string& path, const std::vector<std::string>& names, bool hidden)
++{
++    FolderSignature signature;
++    DIR* folder = ::opendir(path.c_str());
++    if (!folder) {
++        signature.error = errno;
++        return signature;
++    }
++    while (true) {
++        errno = 0;
++        const dirent* entry = ::readdir(folder);
++        if (!entry)
++            break;
++        const std::string name = entry->d_name;
++        if (name == "." || name == ".." || (!hidden && name.front() == '.'))
++            continue;
++        if (!names.empty() && std::find(names.begin(), names.end(), name) == names.end())
++            continue;
++        struct stat status {};
++        if (::fstatat(::dirfd(folder), entry->d_name, &status, AT_SYMLINK_NOFOLLOW) != 0)
++            continue;
++        // A folder's own size says nothing and differs between file systems.
++        signature.entries.push_back(name + '\0' + std::to_string(status.st_mode & S_IFMT) + ' '
++                                    + std::to_string(S_ISDIR(status.st_mode) ? 0 : status.st_size) + ' '
++                                    + std::to_string(status.st_mtime));
++    }
++    signature.error = errno;
++    ::closedir(folder);
++    std::sort(signature.entries.begin(), signature.entries.end());
++    return signature;
++}
++
++TimeTravelStates::TimeTravelStates()
++    : m_states {{homes(), 0}}
++{
++}
++
++TimeTravelStates::~TimeTravelStates()
++{
++    // It unmounts by itself when its input ends; killed, it could not.
++    m_process->onStandardOutput = nullptr;
++    if (!m_process->isRunning())
++        return;
++    m_process->onFinished = [process = m_process](int, bool) {
++        base::EventLoop::current()->post([process] { process->onFinished = nullptr; });
++    };
++    m_process->closeStandardInput();
++}
++
++void TimeTravelStates::start()
++{
++    // It unmounts everything once its input ends, however this process does.
++    m_process->setStandardInputOpen(true);
++    m_process->onStandardOutput = [this](std::string_view text) { read(text); };
++    m_process->onFinished = [this](int, bool) {
++        m_failed = true;
++        m_loading = false;
++        m_states = {{homes(), 0}};
++        if (onChanged)
++            onChanged();
++    };
++    const bool started = testTool() ? m_process->start(testTool(), {"view"}) : m_process->start("pkexec", {kTool, "view"});
++    if (!started) {
++        m_failed = true;
++        m_loading = false;
++    }
++}
++
++int TimeTravelStates::stateOf(const std::string& path, std::string* folder) const
++{
++    for (size_t i = 0; i < m_states.size(); ++i) {
++        if (const auto rest = below(m_states[i].root, path)) {
++            if (folder)
++                *folder = *rest;
++            return int(i);
++        }
++    }
++    return -1;
++}
++
++void TimeTravelStates::add(const std::string& root, int64_t created)
++{
++    // A backup of a snapshot that is still here: the one on this computer is faster.
++    for (const TimeTravelState& state : m_states) {
++        if (state.created == created)
++            return;
++    }
++    if (root.empty() || created <= 0)
++        return;
++    const auto before = std::find_if(m_states.begin(), m_states.end(), [created](const TimeTravelState& state) {
++        return state.isNow() || state.created > created;
++    });
++    m_states.insert(before, {root, created});
++}
++
++void TimeTravelStates::read(std::string_view text)
++{
++    m_pending += text;
++    bool changed = false;
++    for (size_t end; (end = m_pending.find('\n')) != std::string::npos;) {
++        const auto line = base::json::Value::parse(std::string_view(m_pending).substr(0, end));
++        m_pending.erase(0, end + 1);
++        if (!line)
++            continue;
++        for (const char* kind : {"snapshots", "backups"}) {
++            for (const base::json::Value& state : (*line)[kind].toArray())
++                add(state["path"].toString(), state["created"].toInt());
++        }
++        if (line->contains("backups")) {
++            m_loading = false;
++            m_backupsMissing = !(*line)["error"].isNull();
++        }
++        changed = true;
++    }
++    if (changed && onChanged)
++        onChanged();
++}
++
++} // namespace fm
+diff --git a/src/core/timetravel.h b/src/core/timetravel.h
+new file mode 100644
+index 0000000..aad3a13
+--- /dev/null
++++ b/src/core/timetravel.h
+@@ -0,0 +1,83 @@
++// SPDX-FileCopyrightText: 2027 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "core/common.h"
++
++#include "base/process.h"
++
++#include <cstdint>
++#include <functional>
++#include <memory>
++#include <optional>
++#include <string>
++#include <vector>
++
++namespace fm {
++
++// The user folders as they were at one time.
++struct TimeTravelState
++{
++    // Where /home of that time is, read-only. The last state is /home itself.
++    std::string root;
++    // Seconds since 1970; 0 for now.
++    int64_t created = 0;
++
++    bool isNow() const { return created == 0; }
++};
++
++// Where a folder is below the user folders, "ada/Documents" for
++// /home/ada/Documents and /Users/ada/Documents. None outside of them.
++std::optional<std::string> timeTravelFolder(const std::string& path);
++// Whether the system keeps earlier states.
++bool timeTravelAvailable();
++
++// A folder at one time: what an eye would compare.
++struct FolderSignature
++{
++    // 0, or why it could not be read: ENOENT when there was no such folder.
++    int error = 0;
++    std::vector<std::string> entries;
++
++    bool operator==(const FolderSignature&) const = default;
++};
++// Of these names only, when there are any. Reads the disk or the network.
++FolderSignature folderSignature(const std::string& path, const std::vector<std::string>& names, bool hidden);
++
++// The earlier states, mounted by the system's service for as long as this
++// object lives: the snapshots on this computer first, the backups once the
++// disk or the server answered.
++class TimeTravelStates
++{
++public:
++    TimeTravelStates();
++    ~TimeTravelStates();
++
++    void start();
++    // Oldest first, now at the end.
++    const std::vector<TimeTravelState>& states() const { return m_states; }
++    // The state a path is in, and the rest of the path; -1 for none.
++    int stateOf(const std::string& path, std::string* folder = nullptr) const;
++    // Still asking the disk or the server.
++    bool isLoading() const { return m_loading; }
++    // The service did not start, or the user may not use it.
++    bool hasFailed() const { return m_failed; }
++    // The backups could not be reached.
++    bool backupsMissing() const { return m_backupsMissing; }
++
++    std::function<void()> onChanged;
++
++private:
++    void read(std::string_view text);
++    void add(const std::string& root, int64_t created);
++
++    std::shared_ptr<base::Process> m_process = std::make_shared<base::Process>();
++    std::string m_pending;
++    std::vector<TimeTravelState> m_states;
++    bool m_loading = true;
++    bool m_failed = false;
++    bool m_backupsMissing = false;
++};
++
++} // namespace fm
+diff --git a/src/model/foldermodel.cpp b/src/model/foldermodel.cpp
+index 232ba04..4542847 100644
+--- a/src/model/foldermodel.cpp
++++ b/src/model/foldermodel.cpp
+@@ -1388,6 +1388,10 @@ void FolderModel::openSelected()
+         setUrl(item(rows.front())->url);
+         return;
+     }
++    if (onOpenFiles) {
++        onOpenFiles();
++        return;
++    }
+ 
+     if (rows.size() == 1 && isArchive(*item(rows.front()))) {
+         extractSelectedArchive();
+diff --git a/src/model/foldermodel.h b/src/model/foldermodel.h
+index 735d4de..c2dba0d 100644
+--- a/src/model/foldermodel.h
++++ b/src/model/foldermodel.h
+@@ -214,6 +214,8 @@ public:
+     void paste();
+     void pasteIntoSelection();
+     void openSelected();
++    // In place of opening anything but a folder.
++    std::function<void()> onOpenFiles;
+     void showOpenWithDialog();
+     void deleteSelected();
+     void moveSelectedToTrash();
+diff --git a/src/views/folderwindow.cpp b/src/views/folderwindow.cpp
+index 33c704e..cb92ef6 100644
+--- a/src/views/folderwindow.cpp
++++ b/src/views/folderwindow.cpp
+@@ -7,6 +7,7 @@
+ #include "core/network.h"
+ #include "core/preferences.h"
+ #include "core/standardfolders.h"
++#include "core/timetravel.h"
+ #include "model/pathbarmodel.h"
+ #include "model/places.h"
+ #include "ops/operations.h"
+@@ -1889,6 +1890,10 @@ void FolderWindow::buildMainMenu()
+     }
+     const size_t server = go->addItem(tr("Connect to Server…"), [this] { m_sidebar->connectToServer(); });
+     go->setItemKeyEquivalent(server, "k", control);
++    if (timeTravelAvailable()) {
++        go->addSeparator();
++        go->addItem(tr("Enter Time Travel"), [this] { m_host->openTimeTravel({}); });
++    }
+     go->onAboutToShow = [this, go, back, forward, enclosing, places, alt] {
+         updateGoPlaces(*go, places);
+         FolderPage* page = currentPage();
+diff --git a/src/views/folderwindow.h b/src/views/folderwindow.h
+index ba57658..2ebea3c 100644
+--- a/src/views/folderwindow.h
++++ b/src/views/folderwindow.h
+@@ -50,6 +50,8 @@ public:
+     virtual void windowClosed(class FolderWindow* window) = 0;
+     // A disk image's volume, just opened, in a window of the image's own.
+     virtual void openDiskImageWindow(const std::string& path) { openFolders({path}); }
++    // Earlier states of a folder; without one, of the one last looked at.
++    virtual void openTimeTravel(const std::string& path) { (void)path; }
+     // The open windows, in the order they were opened.
+     virtual std::vector<class FolderWindow*> folderWindows() { return {}; }
+ };
+diff --git a/src/views/timetravelwindow.cpp b/src/views/timetravelwindow.cpp
+new file mode 100644
+index 0000000..3d030bc
+--- /dev/null
++++ b/src/views/timetravelwindow.cpp
+@@ -0,0 +1,775 @@
++// SPDX-FileCopyrightText: 2027 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "views/timetravelwindow.h"
++
++#include "core/dates.h"
++#include "core/notifications.h"
++#include "views/folderpage.h"
++#include "views/folderwindow.h"
++#include "views/style.h"
++
++#include "base/event_loop.h"
++#include "base/i18n.h"
++#include "base/locale.h"
++#include "base/url.h"
++#include "ui/animation.h"
++#include "ui/keys.h"
++#include "ui/label.h"
++#include "ui/painter.h"
++#include "ui/path.h"
++#include "ui/theme.h"
++#include "ui/window.h"
++
++#include <algorithm>
++#include <cerrno>
++#include <chrono>
++#include <cmath>
++#include <filesystem>
++
++using cutefish::base::DateTime;
++using cutefish::base::Locale;
++using cutefish::i18n::tr;
++
++namespace fm {
++
++static constexpr ui::Color kLight {255, 255, 255, 255};
++static constexpr double kHeaderHeight = 52;
++static constexpr double kTimelineWidth = 210;
++static constexpr int kCardsBehind = 7;
++
++static ui::Color light(double alpha)
++{
++    return style::withAlpha(kLight, alpha);
++}
++
++static ui::Path chevron(ui::PointF centre, double reach, bool up)
++{
++    const double tip = up ? -reach / 2 : reach / 2;
++    ui::Path path;
++    path.moveTo({centre.x - reach, centre.y - tip});
++    path.lineTo({centre.x, centre.y + tip});
++    path.lineTo({centre.x + reach, centre.y - tip});
++    return path;
++}
++
++// A button over the dimmed desktop: a pill with its name, or a round one with an arrow.
++class TravelButton : public ui::View
++{
++public:
++    enum class Kind {
++        Plain,
++        Primary,
++        Older,
++        Newer,
++    };
++
++    TravelButton(Kind kind, const std::string& text)
++        : m_kind(kind)
++    {
++        if (isArrow()) {
++            setToolTip(text);
++            return;
++        }
++        m_label = addChild<ui::Label>(text);
++        m_label->setColor(ui::ColorRecipe(kLight));
++        m_label->setTextAlignment(ui::Label::TextAlignment::Center);
++        m_label->setVerticallyCentered(true);
++        m_label->setWeight(kind == Kind::Primary ? 600 : 500);
++    }
++
++    std::function<void()> onClicked;
++
++    ui::SizeF sizeHint() const override
++    {
++        if (isArrow())
++            return {44, 44};
++        return {std::max(120.0, std::ceil(m_label->sizeHint().width) + 44), 36};
++    }
++    bool acceptsPointer() const override { return true; }
++    bool acceptsFocus() const override { return true; }
++
++protected:
++    void layout() override
++    {
++        if (m_label)
++            m_label->setGeometry(localRect());
++    }
++    void paint(ui::Painter& painter) override
++    {
++        const ui::RectF rect = localRect();
++        const double radius = rect.height / 2;
++        const double strength = !isEnabled() ? 0.5 : m_pressed ? 1.5 : m_hovered ? 1.25 : 1;
++        if (m_kind == Kind::Primary && isEnabled())
++            painter.fillRoundedRect(rect, radius, style::withAlpha(ui::Theme::current().highlight, m_pressed ? 0.8 : 1));
++        else
++            painter.fillRoundedRect(rect, radius, light(0.18 * strength));
++        if (hasVisibleFocus())
++            painter.strokeRoundedRect(rect, radius, light(0.9), 2);
++        if (isArrow())
++            painter.strokePath(chevron({rect.width / 2, rect.height / 2}, 8, m_kind == Kind::Older),
++                               light(isEnabled() ? 1 : 0.35), 2.5);
++    }
++    void enabledChanged() override
++    {
++        if (m_label)
++            m_label->setColor(ui::ColorRecipe(light(isEnabled() ? 1 : 0.4)));
++        requestPaint();
++    }
++    void pointerEnter() override { setHovered(true); }
++    void pointerLeave() override { setHovered(false); }
++    void pointerPress(const ui::PointerEvent&) override
++    {
++        m_pressed = isEnabled();
++        requestPaint();
++    }
++    void pointerRelease(const ui::PointerEvent& event) override
++    {
++        const bool clicked = m_pressed && localRect().contains(event.position);
++        m_pressed = false;
++        requestPaint();
++        if (clicked && onClicked)
++            onClicked();
++    }
++    bool keyPress(const ui::KeyEvent& event) override
++    {
++        if (event.key != ui::key::Space && event.key != ui::key::Return)
++            return false;
++        if (isEnabled() && !event.repeat && onClicked)
++            onClicked();
++        return true;
++    }
++
++private:
++    bool isArrow() const { return m_kind == Kind::Older || m_kind == Kind::Newer; }
++    void setHovered(bool hovered)
++    {
++        m_hovered = hovered;
++        requestPaint();
++    }
++
++    Kind m_kind;
++    ui::Label* m_label = nullptr;
++    bool m_hovered = false;
++    bool m_pressed = false;
++};
++
++static ui::Label* whiteLabel(ui::View& parent, double size, double alpha, ui::Label::TextAlignment alignment)
++{
++    auto* label = parent.addChild<ui::Label>();
++    label->setFontSize(size);
++    label->setColor(ui::ColorRecipe(light(alpha)));
++    label->setTextAlignment(alignment);
++    label->setVerticallyCentered(true);
++    return label;
++}
++
++// One line per state, the oldest at the top, now at the bottom.
++class Timeline : public ui::View
++{
++public:
++    Timeline()
++    {
++        setName("timeline");
++        setTracksHover(true);
++        m_hoverLabel = whiteLabel(*this, 13, 1, ui::Label::TextAlignment::Right);
++        m_hoverLabel->setVisible(false);
++    }
++
++    std::function<void(int index)> onChosen;
++
++    void setStates(const std::vector<TimeTravelState>& states, int current)
++    {
++        const bool same = m_times.size() == states.size()
++                && std::equal(states.begin(), states.end(), m_times.begin(),
++                              [](const TimeTravelState& state, int64_t time) { return state.created == time; });
++        m_current = current;
++        if (!same) {
++            m_times.clear();
++            for (const TimeTravelState& state : states)
++                m_times.push_back(state.created);
++            m_hovered = -1;
++            makeDays();
++        }
++        requestLayout();
++        requestPaint();
++    }
++    double tickY(int index) const
++    {
++        const double space = localRect().height - 32;
++        const int gaps = std::max(1, int(m_times.size()) - 1);
++        // The last ones close to now, as few ones lie at the bottom.
++        const double step = std::min(20.0, space / gaps);
++        return localRect().height - 16 - step * (int(m_times.size()) - 1 - index);
++    }
++
++    bool acceptsPointer() const override { return true; }
++
++protected:
++    void layout() override
++    {
++        // The newest days first, and no two on top of each other.
++        double above = localRect().height + 100;
++        for (auto day = m_days.rbegin(); day != m_days.rend(); ++day) {
++            const double y = tickY(day->index);
++            const bool room = above - y >= 18;
++            const bool hidden = m_hovered >= 0 && std::abs(tickY(m_hovered) - y) < 18;
++            day->label->setVisible(room && !hidden);
++            day->label->setGeometry({0, y - 10, localRect().width - 64, 20});
++            if (room)
++                above = y;
++        }
++        m_hoverLabel->setVisible(m_hovered >= 0);
++        if (m_hovered >= 0)
++            m_hoverLabel->setGeometry({0, tickY(m_hovered) - 10, localRect().width - 64, 20});
++    }
++    void paint(ui::Painter& painter) override
++    {
++        const double right = localRect().width - 16;
++        for (int i = 0; i < int(m_times.size()); ++i) {
++            const double y = tickY(i);
++            double length = 16;
++            if (m_hovered >= 0)
++                length += 20 * std::exp(-std::pow((y - tickY(m_hovered)) / 26, 2));
++            const bool current = i == m_current;
++            if (current)
++                length = std::max(length, 32.0);
++            const ui::Color color = current ? ui::accent::red : light(i == m_hovered ? 1 : 0.6);
++            painter.fillRoundedRect({right - length, y - (current ? 1.5 : 1), length, current ? 3.0 : 2.0}, 1, color);
++        }
++    }
++    void hoverMove(const ui::PointerEvent& event) override { hover(nearest(event.position.y)); }
++    void hoverChanged() override
++    {
++        if (!isHovered())
++            hover(-1);
++    }
++    void pointerRelease(const ui::PointerEvent& event) override
++    {
++        if (localRect().contains(event.position) && onChosen && !m_times.empty())
++            onChosen(nearest(event.position.y));
++    }
++
++private:
++    struct Day
++    {
++        int index;
++        ui::Label* label;
++    };
++
++    int nearest(double y) const
++    {
++        int best = -1;
++        for (int i = 0; i < int(m_times.size()); ++i) {
++            if (best < 0 || std::abs(tickY(i) - y) < std::abs(tickY(best) - y))
++                best = i;
++        }
++        return best;
++    }
++    void hover(int index)
++    {
++        if (index == m_hovered)
++            return;
++        m_hovered = index;
++        if (index >= 0)
++            m_hoverLabel->setText(m_times[size_t(index)] ? dates::columnTime(m_times[size_t(index)] * 1000) : tr("Now"));
++        requestLayout();
++        requestPaint();
++    }
++    void makeDays()
++    {
++        for (const Day& day : m_days)
++            takeChild(day.label);
++        m_days.clear();
++        const Locale& locale = Locale::system();
++        std::string before;
++        for (int i = 0; i < int(m_times.size()); ++i) {
++            const int64_t time = m_times[size_t(i)];
++            const std::string name = time ? locale.toString(DateTime::fromSecondsSinceEpoch(time).date, Locale::FormatType::Short)
++                                          : tr("Now");
++            if (name == before)
++                continue;
++            before = name;
++            ui::Label* label = whiteLabel(*this, 12, 0.7, ui::Label::TextAlignment::Right);
++            label->setText(name);
++            m_days.push_back({i, label});
++        }
++    }
++
++    std::vector<int64_t> m_times;
++    std::vector<Day> m_days;
++    ui::Label* m_hoverLabel;
++    int m_current = 0;
++    int m_hovered = -1;
++};
++
++// The folder's window in front.
++class TravelCard : public ui::View
++{
++public:
++    explicit TravelCard(std::unique_ptr<FolderPage> page)
++    {
++        setName("card");
++        setClipsChildren(true);
++        setChildClipRadius(ui::Theme::current().windowRadius);
++        m_page = page.get();
++        addChild(std::move(page));
++        m_title = addChild<ui::Label>();
++        m_title->setWeight(600);
++        m_title->setFontSize(15);
++        m_title->setElide(ui::Label::Elide::Middle);
++        m_title->setMaximumLineCount(1);
++        m_title->setTextAlignment(ui::Label::TextAlignment::Center);
++        m_title->setVerticallyCentered(true);
++        m_message = addChild<ui::Label>();
++        m_message->setFontSize(16);
++        m_message->setWrap(true);
++        m_message->setTextAlignment(ui::Label::TextAlignment::Center);
++        m_message->setVerticallyCentered(true);
++    }
++
++    void setContents(const std::string& title, const std::string& message)
++    {
++        m_title->setText(title);
++        m_message->setText(message);
++        m_message->setVisible(!message.empty());
++        m_page->setVisible(message.empty());
++        requestLayout();
++    }
++
++protected:
++    void layout() override
++    {
++        const ui::RectF rect = localRect();
++        m_title->setGeometry({60, 0, rect.width - 120, kHeaderHeight});
++        const ui::RectF body {0, kHeaderHeight, rect.width, rect.height - kHeaderHeight};
++        m_page->setGeometry(body);
++        m_message->setGeometry({60, body.y, rect.width - 120, body.height});
++    }
++    void paint(ui::Painter& painter) override
++    {
++        const ui::Theme& theme = ui::Theme::current();
++        painter.fillRoundedRect(localRect(), theme.windowRadius, theme.background);
++        painter.drawHorizontalLine(0, kHeaderHeight - 1, localRect().width, style::textAlpha(0.1));
++    }
++
++private:
++    FolderPage* m_page;
++    ui::Label* m_title;
++    ui::Label* m_message;
++};
++
++// Everything on the screen: the cards, the timeline and the buttons.
++class TimeTravelView : public ui::View
++{
++public:
++    TimeTravelView(TimeTravelWindow& owner, std::unique_ptr<FolderPage> page)
++        : m_owner(owner)
++        , m_card(addChild<TravelCard>(std::move(page)))
++        , m_timeline(addChild<Timeline>())
++    {
++        m_older = addButton(TravelButton::Kind::Older, tr("Earlier Version"), [this] { m_owner.step(-1); });
++        m_newer = addButton(TravelButton::Kind::Newer, tr("Later Version"), [this] { m_owner.step(1); });
++        m_cancel = addButton(TravelButton::Kind::Plain, tr("Cancel"), [this] { m_owner.cancel(); });
++        m_restore = addButton(TravelButton::Kind::Primary, tr("Restore"), [this] { m_owner.restore(); });
++        m_restore->setName("restore");
++        m_date = whiteLabel(*this, 17, 1, ui::Label::TextAlignment::Center);
++        m_date->setWeight(600);
++        m_note = whiteLabel(*this, 13, 0.7, ui::Label::TextAlignment::Center);
++        m_timeline->onChosen = [this](int index) { m_owner.showState(index); };
++    }
++
++    void animate(int from, int to)
++    {
++        m_shift = std::clamp(double(from - to), -1.0, 3.0);
++        if (!m_animation) {
++            m_animation = std::make_unique<ui::Animation>(window());
++            m_animation->setDuration(std::chrono::milliseconds(300));
++            m_animation->setEasing(ui::Animation::Easing::OutCubic);
++            m_animation->onUpdate = [this](double value) { setShift(m_from * (1 - value)); };
++            m_animation->onFinished = [this] { setShift(0); };
++        }
++        m_from = m_shift;
++        m_animation->stop();
++        setShift(m_from);
++        m_animation->start();
++    }
++    void update()
++    {
++        const auto& states = m_owner.states();
++        const TimeTravelState& state = states[size_t(m_owner.m_current)];
++        m_timeline->setStates(states, m_owner.m_current);
++        const std::string url = base::url::fromLocalFile(m_owner.pathIn(states.back()));
++        m_card->setContents(FolderModel::folderName(url), m_owner.m_message);
++        m_date->setText(state.isNow() ? tr("Now") : dates::detailTime(state.created * 1000));
++        m_note->setText(m_owner.m_note);
++        m_older->setEnabled(m_owner.m_current > 0 && !m_owner.m_searching);
++        m_newer->setEnabled(!state.isNow() && !m_owner.m_searching);
++        m_restore->setEnabled(m_owner.canRestore());
++        requestLayout();
++        requestPaint();
++    }
++
++protected:
++    void layout() override
++    {
++        const ui::RectF rect = localRect();
++        const double bottom = 112;
++        const double room = rect.width - kTimelineWidth - 80;
++        const double width = std::min(1180.0, room - 60);
++        const double height = std::min(760.0, rect.height - bottom - 48 - kCardsBehind * 18);
++        const double top = std::max(kCardsBehind * 18 + 24.0, (rect.height - bottom - height) * 0.6);
++        m_front = {std::round((room - width) / 2 + 20), std::round(top), std::round(width), std::round(height)};
++        m_card->setGeometry(m_front);
++        placeCard();
++
++        const ui::SizeF arrow = m_older->sizeHint();
++        const double x = m_front.right() + 24;
++        const double middle = m_front.y + m_front.height / 2;
++        m_older->setGeometry({x, middle - arrow.height - 8, arrow.width, arrow.height});
++        m_newer->setGeometry({x, middle + 8, arrow.width, arrow.height});
++        m_timeline->setGeometry({rect.width - kTimelineWidth, 40, kTimelineWidth, rect.height - 80});
++
++        const double row = m_front.bottom() + (rect.height - m_front.bottom()) / 2;
++        const ui::SizeF cancel = m_cancel->sizeHint();
++        const ui::SizeF restore = m_restore->sizeHint();
++        m_cancel->setGeometry({m_front.x, row - cancel.height / 2, cancel.width, cancel.height});
++        m_restore->setGeometry({m_front.right() - restore.width, row - restore.height / 2, restore.width, restore.height});
++        const double side = std::max(cancel.width, restore.width) + 12;
++        const bool note = !m_owner.m_note.empty();
++        m_date->setGeometry({m_front.x + side, row - (note ? 24 : 13), m_front.width - 2 * side, 26});
++        m_note->setGeometry({m_front.x + side, row + 2, m_front.width - 2 * side, 22});
++    }
++    void paint(ui::Painter& painter) override
++    {
++        const ui::Theme& theme = ui::Theme::current();
++        const int behind = std::min(kCardsBehind, m_owner.m_current);
++        for (int i = behind; i >= 1; --i) {
++            const double depth = i + m_shift;
++            if (depth < 0)
++                continue;
++            const ui::RectF rect = cardAt(depth);
++            const double radius = theme.windowRadius * scaleAt(depth);
++            // Those far back sink into the dark.
++            const double shade = std::clamp(0.12 + depth * 0.1, 0.0, 0.85);
++            painter.drawOuterShadow(rect, radius, ui::themeCorners(), 12, {0, 0, 0, 60}, {0, 2});
++            painter.fillRoundedRect(rect, radius, theme.background);
++            painter.fillRoundedRect(rect, radius, style::withAlpha({10, 14, 26, 255}, shade));
++        }
++        painter.drawOuterShadow(m_front, theme.windowRadius, ui::themeCorners(), 24, {0, 0, 0, 90}, {0, 6});
++    }
++
++private:
++    TravelButton* addButton(TravelButton::Kind kind, const std::string& text, std::function<void()> clicked)
++    {
++        auto* button = addChild<TravelButton>(kind, text);
++        button->onClicked = std::move(clicked);
++        return button;
++    }
++    static double scaleAt(double depth) { return std::pow(0.94, depth); }
++    ui::RectF cardAt(double depth) const
++    {
++        const double scale = scaleAt(depth);
++        return {m_front.x + m_front.width * (1 - scale) / 2, m_front.y - 18 * depth, m_front.width * scale,
++                m_front.height * scale};
++    }
++    void setShift(double shift)
++    {
++        m_shift = shift;
++        placeCard();
++        requestPaint();
++    }
++    void placeCard()
++    {
++        const ui::RectF rect = cardAt(m_shift);
++        m_card->setTransform({{0, m_shift == 0 ? 0 : rect.y + rect.height / 2 - m_front.y - m_front.height / 2}, scaleAt(m_shift)});
++        // A newer one comes from in front of the screen.
++        m_card->setOpacity(m_shift < 0 ? 1 + m_shift : 1);
++    }
++
++    TimeTravelWindow& m_owner;
++    TravelCard* m_card;
++    Timeline* m_timeline;
++    TravelButton* m_older;
++    TravelButton* m_newer;
++    TravelButton* m_cancel;
++    TravelButton* m_restore;
++    ui::Label* m_date;
++    ui::Label* m_note;
++    ui::RectF m_front;
++    double m_shift = 0;
++    double m_from = 0;
++    std::unique_ptr<ui::Animation> m_animation;
++};
++
++TimeTravelWindow::TimeTravelWindow(FileManagerHost* host, const std::string& folder)
++    : m_host(host)
++    , m_folder(folder)
++    , m_window(std::make_unique<ui::Window>())
++{
++    m_root = m_states.states().front().root;
++    m_window->setTitle(tr("Time Travel"));
++    m_window->resize({1280, 800});
++    m_window->setBackgroundColor(ui::ColorRecipe(ui::Color {10, 14, 26, 150}));
++    m_window->setTranslucentSubpixelText(false);
++    m_window->onCloseRequested = [this] { cancel(); };
++    m_window->addShortcut(ui::NoModifier, ui::key::Escape, [this] { cancel(); });
++
++    const std::string now = base::url::fromLocalFile(pathIn(m_states.states().front()));
++    FolderPage::Start start;
++    start.url = now;
++    auto page = std::make_unique<FolderPage>(this, start);
++    m_page = page.get();
++    // A file of the past is looked at, not opened: an application would write to it.
++    m_page->model().onOpenFiles = [this] { m_page->toggleQuickLook(); };
++    m_subscriptions.push_back(m_page->currentUrlChanged.connect([this] { pageMoved(); }));
++    m_subscriptions.push_back(m_page->model().selectionChanged.connect([this] {
++        if (m_view && !m_leaving)
++            m_view->update();
++    }));
++    auto view = std::make_unique<TimeTravelView>(*this, std::move(page));
++    m_view = view.get();
++    m_window->setContentView(std::move(view));
++    m_states.onChanged = [this] { statesChanged(); };
++    update();
++}
++
++TimeTravelWindow::~TimeTravelWindow()
++{
++    *m_alive = false;
++}
++
++void TimeTravelWindow::show()
++{
++    m_window->setBackgroundBlur({0, 0, 16384, 16384}, 0);
++    m_window->setFullScreen(true);
++    m_window->show();
++    m_page->focusView();
++    m_states.start();
++    update();
++}
++
++void TimeTravelWindow::statesChanged()
++{
++    if (m_leaving)
++        return;
++    // Backups came in between: the one shown has another place now.
++    const auto& states = m_states.states();
++    const auto shown = std::find_if(states.begin(), states.end(),
++                                    [this](const TimeTravelState& state) { return state.root == m_root; });
++    if (shown == states.end()) {
++        showState(int(states.size()) - 1);
++        return;
++    }
++    m_current = int(shown - states.begin());
++    m_note.clear();
++    update();
++}
++
++// Into a folder, out of one, or back: the page says where it is.
++void TimeTravelWindow::pageMoved()
++{
++    if (m_changingUrl || m_leaving)
++        return;
++    std::string folder;
++    const auto path = base::url::toLocalFile(FolderModel::resolve(m_page->currentUrl()));
++    const int index = path ? m_states.stateOf(*path, &folder) : -1;
++    if (index < 0) {
++        // Above the user folders there is nothing to see.
++        base::EventLoop::current()->post([this, alive = m_alive] {
++            if (*alive && !m_leaving)
++                load();
++        });
++        return;
++    }
++    m_current = index;
++    m_root = m_states.states()[size_t(index)].root;
++    m_folder = folder;
++    m_wanted.clear();
++    m_note.clear();
++    m_search.cancel();
++    m_searching = false;
++    update();
++}
++
++std::vector<std::string> TimeTravelWindow::selectedNames() const
++{
++    std::vector<std::string> names;
++    for (const int row : m_page->model().selectedRows())
++        names.push_back(m_page->model().item(row)->name);
++    return names;
++}
++
++void TimeTravelWindow::showState(int index)
++{
++    const auto& states = m_states.states();
++    if (m_leaving || index < 0 || index >= int(states.size()))
++        return;
++    m_search.cancel();
++    m_searching = false;
++    m_note.clear();
++    if (states[size_t(index)].root == m_root) {
++        m_current = index;
++        update();
++        return;
++    }
++    // Kept over states without it, for the one that has it again.
++    if (const auto names = selectedNames(); !names.empty() && m_message.empty())
++        m_wanted = names;
++    m_view->animate(m_current, index);
++    m_current = index;
++    m_root = states[size_t(index)].root;
++    load();
++    update();
++}
++
++void TimeTravelWindow::load()
++{
++    const std::string path = pathIn(m_states.states()[size_t(m_current)]);
++    m_load = base::runInThread([path] { return folderSignature(path, {}, true).error; }, [this, path](int error) {
++        if (m_leaving)
++            return;
++        m_message = error == 0                       ? std::string()
++                : error == ENOENT || error == ENOTDIR ? tr("This folder did not exist at that time.")
++                                                      : tr("This folder cannot be read.");
++        if (error == 0) {
++            const std::string url = base::url::fromLocalFile(path);
++            m_changingUrl = true;
++            m_page->model().clearSelection();
++            m_page->openUrl(url);
++            std::vector<std::string> wanted;
++            for (const std::string& name : m_wanted)
++                wanted.push_back(base::url::fromLocalFile(path + "/" + name));
++            if (!wanted.empty())
++                m_page->model().selectUrlsWhenListed(wanted);
++            m_changingUrl = false;
++        }
++        update();
++    });
++}
++
++void TimeTravelWindow::step(int direction)
++{
++    if (m_searching || m_leaving)
++        return;
++    std::vector<TimeTravelState> others;
++    const auto& states = m_states.states();
++    for (int i = m_current + direction; i >= 0 && i < int(states.size()); i += direction)
++        others.push_back(states[size_t(i)]);
++    if (others.empty())
++        return;
++    const std::vector<std::string> names = m_message.empty() ? selectedNames() : m_wanted;
++    const bool hidden = m_page->model().showHiddenFiles();
++    m_searching = true;
++    m_note = tr("Looking for another version…");
++    update();
++    m_search = base::runInThread(
++            [others, names, hidden, here = pathIn(states[size_t(m_current)]), folder = m_folder] {
++                const FolderSignature now = folderSignature(here, names, hidden);
++                for (const TimeTravelState& other : others) {
++                    const FolderSignature then = folderSignature(other.root + "/" + folder, names, hidden);
++                    // Something selected is looked for, not its absence.
++                    const bool there = then.error == 0 && (names.empty() || !then.entries.empty());
++                    if (there && then != now)
++                        return other.root;
++                }
++                return std::string();
++            },
++            [this, direction](const std::string& root) {
++                m_searching = false;
++                m_note = direction < 0 ? tr("There is no earlier version with changes.")
++                                       : tr("There is no later version with changes.");
++                const auto& states = m_states.states();
++                for (size_t i = 0; i < states.size(); ++i) {
++                    if (!root.empty() && states[i].root == root) {
++                        showState(int(i));
++                        return;
++                    }
++                }
++                update();
++            });
++}
++
++bool TimeTravelWindow::canRestore() const
++{
++    return !m_leaving && m_message.empty() && !m_states.states()[size_t(m_current)].isNow()
++            && m_page->model().hasSelection();
++}
++
++void TimeTravelWindow::restore()
++{
++    if (!canRestore())
++        return;
++    const std::string folder = pathIn(m_states.states().back());
++    std::error_code error;
++    std::filesystem::create_directories(folder, error);
++    if (error) {
++        notify(tr("The folder to restore to cannot be created."));
++        return;
++    }
++    const std::string url = base::url::fromLocalFile(folder);
++    FolderPage::Start start;
++    start.url = url;
++    for (const std::string& name : selectedNames())
++        start.selection.push_back(base::url::fromLocalFile(folder + "/" + name));
++    // The earlier state stays until all of it is copied.
++    m_task = OperationsClient::instance().copy(m_page->model().selectedUrls(), url);
++    m_leaving = true;
++    m_window->hide();
++    if (m_host)
++        m_host->openFolderWindow(start, nullptr);
++    if (!m_task || m_task->isFinished())
++        finish();
++    else
++        m_subscriptions.push_back(m_task->finished.connect([this] { finish(); }));
++}
++
++void TimeTravelWindow::cancel()
++{
++    if (m_leaving)
++        return;
++    m_leaving = true;
++    m_window->hide();
++    finish();
++}
++
++void TimeTravelWindow::finish()
++{
++    m_search.cancel();
++    m_load.cancel();
++    base::EventLoop::current()->post([this, alive = m_alive] {
++        if (*alive && onDone)
++            onDone();
++    });
++}
++
++void TimeTravelWindow::showProperties(const FileItemList& items)
++{
++    if (m_host)
++        m_host->showProperties(items, m_window.get());
++}
++
++void TimeTravelWindow::notify(const std::string& message)
++{
++    notifications::show("cutefish-filemanager", "document-open-recent", message, 5000);
++}
++
++void TimeTravelWindow::update()
++{
++    if (!m_view || m_leaving)
++        return;
++    // What there is to say about the states, unless a search says more.
++    if (m_note.empty()) {
++        if (m_states.hasFailed())
++            m_note = tr("Time Travel is not available.");
++        else if (m_states.isLoading())
++            m_note = tr("Looking for backups…");
++        else if (m_states.backupsMissing())
++            m_note = tr("The backups cannot be reached. Only the snapshots on this computer are shown.");
++        else if (states().size() == 1)
++            m_note = tr("There are no earlier versions yet.");
++    }
++    m_view->update();
++}
++
++} // namespace fm
+diff --git a/src/views/timetravelwindow.h b/src/views/timetravelwindow.h
+new file mode 100644
+index 0000000..53a257f
+--- /dev/null
++++ b/src/views/timetravelwindow.h
+@@ -0,0 +1,103 @@
++// SPDX-FileCopyrightText: 2027 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "core/common.h"
++#include "core/timetravel.h"
++#include "model/foldermodel.h"
++#include "ops/operations.h"
++
++#include "base/signal.h"
++#include "base/thread_pool.h"
++
++#include <functional>
++#include <memory>
++#include <string>
++#include <vector>
++
++namespace cutefish::ui {
++class Animation;
++class Window;
++}
++
++namespace fm {
++
++class FileManagerHost;
++class FolderPage;
++class TimeTravelView;
++
++// Time Travel: a folder over the whole screen, its earlier states behind it,
++// a timeline at the side. What is selected in an earlier state is copied
++// back to where it was.
++class TimeTravelWindow : public FolderModelHost
++{
++public:
++    // The folder as timeTravelFolder gives it.
++    TimeTravelWindow(FileManagerHost* host, const std::string& folder);
++    ~TimeTravelWindow() override;
++
++    void show();
++    ui::Window& window() const { return *m_window; }
++    // Restoring, with the window gone already.
++    bool isLeaving() const { return m_leaving; }
++    // Nothing needs the earlier states any more.
++    std::function<void()> onDone;
++
++    const std::vector<TimeTravelState>& states() const { return m_states.states(); }
++    int current() const { return m_current; }
++    const std::string& folder() const { return m_folder; }
++    FolderPage& page() const { return *m_page; }
++    bool canRestore() const;
++    // Why the folder is not shown; empty while it is.
++    const std::string& message() const { return m_message; }
++
++    void showState(int index);
++    // To the next state, older (-1) or newer (1), in which the folder or what is selected in it is another.
++    void step(int direction);
++    void restore();
++    void cancel();
++
++    // FolderModelHost
++    void openFolders(const std::vector<std::string>&) override {}
++    void showProperties(const FileItemList& items) override;
++    void showOpenWith(const std::string&) override {}
++    void confirmDelete(const std::vector<std::string>&) override {}
++    void confirmEmptyTrash() override {}
++    void confirmLaunch(const std::string&) override {}
++    void notify(const std::string& message) override;
++
++private:
++    friend class TimeTravelView;
++
++    void statesChanged();
++    void pageMoved();
++    void load();
++    void update();
++    void finish();
++    std::string pathIn(const TimeTravelState& state) const { return state.root + "/" + m_folder; }
++    std::vector<std::string> selectedNames() const;
++
++    FileManagerHost* m_host;
++    TimeTravelStates m_states;
++    std::string m_folder;
++    std::string m_root;
++    int m_current = 0;
++    bool m_changingUrl = false;
++    bool m_searching = false;
++    bool m_leaving = false;
++    std::string m_message;
++    std::string m_note;
++    // What was selected, looked for again in the state shown next.
++    std::vector<std::string> m_wanted;
++    std::unique_ptr<ui::Window> m_window;
++    TimeTravelView* m_view = nullptr;
++    FolderPage* m_page = nullptr;
++    base::Job m_load;
++    base::Job m_search;
++    OperationTaskPtr m_task;
++    std::vector<base::Subscription> m_subscriptions;
++    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
++};
++
++} // namespace fm
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 006ff9a..fbfd097 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -32,7 +32,7 @@ gtest_discover_tests(permissions-tests)
+ add_executable(filemanager-tests testmain.cpp chooser_test.cpp foldermodel_test.cpp places_test.cpp preview_test.cpp
+     launcher_test.cpp positioner_test.cpp shortcut_test.cpp header_test.cpp gridcolumns_test.cpp columnview_test.cpp
+     previewclient_test.cpp drop_test.cpp dsstore_test.cpp diskimagewindow_test.cpp properties_test.cpp
+-    openwith_test.cpp quicklook_test.cpp mainmenu_test.cpp network_test.cpp toolbar_test.cpp
++    openwith_test.cpp quicklook_test.cpp mainmenu_test.cpp network_test.cpp toolbar_test.cpp timetravel_test.cpp
+     ${PROJECT_SOURCE_DIR}/src/app/chooserservice.cpp)
+ pkg_check_modules(FilemanagerTestSystemd REQUIRED IMPORTED_TARGET libsystemd)
+ target_link_libraries(filemanager-tests PRIVATE fm-ui GTest::gtest PkgConfig::FilemanagerTestSystemd PkgConfig::LibArchive)
+diff --git a/tests/capture.cpp b/tests/capture.cpp
+index 6f80b6a..504d274 100644
+--- a/tests/capture.cpp
++++ b/tests/capture.cpp
+@@ -2,10 +2,11 @@
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
+ // Renders a browser window headless with its layout:
+-//   filemanager-capture OUT.png FOLDER [WIDTH HEIGHT SCALE [dark] [list|columns] [customize] [toolbar=ITEM,...] [select=NAME...]]
++//   filemanager-capture OUT.png FOLDER [WIDTH HEIGHT SCALE [dark] [list|columns] [customize] [time-travel=STATE] [toolbar=ITEM,...] [select=NAME...]]
+ #include "model/foldermodel.h"
+ #include "desktop/desktopview.h"
+ #include "views/folderwindow.h"
++#include "views/timetravelwindow.h"
+ 
+ #include "base/event_loop.h"
+ #include "base/paths.h"
+@@ -43,6 +44,36 @@ public:
+ 
+ } // namespace
+ 
++// A folder in Time Travel at its state of that index, with KINTSUGIOS_TIME_TRAVEL in the service's place.
++static int captureTimeTravel(ui::Application& app, const std::string& output, const std::string& folder, double width,
++                             double height, double scale, int state, const std::vector<std::string>& select)
++{
++    Host host;
++    fm::TimeTravelWindow window(&host, fm::timeTravelFolder(folder).value_or(""));
++    window.window().setScale(scale);
++    window.show();
++    window.window().resize({width, height});
++    base::Timer step;
++    int ticks = 0;
++    step.onTimeout = [&] {
++        window.window().grab();
++        if (++ticks == 5)
++            window.showState(state);
++        if (ticks == 12) {
++            fm::FolderModel& model = window.page().model();
++            for (const std::string& name : select)
++                model.setSelected(model.rowForUrl(model.resolvedUrl() + "/" + name));
++        }
++        if (ticks == 20)
++            app.quit();
++    };
++    step.start(100ms);
++    app.run();
++    window.window().grab().savePng(output);
++    std::ofstream(output + ".txt") << window.window().layoutDump();
++    return 0;
++}
++
+ // The desktop's icons of ~/Desktop alone, transparent, under a 32 px bar.
+ static int captureDesktop(ui::Application& app, const std::string& output, double width, double height,
+                           double scale, const std::vector<std::string>& select, bool lateWorkArea)
+@@ -104,6 +135,7 @@ int main(int argc, char** argv)
+     bool dark = false;
+     int method = fm::Preferences::Grid;
+     bool lateWorkArea = false;
++    int timeTravel = -1;
+     bool customize = false;
+     std::vector<std::string> select;
+     for (int i = 6; i < argc; ++i) {
+@@ -125,6 +157,8 @@ int main(int argc, char** argv)
+             fm::Preferences::instance().setToolbarItems(items);
+         } else if (argument == "late-work-area")
+             lateWorkArea = true;
++        else if (argument.starts_with("time-travel="))
++            timeTravel = std::atoi(argument.c_str() + 12);
+         else if (argument.starts_with("select="))
+             select.push_back(argument.substr(7));
+     }
+@@ -136,6 +170,9 @@ int main(int argc, char** argv)
+     fm::Preferences::instance().setReadOnly(true);
+     fm::Preferences::instance().setViewMethod(method);
+ 
++    if (timeTravel >= 0)
++        return captureTimeTravel(app, output, folder, width, height, scale, timeTravel, select);
++
+     Host host;
+     fm::FolderWindow window(&host, {folder, {}, {}, {}});
+     window.window().setScale(scale);
+diff --git a/tests/timetravel_test.cpp b/tests/timetravel_test.cpp
+new file mode 100644
+index 0000000..4629dfe
+--- /dev/null
++++ b/tests/timetravel_test.cpp
+@@ -0,0 +1,284 @@
++// SPDX-FileCopyrightText: 2027 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "testutil.h"
++
++#include "core/timetravel.h"
++#include "model/foldermodel.h"
++#include "views/folderpage.h"
++#include "views/folderwindow.h"
++#include "views/timetravelwindow.h"
++
++#include "base/dbus.h"
++#include "base/process.h"
++#include "base/url.h"
++#include "ui/application.h"
++#include "ui/test_input.h"
++#include "ui/keys.h"
++#include "ui/window.h"
++
++#include <gtest/gtest.h>
++
++#include <chrono>
++#include <filesystem>
++#include <fstream>
++#include <memory>
++#include <sstream>
++#include <string>
++#include <utime.h>
++#include <vector>
++
++using namespace cutefish;
++using fmtest::runUntil;
++
++extern ui::Application* s_app;
++
++namespace {
++
++class Host : public fm::FileManagerHost
++{
++public:
++    fm::FolderWindow* openFolderWindow(const fm::FolderPage::Start& start, ui::Window*) override
++    {
++        opened.push_back(start);
++        return nullptr;
++    }
++    void openFolders(const std::vector<std::string>&) override {}
++    void showProperties(const fm::FileItemList&, ui::Window*) override {}
++    void showOpenWith(const std::string&, ui::Window*) override {}
++    void confirmDelete(const std::vector<std::string>&, ui::Window*) override {}
++    void confirmEmptyTrash(ui::Window*) override {}
++    void confirmLaunch(const std::string&, ui::Window*) override {}
++    void windowClosed(fm::FolderWindow*) override {}
++
++    std::vector<fm::FolderPage::Start> opened;
++};
++
++std::string read(const std::string& path)
++{
++    std::ifstream file(path);
++    std::stringstream text;
++    text << file.rdbuf();
++    return text.str();
++}
++
++// Ada's folder now and at four times, and a service that shows them:
++//   1000 (backup)   note "one", no folder "work"
++//   2000 (snapshot) note "one", work/plan
++//   3000 (snapshot) note "two", work/plan, lost
++//   3000 (backup)   the same again
++//   now             note "three", work/plan
++class TimeTravelTest : public testing::Test
++{
++protected:
++    void SetUp() override
++    {
++        make("b1", "one", 100, false, false);
++        make("s2", "one", 100, true, false);
++        make("s3", "two", 200, true, true);
++        make("b3", "two", 200, true, true);
++        make("homes", "three", 300, true, false);
++        tool(R"({"backups": [{"path": "ROOT/b1", "created": 1000}, {"path": "ROOT/b3", "created": 3000}], "error": null})");
++        ::setenv("KINTSUGIOS_TIME_TRAVEL", m_directory.filePath("tool").c_str(), 1);
++        ::setenv("KINTSUGIOS_TIME_TRAVEL_HOMES", m_directory.filePath("homes").c_str(), 1);
++    }
++    void TearDown() override
++    {
++        m_window.reset();
++        ::unsetenv("KINTSUGIOS_TIME_TRAVEL");
++        ::unsetenv("KINTSUGIOS_TIME_TRAVEL_HOMES");
++    }
++    void write(const std::string& path, const std::string& text, time_t time)
++    {
++        std::ofstream(path) << text;
++        const utimbuf times {time, time};
++        ::utime(path.c_str(), &times);
++    }
++    void make(const std::string& root, const std::string& note, time_t time, bool work, bool lost)
++    {
++        const std::string docs = m_directory.filePath(root + "/ada/docs");
++        std::filesystem::create_directories(docs);
++        write(docs + "/note", note, time);
++        write(docs + "/same", "same", 50);
++        if (lost)
++            write(docs + "/lost", "found again", 60);
++        if (work) {
++            std::filesystem::create_directories(docs + "/work");
++            write(docs + "/work/plan", "plan", 70);
++            const utimbuf times {80, 80};
++            ::utime((docs + "/work").c_str(), &times);
++        }
++    }
++    void tool(std::string backups, const std::string& ending = "cat >/dev/null; echo >ROOT/ended")
++    {
++        std::string script = "#!/bin/sh\n[ \"$1\" = view ] || exit 1\n"
++                             "echo '{\"snapshots\": [{\"path\": \"ROOT/s2\", \"created\": 2000}, {\"path\": \"ROOT/s3\", \"created\": 3000}]}'\n"
++                             "echo '" + backups + "'\n" + ending + "\n";
++        for (size_t at; (at = script.find("ROOT")) != std::string::npos;)
++            script.replace(at, 4, m_directory.path());
++        std::ofstream(m_directory.filePath("tool")) << script;
++        std::filesystem::permissions(m_directory.filePath("tool"), std::filesystem::perms::owner_all);
++    }
++    fm::TimeTravelWindow& open(const std::string& folder, size_t states = 4)
++    {
++        m_window = std::make_unique<fm::TimeTravelWindow>(&m_host, folder);
++        m_window->onDone = [this] { m_done = true; };
++        m_window->show();
++        EXPECT_TRUE(runUntil(s_app->loop(), [&] { return m_window->states().size() == states; }));
++        ready("homes/" + folder);
++        return *m_window;
++    }
++    // The page shows the folder, all of it read.
++    void ready(const std::string& folder)
++    {
++        const std::string url = base::url::fromLocalFile(m_directory.filePath(folder));
++        fm::FolderModel& model = m_window->page().model();
++        EXPECT_TRUE(runUntil(s_app->loop(), [&] {
++            return model.resolvedUrl() == url && model.status() == fm::FolderModel::Status::Ready && model.count() > 0;
++        })) << folder << " but " << model.resolvedUrl();
++    }
++    void select(const std::string& folder, const std::string& name)
++    {
++        fm::FolderModel& model = m_window->page().model();
++        model.clearSelection();
++        model.setSelected(model.rowForUrl(base::url::fromLocalFile(m_directory.filePath(folder + "/" + name))));
++    }
++
++    fmtest::TemporaryDir m_directory;
++    Host m_host;
++    bool m_done = false;
++    std::unique_ptr<fm::TimeTravelWindow> m_window;
++};
++
++TEST_F(TimeTravelTest, OnlyUserFolders)
++{
++    EXPECT_EQ(fm::timeTravelFolder(m_directory.filePath("homes/ada/docs/")), "ada/docs");
++    EXPECT_FALSE(fm::timeTravelFolder(m_directory.filePath("homes")));
++    EXPECT_FALSE(fm::timeTravelFolder("/etc"));
++    EXPECT_FALSE(fm::timeTravelFolder(""));
++    std::filesystem::create_symlink(m_directory.filePath("homes"), m_directory.filePath("Users"));
++    EXPECT_EQ(fm::timeTravelFolder(m_directory.filePath("Users/ada/docs")), "ada/docs");
++}
++
++TEST_F(TimeTravelTest, SnapshotsAndBackupsInOneLine)
++{
++    fm::TimeTravelWindow& window = open("ada/docs");
++    std::vector<int64_t> times;
++    for (const auto& state : window.states())
++        times.push_back(state.created);
++    EXPECT_EQ(times, (std::vector<int64_t> {1000, 2000, 3000, 0}));
++    EXPECT_EQ(window.states()[2].root, m_directory.filePath("s3"));
++    EXPECT_EQ(window.current(), 3);
++    EXPECT_FALSE(window.canRestore());
++}
++
++TEST_F(TimeTravelTest, ArrowsStopAtChanges)
++{
++    fm::TimeTravelWindow& window = open("ada/docs");
++    window.step(-1);
++    EXPECT_TRUE(runUntil(s_app->loop(), [&] { return window.current() == 2; }));
++    ready("s3/ada/docs");
++    window.step(-1);
++    EXPECT_TRUE(runUntil(s_app->loop(), [&] { return window.current() == 1; }));
++    ready("s2/ada/docs");
++    // "note" alone: the same in the oldest, another one in the newer ones.
++    select("s2/ada/docs", "note");
++    window.step(1);
++    EXPECT_TRUE(runUntil(s_app->loop(), [&] { return window.current() == 2; }));
++    ready("s3/ada/docs");
++    EXPECT_TRUE(runUntil(s_app->loop(), [&] { return window.page().model().selectionCount() == 1; }));
++    EXPECT_TRUE(window.canRestore());
++    // "same" never changed.
++    select("s3/ada/docs", "same");
++    window.step(-1);
++    runUntil(s_app->loop(), [] { return false; }, 300);
++    EXPECT_EQ(window.current(), 2);
++}
++
++TEST_F(TimeTravelTest, AFolderThatWasNotThereYet)
++{
++    fm::TimeTravelWindow& window = open("ada/docs/work");
++    window.showState(0);
++    EXPECT_TRUE(runUntil(s_app->loop(), [&] { return !window.message().empty(); }));
++    EXPECT_FALSE(window.canRestore());
++    window.showState(1);
++    EXPECT_TRUE(runUntil(s_app->loop(), [&] { return window.message().empty(); }));
++    ready("s2/ada/docs/work");
++}
++
++TEST_F(TimeTravelTest, FoldersOpenInTheSameTime)
++{
++    fm::TimeTravelWindow& window = open("ada/docs");
++    window.showState(1);
++    ready("s2/ada/docs");
++    select("s2/ada/docs", "work");
++    window.page().model().openSelected();
++    EXPECT_TRUE(runUntil(s_app->loop(), [&] { return window.folder() == "ada/docs/work"; }));
++    EXPECT_EQ(window.current(), 1);
++    window.showState(3);
++    ready("homes/ada/docs/work");
++    // Back is the time before, as well.
++    window.page().goBack();
++    EXPECT_TRUE(runUntil(s_app->loop(), [&] { return window.current() == 1; }));
++    // Above the user folders there is nothing.
++    window.page().openUrl(base::url::fromLocalFile("/"));
++    ready("s2/ada/docs/work");
++}
++
++TEST_F(TimeTravelTest, RestoresAndKeepsTheStateUntilThen)
++{
++    fm::OperationsClient::instance();
++    base::Process daemon;
++    ASSERT_TRUE(daemon.start(FILEMANAGER_DAEMON));
++    auto bus = base::dbus::Connection::open(base::dbus::Connection::Bus::Session, &s_app->loop());
++    ASSERT_TRUE(bus);
++    const base::dbus::Proxy manager(bus.get(), "org.cutefish.FileOperations", "/org/cutefish/FileOperations",
++                                    "org.cutefish.FileOperations.Manager1");
++    ASSERT_TRUE(runUntil(s_app->loop(), [&] { return manager.call("CanUndo").value<bool>().has_value(); }));
++
++    fm::TimeTravelWindow& window = open("ada/docs");
++    window.showState(2);
++    ready("s3/ada/docs");
++    select("s3/ada/docs", "lost");
++    // The folder itself has gone by now.
++    std::filesystem::remove_all(m_directory.filePath("homes/ada/docs"));
++    window.restore();
++    EXPECT_TRUE(window.isLeaving());
++    EXPECT_FALSE(std::filesystem::exists(m_directory.filePath("ended")));
++    EXPECT_TRUE(runUntil(s_app->loop(), [&] { return m_done; }));
++    EXPECT_EQ(read(m_directory.filePath("homes/ada/docs/lost")), "found again");
++    ASSERT_EQ(m_host.opened.size(), 1u);
++    EXPECT_EQ(m_host.opened[0].url, base::url::fromLocalFile(m_directory.filePath("homes/ada/docs")));
++    m_window.reset();
++    EXPECT_TRUE(runUntil(s_app->loop(), [&] { return std::filesystem::exists(m_directory.filePath("ended")); }));
++    daemon.terminate();
++    EXPECT_TRUE(daemon.waitForFinished(std::chrono::seconds(3)));
++}
++
++TEST_F(TimeTravelTest, EscapeEndsIt)
++{
++    fm::TimeTravelWindow& window = open("ada/docs");
++    ui::TestInput::setKeyboardFocus(window.window(), true);
++    ui::TestInput::typeKey(window.window(), ui::key::Escape);
++    EXPECT_TRUE(runUntil(s_app->loop(), [&] { return m_done; }));
++    EXPECT_TRUE(m_host.opened.empty());
++}
++
++TEST_F(TimeTravelTest, BackupsOutOfReach)
++{
++    tool(R"({"backups": [], "error": "unreachable"})");
++    fm::TimeTravelWindow& window = open("ada/docs", 3);
++    EXPECT_EQ(window.current(), 2);
++}
++
++TEST_F(TimeTravelTest, TheServiceRefuses)
++{
++    std::ofstream(m_directory.filePath("tool")) << "#!/bin/sh\nexit 126\n";
++    fm::TimeTravelWindow& window = open("ada/docs", 1);
++    runUntil(s_app->loop(), [] { return false; }, 200);
++    EXPECT_EQ(window.states().size(), 1u);
++    window.cancel();
++    EXPECT_TRUE(runUntil(s_app->loop(), [&] { return m_done; }));
++}
++
++} // namespace
