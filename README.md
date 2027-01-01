@@ -261,6 +261,10 @@ application bring a submenu up to date. `app_menus_test` covers it.
 them: what the bar shows, the Control Strip, what holding fn shows, and the applications that always get the
 function keys. The pages are only there on a computer with a Touch Bar and its program running.
 
+`cutefish-compositor/0127` adds what the Touch Bar needs for the spaces (`List`, `Activate` and `Changed` of
+`org.cutefish.Desks1`), for Notification Center (`toggleNotificationCenter` of `org.cutefish.MenuBar`) and for
+**View > Customize Touch Bar…** (`SetExtraEntry` and `ExtraEntryActivated` of `org.kintsugios.ActiveMenu1`).
+
 ## The network in the file manager
 
 `patches/filemanager/0112` shows the computers of the network like the Finder: "Network"

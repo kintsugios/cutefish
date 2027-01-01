@@ -1,0 +1,391 @@
+Spaces, Notification Center and an entry in a menu, for the Touch Bar
+
+org.cutefish.Desks1 lists the spaces and switches to one of them, and
+org.cutefish.MenuBar opens Notification Center. A client of
+org.kintsugios.ActiveMenu1 can put one more entry at the end of a menu of the
+application in front: View > Customize Touch Bar…, as on a Mac.
+
+diff --git a/src/shell/menubar/active_menu_service.cpp b/src/shell/menubar/active_menu_service.cpp
+index 05b6cbe..98339d8 100644
+--- a/src/shell/menubar/active_menu_service.cpp
++++ b/src/shell/menubar/active_menu_service.cpp
+@@ -45,7 +45,18 @@ ActiveMenuService::ActiveMenuService(Shell *shell, AppMenusModel *model)
+     object->addMethod("Activate", [this](int32_t id) { return activate(id); },
+                       dbus::ArgumentNames{{"id"}, {"activated"}});
+     object->addMethod("Prepare", [this](int32_t id) { prepare(id); }, dbus::ArgumentNames{{"id"}, {}});
++    object->addMethod("SetExtraEntry", "is", "", [this](dbus::MethodCall &call) {
++        int32_t menu = 0;
++        std::string label;
++        if (!call.read(menu, label)) {
++            call.replyError("org.freedesktop.DBus.Error.InvalidArgs", "Unexpected arguments");
++            return;
++        }
++        setExtraEntry(call.message().sender(), menu, label);
++        call.reply();
++    }, dbus::ArgumentNames{{"menu", "label"}, {}});
+     object->addSignal("Changed", "");
++    object->addSignal("ExtraEntryActivated", "");
+     if (!object->publish() || !m_bus->requestName(kService, dbus::Connection::DoNotQueue)) {
+         CF_WARNING(cfActiveMenu) << "Cannot serve" << kService;
+         return;
+@@ -53,6 +64,8 @@ ActiveMenuService::ActiveMenuService(Shell *shell, AppMenusModel *model)
+     m_object = std::move(object);
+ 
+     m_subscriptions.push_back(m_model->switched.connect([this] {
++        // Its menu's id means another entry now.
++        m_extra = {};
+         watch();
+         scheduleChanged();
+     }));
+@@ -161,4 +174,34 @@ void ActiveMenuService::prepare(int32_t id)
+         m_model->shownMenu()->prepare(id);
+ }
+ 
++void ActiveMenuService::setExtraEntry(const std::string &client, int32_t menu, const std::string &label)
++{
++    if (label.empty() || !find(menu)) {
++        m_extra = {};
++        return;
++    }
++    if (client != m_extra.client) {
++        m_extra.client = client;
++        m_extra.watch = m_bus->watchName(client, [this](const std::string &owner) {
++            if (owner.empty()) {
++                m_extra.menu = 0;
++                m_extra.label.clear();
++            }
++        });
++    }
++    m_extra.menu = menu;
++    m_extra.label = label;
++}
++
++std::string ActiveMenuService::extraEntry(int32_t menu) const
++{
++    return menu == m_extra.menu ? m_extra.label : std::string();
++}
++
++void ActiveMenuService::activateExtraEntry()
++{
++    if (m_object)
++        m_object->emitSignal("ExtraEntryActivated");
++}
++
+ } // namespace cutefish::shell
+diff --git a/src/shell/menubar/active_menu_service.h b/src/shell/menubar/active_menu_service.h
+index 665b15f..a4afe53 100644
+--- a/src/shell/menubar/active_menu_service.h
++++ b/src/shell/menubar/active_menu_service.h
+@@ -52,10 +52,16 @@ public:
+     // The application brings the entries of that submenu up to date.
+     void prepare(int32_t id);
+ 
++    // One more entry, which a client of the bus put at the end of a menu of the
++    // menu bar: its label, empty for a menu without one.
++    std::string extraEntry(int32_t menu) const;
++    void activateExtraEntry();
++
+ private:
+     const compositor::MenuItem *find(int32_t id) const;
+     void watch();
+     void scheduleChanged();
++    void setExtraEntry(const std::string &client, int32_t menu, const std::string &label);
+ 
+     Shell *m_shell;
+     AppMenusModel *m_model;
+@@ -64,6 +70,14 @@ private:
+     std::vector<base::Subscription> m_menuSubscriptions;
+     std::vector<base::Subscription> m_subscriptions;
+     base::Timer m_changedTimer;
++
++    struct Extra {
++        int32_t menu = 0;
++        std::string label;
++        std::string client;
++        base::dbus::NameWatch watch;
++    };
++    Extra m_extra;
+ };
+ 
+ } // namespace cutefish::shell
+diff --git a/src/shell/menubar/app_menus_model.cpp b/src/shell/menubar/app_menus_model.cpp
+index 9b898fa..162fdf0 100644
+--- a/src/shell/menubar/app_menus_model.cpp
++++ b/src/shell/menubar/app_menus_model.cpp
+@@ -414,7 +414,8 @@ ui::Menu *AppMenusModel::menuAt(size_t row)
+         Shell *shell = m_shell;
+         popup = std::make_unique<MenuPopup>(m_shown, id, [shell](const std::string &key, uint32_t modifiers) {
+             return shell->shortcutText(key, modifiers, true);
+-        });
++        }, MenuPopup::Extra{[this](int32_t menu) { return m_activeMenuService->extraEntry(menu); },
++                            [this] { m_activeMenuService->activateExtraEntry(); }});
+         popup->onClosed = [this] { menuClosed(); };
+     }
+     return &popup->menu();
+diff --git a/src/shell/menubar/menu_bar.cpp b/src/shell/menubar/menu_bar.cpp
+index 62d9cbc..cc1263b 100644
+--- a/src/shell/menubar/menu_bar.cpp
++++ b/src/shell/menubar/menu_bar.cpp
+@@ -135,6 +135,7 @@ bool MenuBar::registerServices()
+             if (auto *player = m_mpris.current())
+                 player->stop();
+         });
++        object->addMethod("toggleNotificationCenter", [this] { notificationCenterToggled(); });
+         object->addMethod("requestLogout", [this] { m_powerActions.request(PowerActions::Logout); });
+         object->addMethod("requestReboot", [this] { m_powerActions.request(PowerActions::Reboot); });
+         object->addMethod("requestShutdown", [this] { m_powerActions.request(PowerActions::Shutdown); });
+diff --git a/src/shell/menubar/menu_bar.h b/src/shell/menubar/menu_bar.h
+index 742a55e..22b0568 100644
+--- a/src/shell/menubar/menu_bar.h
++++ b/src/shell/menubar/menu_bar.h
+@@ -83,6 +83,8 @@ public:
+     void setBackgroundShown(bool shown);
+ 
+     base::Signal<> backgroundChanged;
++    // From the session bus: the clock's panel, on the bar in use.
++    base::Signal<> notificationCenterToggled;
+ 
+ private:
+     static constexpr int kControlCount = 4;
+diff --git a/src/shell/menubar/menu_bar_window.cpp b/src/shell/menubar/menu_bar_window.cpp
+index 6caab83..7cfb920 100644
+--- a/src/shell/menubar/menu_bar_window.cpp
++++ b/src/shell/menubar/menu_bar_window.cpp
+@@ -236,6 +236,12 @@ MenuBarWindow::MenuBarWindow(Shell *shell, std::unique_ptr<MenuBar> menuBar, Men
+         updateIndicators();
+     }));
+ 
++    if (&primaryBar() == this) {
++        m_subscriptions.push_back(m_menuBar->notificationCenterToggled.connect([this] {
++            MenuBarWindow *bar = activeBar() ? activeBar() : this;
++            bar->togglePanel(Panel::NotificationCenter);
++        }));
++    }
+     m_subscriptions.push_back(m_menuBar->backgroundChanged.connect([this] {
+         updateLook();
+         updatePlateBlur();
+diff --git a/src/shell/menubar/menu_popup.cpp b/src/shell/menubar/menu_popup.cpp
+index 9ddcc29..7ad0e8d 100644
+--- a/src/shell/menubar/menu_popup.cpp
++++ b/src/shell/menubar/menu_popup.cpp
+@@ -64,16 +64,18 @@ struct MenuPopup::State {
+         std::shared_ptr<Binding> binding;
+         std::vector<int32_t> rows;
+         std::vector<bool> submenus;
++        std::string extra;
+     };
+ 
+     compositor::MenuModel *model = nullptr;
+     MenuPopup *owner = nullptr;
+     MenuPopup::ShortcutText shortcutText;
++    MenuPopup::Extra extra;
+     bool prepared = false;
+     std::map<int32_t, Shown> shown;
+ };
+ 
+-MenuPopup::MenuPopup(compositor::MenuModel *menu, int32_t id, ShortcutText shortcutText)
++MenuPopup::MenuPopup(compositor::MenuModel *menu, int32_t id, ShortcutText shortcutText, Extra extra)
+     : m_id(id)
+     , m_state(std::make_shared<State>())
+     , m_menu(std::make_unique<ui::Menu>())
+@@ -81,6 +83,7 @@ MenuPopup::MenuPopup(compositor::MenuModel *menu, int32_t id, ShortcutText short
+     m_state->model = menu;
+     m_state->owner = this;
+     m_state->shortcutText = std::move(shortcutText);
++    m_state->extra = std::move(extra);
+     wire(m_state, *m_menu, m_id, true);
+     std::weak_ptr<State> weak = m_state;
+     m_subscriptions.push_back(menu->menuUpdated.connect([weak](int32_t updated) {
+@@ -131,7 +134,7 @@ void MenuPopup::wire(const std::shared_ptr<State> &state, ui::Menu &menu, int32_
+     // The token lives in the menu's own closure, so it expires with the menu.
+     auto alive = std::make_shared<char>(0);
+     auto binding = std::make_shared<State::Binding>(State::Binding {id, root});
+-    state->shown[id] = {target, alive, binding, {}, {}};
++    state->shown[id] = {target, alive, binding, {}, {}, {}};
+     menu.onAboutToShow = [state, target, binding] {
+         if (!state->model)
+             return;
+@@ -233,7 +236,10 @@ void MenuPopup::fill(const std::shared_ptr<State> &state, ui::Menu &menu, int32_
+     }
+ 
+     State::Shown &shown = state->shown[id];
+-    bool rebuild = ids.size() != shown.rows.size() || submenus != shown.submenus;
++    const std::string extra = shown.binding && shown.binding->root && !rows.empty() && state->extra.label
++            ? state->extra.label(id)
++            : std::string();
++    bool rebuild = ids.size() != shown.rows.size() || submenus != shown.submenus || extra != shown.extra;
+     for (size_t index = 0; !rebuild && index < ids.size(); ++index)
+         rebuild = (ids[index] < 0) != (shown.rows[index] < 0);
+     std::vector<std::pair<int32_t, int32_t>> moves;
+@@ -244,6 +250,7 @@ void MenuPopup::fill(const std::shared_ptr<State> &state, ui::Menu &menu, int32_
+     const std::shared_ptr<State::Binding> binding = shown.binding;
+     shown.rows = ids;
+     shown.submenus = submenus;
++    shown.extra = extra;
+     if (rebuild) {
+         menu.clear();
+         std::erase_if(state->shown, [](const auto &entry) { return entry.second.alive.expired(); });
+@@ -288,6 +295,15 @@ void MenuPopup::fill(const std::shared_ptr<State> &state, ui::Menu &menu, int32_
+             menu.setItemIcon(index, themed ? row->iconName : std::string());
+     }
+ 
++    // After all rows, whose indices are those of the menu.
++    if (rebuild && !extra.empty()) {
++        menu.addSeparator();
++        menu.addItem(extra, [state] {
++            if (state->model && state->extra.activate)
++                state->extra.activate();
++        });
++    }
++
+     repoint(state, moves);
+     for (const auto &move : moves)
+         refill(state, move.second);
+diff --git a/src/shell/menubar/menu_popup.h b/src/shell/menubar/menu_popup.h
+index 6f4c23b..cbd6484 100644
+--- a/src/shell/menubar/menu_popup.h
++++ b/src/shell/menubar/menu_popup.h
+@@ -30,7 +30,14 @@ public:
+     // Empty keeps the toolkit's.
+     using ShortcutText = std::function<std::string(const std::string &key, uint32_t modifiers)>;
+ 
+-    MenuPopup(compositor::MenuModel *menu, int32_t id, ShortcutText shortcutText = {});
++    // One more entry at the end of the menu that is not the application's; an
++    // empty label for none.
++    struct Extra {
++        std::function<std::string(int32_t id)> label;
++        std::function<void()> activate;
++    };
++
++    MenuPopup(compositor::MenuModel *menu, int32_t id, ShortcutText shortcutText = {}, Extra extra = {});
+     ~MenuPopup();
+ 
+     MenuPopup(const MenuPopup &) = delete;
+diff --git a/src/wm/desks/desk_preferences.cpp b/src/wm/desks/desk_preferences.cpp
+index 2a52636..70265db 100644
+--- a/src/wm/desks/desk_preferences.cpp
++++ b/src/wm/desks/desk_preferences.cpp
+@@ -9,6 +9,7 @@
+ 
+ #include <algorithm>
+ #include <string>
++#include <tuple>
+ #include <utility>
+ #include <vector>
+ 
+@@ -73,14 +74,37 @@ void DeskPreferences::registerService()
+             m_desks->setIndependent(independent);
+         return m_desks->independent();
+     });
++    // Of the display with the pointer: id, number, name (empty for a default one), active.
++    service->addMethod("List", [this] {
++        std::vector<std::tuple<uint32_t, int32_t, std::string, bool>> desks;
++        const Desk *active = m_desks->targetActiveDesk();
++        for (const auto &desk : m_desks->desks())
++            desks.emplace_back(desk->id(), m_desks->deskNumber(desk.get()) + 1, desk->name(), desk.get() == active);
++        return desks;
++    });
++    service->addMethod("Activate", [this](uint32_t id) {
++        Desk *desk = m_desks->deskById(id);
++        if (!desk || !m_desks->windowManager()->allowsActivation())
++            return false;
++        m_desks->activateDesk(desk, DesksSwitchSource::ApiSwitch);
++        return true;
++    });
+     service->addSignal("IndependentChanged", "b", {"independent"});
++    service->addSignal("Changed", "");
+     if (service->publish() && bus->requestName(kService))
+         m_service = std::move(service);
+ }
+ 
+-void DeskPreferences::onDeskGroupsChanged()
++void DeskPreferences::desksChanged()
+ {
+     save();
++    if (m_service)
++        m_service->emitSignal("Changed");
++}
++
++void DeskPreferences::onDeskGroupsChanged()
++{
++    desksChanged();
+     if (std::exchange(m_independent, m_desks->independent()) != m_desks->independent() && m_service)
+         m_service->emitSignal("IndependentChanged", m_desks->independent());
+ }
+diff --git a/src/wm/desks/desk_preferences.h b/src/wm/desks/desk_preferences.h
+index 9789175..124f780 100644
+--- a/src/wm/desks/desk_preferences.h
++++ b/src/wm/desks/desk_preferences.h
+@@ -28,15 +28,16 @@ public:
+     ~DeskPreferences() override;
+ 
+     void onDeskGroupsChanged() override;
+-    void onDeskAdded(const Desk *) override { save(); }
+-    void onDeskRemoved(const Desk *) override { save(); }
+-    void onDeskReordered(int, int) override { save(); }
+-    void onDeskActivationChanged(const Desk *, const Desk *) override { save(); }
+-    void onDeskNameChanged(const Desk *) override { save(); }
++    void onDeskAdded(const Desk *) override { desksChanged(); }
++    void onDeskRemoved(const Desk *) override { desksChanged(); }
++    void onDeskReordered(int, int) override { desksChanged(); }
++    void onDeskActivationChanged(const Desk *, const Desk *) override { desksChanged(); }
++    void onDeskNameChanged(const Desk *) override { desksChanged(); }
+ 
+ private:
+     void registerService();
+     void restore();
++    void desksChanged();
+     void save();
+ 
+     DesksController *m_desks = nullptr;
+diff --git a/tests/shell/app_menus_test.cpp b/tests/shell/app_menus_test.cpp
+index 365dbc8..cb088aa 100644
+--- a/tests/shell/app_menus_test.cpp
++++ b/tests/shell/app_menus_test.cpp
+@@ -1270,3 +1270,46 @@ TEST_F(AppMenusTest, TheShownMenuIsOnTheSessionBus)
+     EXPECT_TRUE(activate(51));
+     EXPECT_EQ(menu->activated.size(), 1u);
+ }
++
++TEST_F(AppMenusTest, AClientOfTheBusAddsAnEntryToAMenu)
++{
++    const auto menu = desktopMenus();
++    const auto desktop = showDesktop(menu);
++    const std::string service = shell::ActiveMenuService::kService;
++    const std::string path = shell::ActiveMenuService::kPath;
++    auto client = std::make_unique<test::DBusTestClient>();
++    client->listen(service);
++    test::runFor(std::chrono::milliseconds(50));
++
++    size_t file = 0;
++    while (file < view->model().count() && view->model().rows()[file].id != 1)
++        ++file;
++    ASSERT_LT(file, view->model().count());
++    ui::Menu *popup = view->model().menuAt(file);
++    ASSERT_NE(nullptr, popup);
++    const auto height = [&] {
++        popup->onAboutToShow();
++        return popup->implicitSize(view->window()).height;
++    };
++    const double own = height();
++
++    client->call(service, path, service, "SetExtraEntry", int32_t(1), std::string("Customize Touch Bar…"));
++    EXPECT_EQ(view->model().activeMenuService()->extraEntry(1), "Customize Touch Bar…");
++    EXPECT_EQ(view->model().activeMenuService()->extraEntry(10), "");
++    const double more = height();
++    EXPECT_GT(more, own + 20) << "a separator and the entry";
++    EXPECT_EQ(height(), more) << "not once more";
++
++    client->signalsSeen.clear();
++    view->model().activeMenuService()->activateExtraEntry();
++    EXPECT_TRUE(test::runUntil([&] { return !client->signalsSeen.empty(); }));
++
++    client->call(service, path, service, "SetExtraEntry", int32_t(99), std::string("Nowhere"));
++    EXPECT_EQ(height(), own);
++
++    // It goes with its client.
++    client->call(service, path, service, "SetExtraEntry", int32_t(1), std::string("Customize Touch Bar…"));
++    EXPECT_NE(view->model().activeMenuService()->extraEntry(1), "");
++    client.reset();
++    EXPECT_TRUE(test::runUntil([&] { return view->model().activeMenuService()->extraEntry(1).empty(); }));
++}
