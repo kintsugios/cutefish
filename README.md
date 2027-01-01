@@ -54,6 +54,8 @@ Our patches make it fit KintsugiOS:
   the systems and users' folders found. It mounts volumes for that so that nothing is
   written, not even the journal; Btrfs and XFS need our udev rule for it, which is in
   the package. What it can't look into safely, it says.
+- Started from RescueOS it protects only the partition of RescueOS, so the system next to
+  it can be erased and installed again.
 - First Aid only checks Btrfs and never runs `btrfs check --repair`.
 - It has its own icon, as the one of the icon theme shows Apple's logo.
 
@@ -413,6 +415,18 @@ shown. `cups-browsed` may bring a printer back that was removed.
 
 The tests are `printers_test` in `settings-logic-tests` and `settings-scenario-tests`.
 With `SETTINGS_TEST_PRINTER` set they also change a real CUPS: only in a container.
+
+## Disk encryption and Startup Disk
+
+Two places in System Settings that only show with the package behind them:
+
+- **Privacy > Disk encryption** (`settings/0110`, `settings/0111`) is the switch for
+  [encryption](https://github.com/kintsugios/encryption), with the recovery key. A disk
+  without encryption gets it after a restart, in the background, and the page shows how far
+  it is. At the end it asks for the password in a dialog of its own: polkit's helper has no
+  access to the disk and could not hand it on.
+- **General > Startup Disk** (`settings/0113`) restarts into RescueOS, through
+  [boot](https://github.com/kintsugios/boot).
 
 ## Folders in the Dock
 
