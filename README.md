@@ -251,6 +251,14 @@ Two patches of the compositor belong to it:
 The tests are `MainMenuTest` in `filemanager-tests`, and `main_menu_protocol_test` and
 `app_menus_test` of the compositor.
 
+## Users and Shared
+
+`/home` is called "Users" in the file manager and `/home/Shared` "Shared"
+(`patches/filemanager/0116`), as on a Mac. [kintsugios-look](https://github.com/kintsugios/look)
+makes that folder, and `/Users` as a link to `/home`. A path such as `/Users/anna` opens
+`/home/anna`, and the link is not listed, as it would be a second "Users".
+The Disk Utility does not take `Shared` for a user (`patches/disk-utility/0008`).
+
 ## The menus for the Touch Bar
 
 `cutefish-compositor/0126` puts the active application and the menus the menu bar shows for it on

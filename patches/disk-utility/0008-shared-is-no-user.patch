@@ -1,0 +1,32 @@
+/home/Shared is no user
+
+It is the folder for all users, which kintsugios-look makes. The list of what an
+erase loses named it among the users. Cutefish leaves it out in /Users already.
+
+diff --git a/src/dialogs/contents.cpp b/src/dialogs/contents.cpp
+index 8d55d1d..52e5210 100644
+--- a/src/dialogs/contents.cpp
++++ b/src/dialogs/contents.cpp
+@@ -227,7 +227,8 @@ static void addHomes(const Root& root, const std::string& folder, Contents& cont
+     if (!homes)
+         return;
+     for (const Entry& home : *homes) {
+-        if (home.folder && !home.name.starts_with(".") && !isHousekeeping(home.name))
++        // "Shared" is for all users, as on a Mac.
++        if (home.folder && !home.name.starts_with(".") && !isHousekeeping(home.name) && home.name != "Shared")
+             addOnce(contents.users, printable(home.name));
+     }
+ }
+diff --git a/tests/logic/contents_test.cpp b/tests/logic/contents_test.cpp
+index a2fb00a..c3fb340 100644
+--- a/tests/logic/contents_test.cpp
++++ b/tests/logic/contents_test.cpp
+@@ -66,6 +66,8 @@ TEST_F(ContentsTest, FindsASystemInBtrfsSubvolumes)
+     write("@/etc/os-release", "NAME=\"KintsugiOS\"\nPRETTY_NAME=\"KintsugiOS 27\"\n");
+     write("@home/anna/.bashrc");
+     fs::create_directories(root / "@home/lost+found");
++    write("@home/Shared/holiday.jpg");
++    fs::create_directory_symlink("home", root / "@/Users");
+     const Contents contents = readContents(root);
+     EXPECT_EQ(contents.systems, Names{"KintsugiOS 27"});
+     EXPECT_EQ(contents.users, Names{"anna"});

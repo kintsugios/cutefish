@@ -1,0 +1,159 @@
+/home is called "Users" and /home/Shared "Shared", as on a Mac
+
+kintsugios-look makes /Users a link to /home and /home/Shared a folder for all
+users. Paths through the link open the folder itself, so the home folder is
+known as such. The link is not listed: it would be a second "Users".
+
+diff --git a/po/de.po b/po/de.po
+index 96cca73..1d7370c 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -438,6 +438,14 @@ msgstr "Benutzerordner"
+ msgid "Desktop"
+ msgstr "Schreibtisch"
+ 
++#: src/core/standardfolders.cpp
++msgid "Users"
++msgstr "Benutzer"
++
++#: src/core/standardfolders.cpp
++msgid "Shared"
++msgstr "Geteilt"
++
+ #: src/core/standardfolders.cpp
+ msgid "Documents"
+ msgstr "Dokumente"
+diff --git a/src/core/standardfolders.cpp b/src/core/standardfolders.cpp
+index 96a2dd7..8a6bebe 100644
+--- a/src/core/standardfolders.cpp
++++ b/src/core/standardfolders.cpp
+@@ -9,6 +9,7 @@
+ #include <memory>
+ #include <mutex>
+ #include <sys/stat.h>
++#include <unistd.h>
+ #include <vector>
+ 
+ using cutefish::base::paths::UserDirectory;
+@@ -42,6 +43,9 @@ static const std::map<std::string, StandardFolder>& standardFolders()
+             {userDirectory(UserDirectory::Templates), {trNoop("Templates"), "folder-templates"}},
+             {userDirectory(UserDirectory::PublicShare), {trNoop("Public"), "folder-publicshare"}},
+             {"/Applications", {trNoop("Applications"), "folder"}},
++            // A Mac's /Users and /Users/Shared
++            {"/home", {trNoop("Users"), "folder"}},
++            {"/home/Shared", {trNoop("Shared"), "folder"}},
+         };
+         std::map<std::string, StandardFolder> result;
+         // Home first: a disabled XDG folder resolves to home, which keeps its own name.
+@@ -158,6 +162,25 @@ std::string homePath()
+     return home;
+ }
+ 
++bool isUsersLink(const std::string& path, const std::string& link)
++{
++    if (path != link)
++        return false;
++    char target[16];
++    const ssize_t length = ::readlink(link.c_str(), target, sizeof(target));
++    if (length <= 0)
++        return false;
++    const std::string text(target, size_t(length));
++    return text == "home" || text == "/home";
++}
++
++std::string withoutUsersLink(const std::string& path, const std::string& link)
++{
++    if (!path.starts_with(link) || (path.size() > link.size() && path[link.size()] != '/') || !isUsersLink(link, link))
++        return path;
++    return "/home" + path.substr(link.size());
++}
++
+ bool isOnSameVolume(const std::vector<std::string>& paths, const std::string& folder)
+ {
+     struct stat target;
+diff --git a/src/core/standardfolders.h b/src/core/standardfolders.h
+index 13a7a6d..3374b1f 100644
+--- a/src/core/standardfolders.h
++++ b/src/core/standardfolders.h
+@@ -28,6 +28,11 @@ std::string cleanPath(const std::string& path);
+ std::string fileName(const std::string& path);
+ std::string parentPath(const std::string& path);
+ std::string homePath();
++// KintsugiOS has /Users as a link to /home, for paths of a Mac. Folders are
++// shown where they are, so that the home folder is known as such, and the
++// link is not listed next to /home, which has the same name.
++bool isUsersLink(const std::string& path, const std::string& link = "/Users");
++std::string withoutUsersLink(const std::string& path, const std::string& link = "/Users");
+ // Every path is on the file system that holds `folder`; false when one of
+ // them cannot be read. A link counts where it is, not where it points.
+ bool isOnSameVolume(const std::vector<std::string>& paths, const std::string& folder);
+diff --git a/src/model/foldercontents.cpp b/src/model/foldercontents.cpp
+index 0d9cc77..9b92785 100644
+--- a/src/model/foldercontents.cpp
++++ b/src/model/foldercontents.cpp
+@@ -270,6 +270,8 @@ void FolderContents::prepare()
+                         for (const files::FileItem& file : listed) {
+                             checkpoint();
+                             FileItem snapshot = DirectoryLister::snapshot(file);
++                            if (snapshot.isLink && isUsersLink(snapshot.path))
++                                continue;
+                             const auto found = known.find(snapshot.url);
+                             if (found != known.end() && (*found->second)->sameMetadata(snapshot)) {
+                                 result->listed.push_back(*found->second);
+diff --git a/src/model/foldermodel.cpp b/src/model/foldermodel.cpp
+index 16b7fc9..232ba04 100644
+--- a/src/model/foldermodel.cpp
++++ b/src/model/foldermodel.cpp
+@@ -454,7 +454,12 @@ std::string FolderModel::resolve(const std::string& url)
+     if (url.starts_with("~/"))
+         return base::url::fromLocalFile(cleanPath(homePath() + '/' + url.substr(2)));
+     if (url.starts_with('/'))
+-        return base::url::fromLocalFile(cleanPath(url));
++        return base::url::fromLocalFile(withoutUsersLink(cleanPath(url)));
++    if (const auto local = url.starts_with("file:") ? base::url::toLocalFile(url) : std::nullopt) {
++        const std::string clean = cleanPath(*local);
++        const std::string path = withoutUsersLink(clean);
++        return path == clean ? url : base::url::fromLocalFile(path);
++    }
+ 
+     const size_t colon = url.find(':');
+     if (colon != std::string::npos && colon > 0) {
+diff --git a/tests/places_test.cpp b/tests/places_test.cpp
+index f37dcd0..d76613f 100644
+--- a/tests/places_test.cpp
++++ b/tests/places_test.cpp
+@@ -105,6 +105,34 @@ TEST(PlacesModelTest, PathCrumbsNameHomeAndStandardFolders)
+     EXPECT_TRUE(fm::standardFolderName(home + "/surely-not-a-standard-folder").empty());
+ }
+ 
++TEST(PlacesModelTest, UsersAndSharedAreNamedLikeOnAMac)
++{
++    const std::vector<fm::Crumb> crumbs = fm::pathCrumbs("file:///home/Shared/a");
++    ASSERT_EQ(crumbs.size(), 4u);
++    EXPECT_EQ(crumbs[0].name, "Computer");
++    EXPECT_EQ(crumbs[1].name, "Users");
++    EXPECT_EQ(crumbs[1].path, "/home");
++    EXPECT_EQ(crumbs[2].name, "Shared");
++    EXPECT_EQ(crumbs[3].name, "a");
++    EXPECT_TRUE(fm::standardFolderName("/home/someone-else").empty());
++}
++
++TEST(PlacesModelTest, TheUsersLinkLeadsToHome)
++{
++    TemporaryDir folder;
++    const std::string link = folder.filePath("Users");
++    EXPECT_EQ(fm::withoutUsersLink(link + "/anna", link), link + "/anna");
++    std::filesystem::create_directory_symlink("/srv", link);
++    EXPECT_EQ(fm::withoutUsersLink(link + "/anna", link), link + "/anna");
++    std::filesystem::remove(link);
++    std::filesystem::create_directory_symlink("home", link);
++    EXPECT_TRUE(fm::isUsersLink(link, link));
++    EXPECT_FALSE(fm::isUsersLink(link + "/anna", link));
++    EXPECT_EQ(fm::withoutUsersLink(link, link), "/home");
++    EXPECT_EQ(fm::withoutUsersLink(link + "/Shared/a", link), "/home/Shared/a");
++    EXPECT_EQ(fm::withoutUsersLink(link + "2/a", link), link + "2/a");
++}
++
+ static const std::string kService = "org.freedesktop.UDisks2";
+ static const std::string kRoot = "/org/freedesktop/UDisks2";
+ static const std::string kStick = kRoot + "/block_devices/sdb1";
