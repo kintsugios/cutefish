@@ -1,13 +1,25 @@
 /home is called "Users" and /home/Shared "Shared", as on a Mac
 
-kintsugios-look makes /Users a link to /home and /home/Shared a folder for all
+kintsugios-base makes /Users a link to /home and /home/Shared a folder for all
 users. Paths through the link open the folder itself, so the home folder is
 known as such. The link is not listed: it would be a second "Users".
 
+The home folder has the name of its user, in the sidebar too. Only Go > Home
+keeps its name.
+
 diff --git a/po/de.po b/po/de.po
-index 96cca73..1d7370c 100644
+index 96cca73..1bea263 100644
 --- a/po/de.po
 +++ b/po/de.po
+@@ -430,7 +430,7 @@ msgstr "Das Bild konnte nicht gespeichert werden."
+ msgid "No session bus"
+ msgstr "Kein Sitzungsbus"
+ 
+-#: src/core/standardfolders.cpp src/views/folderwindow.cpp
++#: src/core/standardfolders.cpp src/views/mainmenu.cpp
+ msgid "Home"
+ msgstr "Benutzerordner"
+ 
 @@ -438,6 +438,14 @@ msgstr "Benutzerordner"
  msgid "Desktop"
  msgstr "Schreibtisch"
@@ -24,7 +36,7 @@ index 96cca73..1d7370c 100644
  msgid "Documents"
  msgstr "Dokumente"
 diff --git a/src/core/standardfolders.cpp b/src/core/standardfolders.cpp
-index 96a2dd7..8a6bebe 100644
+index 96a2dd7..56cbf11 100644
 --- a/src/core/standardfolders.cpp
 +++ b/src/core/standardfolders.cpp
 @@ -9,6 +9,7 @@
@@ -35,6 +47,15 @@ index 96a2dd7..8a6bebe 100644
  #include <vector>
  
  using cutefish::base::paths::UserDirectory;
+@@ -32,7 +33,7 @@ static const std::map<std::string, StandardFolder>& standardFolders()
+     static const std::map<std::string, StandardFolder> folders = [] {
+         using cutefish::base::paths::userDirectory;
+         const std::vector<std::pair<std::string, StandardFolder>> list = {
+-            {homePath(), {trNoop("Home"), "folder-home"}},
++            {homePath(), {fileName(homePath()), "folder-home"}},
+             {userDirectory(UserDirectory::Desktop), {trNoop("Desktop"), "folder-desktop"}},
+             {userDirectory(UserDirectory::Documents), {trNoop("Documents"), "folder-documents"}},
+             {userDirectory(UserDirectory::Downloads), {trNoop("Downloads"), "folder-download"}},
 @@ -42,6 +43,9 @@ static const std::map<std::string, StandardFolder>& standardFolders()
              {userDirectory(UserDirectory::Templates), {trNoop("Templates"), "folder-templates"}},
              {userDirectory(UserDirectory::PublicShare), {trNoop("Public"), "folder-publicshare"}},
@@ -45,7 +66,40 @@ index 96a2dd7..8a6bebe 100644
          };
          std::map<std::string, StandardFolder> result;
          // Home first: a disabled XDG folder resolves to home, which keeps its own name.
-@@ -158,6 +162,25 @@ std::string homePath()
+@@ -54,6 +58,14 @@ static const std::map<std::string, StandardFolder>& standardFolders()
+     return folders;
+ }
+ 
++// The home folder has the name of its user, as on a Mac, in every language.
++static std::string shownName(const std::string& path, const StandardFolder& folder)
++{
++    if (path != homePath())
++        return tr(folder.name.c_str());
++    return folder.name.empty() ? std::string(tr("Home")) : folder.name;
++}
++
+ // Read by the sorting workers as well as the UI thread.
+ static std::mutex s_namesMutex;
+ static std::shared_ptr<const std::map<std::string, std::string>> s_names;
+@@ -64,7 +76,7 @@ std::shared_ptr<const std::map<std::string, std::string>> standardFolderNames()
+     if (!s_names) {
+         auto names = std::make_shared<std::map<std::string, std::string>>();
+         for (const auto& [path, folder] : standardFolders())
+-            names->emplace(path, tr(folder.name.c_str()));
++            names->emplace(path, shownName(path, folder));
+         s_names = std::move(names);
+     }
+     return s_names;
+@@ -81,7 +93,7 @@ std::string standardFolderName(const std::string& path)
+     if (path.empty())
+         return {};
+     const auto found = standardFolders().find(cleanPath(path));
+-    return found != standardFolders().end() ? std::string(tr(found->second.name.c_str())) : std::string();
++    return found != standardFolders().end() ? shownName(found->first, found->second) : std::string();
+ }
+ 
+ std::string standardFolderIconName(const std::string& path)
+@@ -158,6 +170,25 @@ std::string homePath()
      return home;
  }
  
@@ -118,11 +172,56 @@ index 16b7fc9..232ba04 100644
  
      const size_t colon = url.find(':');
      if (colon != std::string::npos && colon > 0) {
+diff --git a/src/views/folderwindow.cpp b/src/views/folderwindow.cpp
+index 6faa5f5..33c704e 100644
+--- a/src/views/folderwindow.cpp
++++ b/src/views/folderwindow.cpp
+@@ -88,7 +88,7 @@ public:
+     {
+         setName("searchScopeBar");
+         m_label = addChild<ui::Label>(tr("Search:"));
+-        m_home = addChild<ui::Label>(tr("Home"));
++        m_home = addChild<ui::Label>(standardFolderName(homePath()));
+         m_folder = addChild<ui::Label>();
+         m_folder->setElide(ui::Label::Elide::Middle);
+         m_busy = addChild<ui::BusyIndicator>();
+@@ -97,7 +97,7 @@ public:
+     void retranslate()
+     {
+         m_label->setText(tr("Search:"));
+-        m_home->setText(tr("Home"));
++        m_home->setText(standardFolderName(homePath()));
+         requestLayout();
+     }
+ 
+diff --git a/src/views/mainmenu.cpp b/src/views/mainmenu.cpp
+index 9e2c0e9..6fd550b 100644
+--- a/src/views/mainmenu.cpp
++++ b/src/views/mainmenu.cpp
+@@ -68,7 +68,7 @@ std::vector<GoPlace> goPlaces()
+     const auto add = [&places](const std::string& path, char key, bool option = false) {
+         // A user folder that is turned off is the home folder.
+         if (!path.empty() && (key == 'h' || cleanPath(path) != homePath()))
+-            places.push_back({cleanPath(path), standardFolderName(path), key, option});
++            places.push_back({cleanPath(path), key == 'h' ? std::string(tr("Home")) : standardFolderName(path), key, option});
+     };
+     add(userDirectory(UserDirectory::Documents), 'o');
+     add(userDirectory(UserDirectory::Desktop), 'd');
 diff --git a/tests/places_test.cpp b/tests/places_test.cpp
-index f37dcd0..d76613f 100644
+index f37dcd0..6ebf007 100644
 --- a/tests/places_test.cpp
 +++ b/tests/places_test.cpp
-@@ -105,6 +105,34 @@ TEST(PlacesModelTest, PathCrumbsNameHomeAndStandardFolders)
+@@ -98,13 +98,42 @@ TEST(PlacesModelTest, PathCrumbsNameHomeAndStandardFolders)
+     const std::string home = fm::homePath();
+     const std::vector<fm::Crumb> crumbs = fm::pathCrumbs(cutefish::base::url::fromLocalFile(home + "/a/b"));
+     ASSERT_GE(crumbs.size(), 3u);
+-    EXPECT_EQ(crumbs.front().name, "Home");
++    EXPECT_EQ(crumbs.front().name, fm::fileName(home));
+     EXPECT_EQ(crumbs[crumbs.size() - 2].name, "a");
+     EXPECT_EQ(crumbs.back().name, "b");
+-    EXPECT_EQ(fm::standardFolderName(home), "Home");
++    EXPECT_EQ(fm::standardFolderName(home), fm::fileName(home));
++    EXPECT_EQ(fm::standardFolderNames()->at(home), fm::fileName(home));
      EXPECT_TRUE(fm::standardFolderName(home + "/surely-not-a-standard-folder").empty());
  }
  

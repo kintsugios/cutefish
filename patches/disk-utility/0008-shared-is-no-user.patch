@@ -1,6 +1,6 @@
 /home/Shared is no user
 
-It is the folder for all users, which kintsugios-look makes. The list of what an
+It is the folder for all users, which kintsugios-base makes. The list of what an
 erase loses named it among the users. Cutefish leaves it out in /Users already.
 
 diff --git a/src/dialogs/contents.cpp b/src/dialogs/contents.cpp
