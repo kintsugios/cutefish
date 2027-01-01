@@ -247,6 +247,25 @@ Two patches of the compositor belong to it:
 The tests are `MainMenuTest` in `filemanager-tests`, and `main_menu_protocol_test` and
 `app_menus_test` of the compositor.
 
+## The network in the file manager
+
+`patches/filemanager/0112` shows the computers of the network like the Finder: "Network"
+at the end of the sidebar's Locations, Go > Network (Shift+Command+K), and above a server
+in the path bar. Cutefish has no request or pull request for finding them by itself, so
+it is only used in KintsugiOS for now.
+
+- It lists the computers that announce shared folders with Bonjour (`_smb._tcp`), as
+  avahi-daemon hears them. `patches/packaging/0005` recommends that and libnss-mdns.
+  They come and go while the folder is open; this computer itself is left out.
+- Opening one connects with the saved password, then as a guest, and asks only when
+  neither works. It is not added to the recent servers.
+- A bar above the server's shares says "Connected as: Guest" or the account, with
+  "Connect As…" or "Disconnect". A folder that a guest may not open asks for the account.
+- Connected servers are in Locations, no longer in a section of their own.
+
+Not there: Windows computers, which announce themselves only with WS-Discovery, screen
+sharing, and NetBIOS names. Its tests are `NetworkTest` in `filemanager-tests`.
+
 ## Windows of an application, Force Quit
 
 Two shortcuts of macOS in the compositor. Their names in Settings > Keyboard >

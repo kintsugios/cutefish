@@ -1,0 +1,17 @@
+The file manager finds the computers of the network with avahi-daemon
+
+Network lists what avahi-daemon hears, and libnss-mdns turns the .local names
+it gets into addresses. Without them the list stays empty, nothing else.
+
+diff --git a/debian/filemanager/debian/control b/debian/filemanager/debian/control
+--- a/debian/filemanager/debian/control
++++ b/debian/filemanager/debian/control
+@@ -34,6 +34,8 @@ Depends: udisks2,
+          cutefish-framework,
+          ${misc:Depends},
+          ${shlibs:Depends}
++Recommends: avahi-daemon,
++            libnss-mdns
+ Description: CutefishOS File Manager
+  Browse folders, manage files and removable drives, and display files
+  on the desktop.

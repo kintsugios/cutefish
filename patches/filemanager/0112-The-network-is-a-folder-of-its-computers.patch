@@ -1,0 +1,1799 @@
+The network is a folder of its computers, like the Finder's
+
+Go > Network (Shift+Command+K) and Network at the end of the sidebar's
+Locations show the computers that announce shared folders with Bonjour. Opening
+one connects with the saved password, or as a guest, and only asks when neither
+works. A bar above a server's folders says who is connected, with Connect As...
+and Disconnect.
+
+KintsugiOS only: there is no request or pull request for it at Cutefish.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 36e55ff..a0c887f 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -118,6 +118,7 @@ add_library(fm-core STATIC
+     src/core/previewkeys.cpp
+     src/core/standardfolders.cpp
+     src/core/mounts.cpp
++    src/core/network.cpp
+     src/core/permissions.cpp
+     src/core/thumbnails.cpp
+     src/model/foldercontents.cpp
+diff --git a/mountd/mountservice.cpp b/mountd/mountservice.cpp
+index 9675e39..743616b 100644
+--- a/mountd/mountservice.cpp
++++ b/mountd/mountservice.cpp
+@@ -206,6 +206,8 @@ dbus::VariantMap MountService::describe(const Entry &entry) const
+         {"network", dbus::Variant(entry.network)},
+         {"device", dbus::Variant(entry.device)},
+         {"ejectable", dbus::Variant(entry.device || entry.ejectable)},
++        {"user", dbus::Variant(entry.user)},
++        {"guest", dbus::Variant(entry.guest)},
+     };
+ }
+ 
+@@ -246,6 +248,9 @@ void MountService::mount(dbus::MethodCall &call)
+     };
+ 
+     Entry *device = find(location);
++    // A guest's server is not opened again, but signed in to.
++    if (device && device->guest)
++        device = nullptr;
+     const std::string imagePath = device ? std::string() : diskImagePath(location);
+     const std::string imageId = imagePath.empty() ? std::string() : url::fromLocalFile(imagePath);
+     RemoteUrl url;
+@@ -261,6 +266,7 @@ void MountService::mount(dbus::MethodCall &call)
+     credentials.anonymous = optionBool(options, "anonymous");
+     credentials.acceptedHostKey = optionString(options, "hostKey");
+     const bool remember = optionBool(options, "remember");
++    const std::string shownName = optionString(options, "name");
+     const std::string requestedMountPoint = imagePath.empty() ? std::string() : optionString(options, "mountPoint");
+     const std::string requestedMountRoot = imagePath.empty() ? std::string() : optionString(options, "mountRoot");
+     const bool hidden = !imagePath.empty() && optionBool(options, "hidden");
+@@ -276,6 +282,9 @@ void MountService::mount(dbus::MethodCall &call)
+     for (const auto &entry : m_entries) {
+         if (!entry->mount)
+             continue;
++        // Signing in where a guest is connected takes a connection of its own.
++        if (entry->guest && !credentials.anonymous && !credentials.user.empty())
++            continue;
+ 
+         const RemoteUrl mounted = RemoteUrl::parse(entry->id);
+         const bool same = !imageId.empty() ? entry->id == imageId
+@@ -323,7 +332,7 @@ void MountService::mount(dbus::MethodCall &call)
+     m_calls.emplace(callId, call);
+ 
+     std::thread([this, alive = m_alive, loop, callId, url, deviceId, imageId, imagePath, requestedMountPoint,
+-                 requestedMountRoot, hidden, pendingKey, credentials, remember, shared]() mutable {
++                 requestedMountRoot, hidden, pendingKey, credentials, remember, shownName, shared]() mutable {
+         Credentials attempt = credentials;
+         bool fromKeyring = false;
+         if (attempt.password.empty() && !attempt.anonymous && deviceId.empty() && imageId.empty())
+@@ -339,7 +348,7 @@ void MountService::mount(dbus::MethodCall &call)
+             Keyring::store(url, attempt);
+ 
+         loop.post([this, alive, callId, url, deviceId, imageId, imagePath, requestedMountPoint, requestedMountRoot,
+-                   hidden, pendingKey, result, attempt, credentials, fromKeyring, shared]() mutable {
++                   hidden, pendingKey, result, attempt, credentials, fromKeyring, shownName, shared]() mutable {
+             if (!*alive)
+                 return;
+             m_pending.erase(pendingKey);
+@@ -391,7 +400,11 @@ void MountService::mount(dbus::MethodCall &call)
+                     entry->id = serverId(url, user);
+                     entry->url = RemoteUrl::parse(entry->id);
+                     entry->kind = entry->url.scheme;
+-                    entry->name = serverName(url, user);
++                    entry->name = shownName.empty() ? serverName(url, user) : shownName;
++                    entry->user = attempt.anonymous ? std::string() : user;
++                    // Many servers let in whoever gives no name, as their guest.
++                    entry->guest = url.scheme == "smb"
++                            && (attempt.anonymous || (entry->user.empty() && attempt.password.empty()));
+                     entry->icon = "network-server";
+                 }
+ 
+diff --git a/mountd/mountservice.h b/mountd/mountservice.h
+index 562efce..f82362b 100644
+--- a/mountd/mountservice.h
++++ b/mountd/mountservice.h
+@@ -46,6 +46,9 @@ private:
+         bool ejectable = false;
+         // Left out of Mounts(): a program's own image, not one to show.
+         bool hidden = false;
++        // The account on a server; a guest has none.
++        std::string user;
++        bool guest = false;
+         std::unique_ptr<FuseMount> mount;
+     };
+ 
+@@ -54,9 +57,9 @@ private:
+     // a disk image. Answers (status, details): "mounted" with path; "password" with user,
+     // domain, needsDomain, anonymousAllowed and retry; "hostkey" with fingerprint and
+     // changed; "failed" with message. options carry the answers: user, domain, password,
+-    // anonymous, remember, hostKey; for a disk image also mountPoint (an absolute path to
+-    // mount at), mountRoot (an absolute path to a folder to mount in, under the volume's
+-    // name) and hidden.
++    // anonymous, remember, hostKey; name, what a server shows as instead of its address; for
++    // a disk image also mountPoint (an absolute path to mount at), mountRoot (an absolute
++    // path to a folder to mount in, under the volume's name) and hidden.
+     void mount(cutefish::base::dbus::MethodCall &call);
+     // id is an entry's id or its mount point.
+     void unmount(cutefish::base::dbus::MethodCall &call);
+diff --git a/po/de.po b/po/de.po
+index 198d03a..f6f6083 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1452,3 +1452,19 @@ msgstr "Alle Fenster zusammenführen"
+ #: src/views/mainmenu.cpp
+ msgid "Bring All to Front"
+ msgstr "Alle nach vorne bringen"
++
++#: src/views/folderwindow.cpp
++msgid "Connected as: Guest"
++msgstr "Verbunden als: Gast"
++
++#: src/views/folderwindow.cpp
++msgid "Connected as: {user}"
++msgstr "Verbunden als: {user}"
++
++#: src/views/folderwindow.cpp
++msgid "Connect As…"
++msgstr "Verbinden als …"
++
++#: src/views/folderwindow.cpp
++msgid "Disconnect"
++msgstr "Trennen"
+diff --git a/src/core/lister.cpp b/src/core/lister.cpp
+index 82e0c13..733500a 100644
+--- a/src/core/lister.cpp
++++ b/src/core/lister.cpp
+@@ -7,11 +7,16 @@
+ 
+ #include "base/application_bundle.h"
+ #include "base/desktop_entry.h"
++#include "base/event_loop.h"
+ #include "base/file.h"
++#include "base/i18n.h"
++#include "base/strings.h"
+ 
+ #include "cutefish/files/file_system_url.h"
+ 
+ 
++using cutefish::i18n::tr;
++
+ namespace fm {
+ 
+ std::string DirectoryLister::localPathForUrl(const std::string& url)
+@@ -94,27 +99,39 @@ DirectoryLister::DirectoryLister()
+     });
+ 
+     m_subscriptions.push_back(m_lister.started.connect([this] {
++        if (m_showsNetwork)
++            return;
+         started.emit();
+     }));
+     m_subscriptions.push_back(m_lister.completed.connect([this] {
++        if (m_showsNetwork)
++            return;
+         m_reported.clear();
+         m_rootItem = snapshot(m_lister.rootItem());
+         completed.emit();
+     }));
+     m_subscriptions.push_back(m_lister.canceled.connect([this] {
++        if (m_showsNetwork)
++            return;
+         canceled.emit();
+     }));
+     m_subscriptions.push_back(m_lister.error.connect([this](const std::string& message) {
++        if (m_showsNetwork)
++            return;
+         // An unreadable folder is polled, and says every time that it can be
+         // neither watched nor listed.
+         if (m_reported.insert(message).second)
+             error.emit(message);
+     }));
+     m_subscriptions.push_back(m_lister.itemsChanged.connect([this] {
++        if (m_showsNetwork)
++            return;
+         m_rootItem = snapshot(m_lister.rootItem());
+         itemsChanged.emit();
+     }));
+     m_subscriptions.push_back(m_lister.directoryChanged.connect([this] {
++        if (m_showsNetwork)
++            return;
+         directoryChanged.emit();
+     }));
+ }
+@@ -125,19 +142,75 @@ void DirectoryLister::openUrl(const std::string& url)
+ {
+     m_rootItem = {};
+     m_reported.clear();
++    m_network = m_showsNetwork = isNetworkUrl(url);
++    m_computerFilter.clear();
++    if (m_network) {
++        listNetwork();
++        return;
++    }
++    m_computersChanged.reset();
+     m_lister.openUrl(files::Url(url));
+ }
+ 
+ void DirectoryLister::search(const std::string& rootUrl, const std::string& text)
+ {
+     m_reported.clear();
++    m_showsNetwork = isNetworkUrl(rootUrl);
++    if (m_showsNetwork) {
++        m_computerFilter = text;
++        listNetwork();
++        return;
++    }
+     m_lister.search(files::Url(rootUrl), text);
+ }
+ 
+ void DirectoryLister::refresh()
+ {
+     m_reported.clear();
++    if (m_showsNetwork) {
++        listNetwork();
++        return;
++    }
+     m_lister.updateDirectory(m_lister.url());
+ }
+ 
++void DirectoryLister::listNetwork()
++{
++    m_lister.stop();
++    m_rootItem = {};
++    m_rootItem.url = kNetworkUrl;
++    m_rootItem.isDir = true;
++    m_computersChanged = NetworkBrowser::instance().changed.connect([this] {
++        if (m_showsNetwork)
++            itemsChanged.emit();
++    });
++    // Later, as a folder answers: the caller is still opening it.
++    base::EventLoop::current()->post([this, alive = std::weak_ptr(m_alive)] {
++        if (alive.expired() || !m_showsNetwork)
++            return;
++        started.emit();
++        itemsChanged.emit();
++        completed.emit();
++    });
++}
++
++FileItemList DirectoryLister::computers() const
++{
++    FileItemList items;
++    if (!m_showsNetwork)
++        return items;
++    const std::string wanted = base::strings::toAsciiLower(m_computerFilter);
++    for (const NetworkBrowser::Computer& computer : NetworkBrowser::instance().computers()) {
++        if (base::strings::toAsciiLower(computer.name).find(wanted) == std::string::npos)
++            continue;
++        FileItem item;
++        item.url = NetworkBrowser::urlFor(computer.name);
++        item.name = computer.name;
++        item.iconName = computer.icon;
++        item.typeDescription = tr("Computer");
++        items.push_back(std::make_shared<const FileItem>(std::move(item)));
++    }
++    return items;
++}
++
+ } // namespace fm
+diff --git a/src/core/lister.h b/src/core/lister.h
+index 81953ea..2456d1d 100644
+--- a/src/core/lister.h
++++ b/src/core/lister.h
+@@ -5,6 +5,7 @@
+ 
+ #include "core/common.h"
+ #include "core/fileitem.h"
++#include "core/network.h"
+ 
+ #include "base/signal.h"
+ 
+@@ -31,17 +32,20 @@ public:
+     DirectoryLister& operator=(const DirectoryLister&) = delete;
+ 
+     // As given to openUrl, or the trash's root.
+-    std::string url() const { return m_lister.url().toString(); }
+-    bool isListing() const { return m_lister.isListing(); }
++    std::string url() const { return m_network ? kNetworkUrl : m_lister.url().toString(); }
++    bool isListing() const { return !m_showsNetwork && m_lister.isListing(); }
+     const FileItem& rootItem() const { return m_rootItem; }
+-    const files::FileItemList& items() const { return m_lister.items(); }
++    const files::FileItemList& items() const { return m_showsNetwork ? m_none : m_lister.items(); }
++    // The computers, when it is the network that is listed: no files, so
++    // items() has none of them.
++    FileItemList computers() const;
+ 
+     void setShowHiddenFiles(bool show) { m_lister.setShowHiddenFiles(show); }
+     void setAutoUpdate(bool enabled) { m_lister.setAutoUpdate(enabled); }
+ 
+     void openUrl(const std::string& url);
+     void search(const std::string& rootUrl, const std::string& text);
+-    bool isSearching() const { return m_lister.isSearching(); }
++    bool isSearching() const { return !m_showsNetwork && m_lister.isSearching(); }
+     void refresh();
+     void stop() { m_lister.stop(); }
+ 
+@@ -62,7 +66,17 @@ public:
+     static FileItem makeItem(const std::string& path);
+ 
+ private:
++    void listNetwork();
++
+     files::DirectoryLister m_lister;
++    const files::FileItemList m_none;
++    // The network is open, and its computers are what is listed: a search of
++    // the home folder from there lists files.
++    bool m_network = false;
++    bool m_showsNetwork = false;
++    std::string m_computerFilter;
++    base::Subscription m_computersChanged;
++    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+     FileItem m_rootItem;
+     std::set<std::string> m_reported;
+     std::vector<base::Subscription> m_subscriptions;
+diff --git a/src/core/mounts.cpp b/src/core/mounts.cpp
+index a8e6fc3..e509130 100644
+--- a/src/core/mounts.cpp
++++ b/src/core/mounts.cpp
+@@ -71,7 +71,7 @@ void MountsClient::refresh()
+                 return found != entry.end() && found->second.value<bool>();
+             };
+             mounts.push_back({text("id"), text("name"), text("icon"), text("path"), flag("network"), flag("device"),
+-                              flag("ejectable")});
++                              flag("ejectable"), text("user"), flag("guest")});
+         }
+         m_mounts = std::move(mounts);
+         mountsChanged.emit();
+diff --git a/src/core/mounts.h b/src/core/mounts.h
+index e923eb3..aa0a3cf 100644
+--- a/src/core/mounts.h
++++ b/src/core/mounts.h
+@@ -27,6 +27,11 @@ public:
+         bool network = false;
+         bool device = false;
+         bool ejectable = false;
++        // A server's account, and whether it let in anybody, as a guest.
++        std::string user;
++        bool guest = false;
++
++        bool isSmb() const { return network && id.starts_with("smb://"); }
+     };
+ 
+     static MountsClient& instance();
+diff --git a/src/core/network.cpp b/src/core/network.cpp
+new file mode 100644
+index 0000000..5560fe7
+--- /dev/null
++++ b/src/core/network.cpp
+@@ -0,0 +1,198 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "core/network.h"
++
++#include "base/event_loop.h"
++#include "base/url.h"
++
++#include <algorithm>
++
++namespace fm {
++
++using base::dbus::Message;
++using base::dbus::ObjectPath;
++using base::dbus::Reply;
++using base::dbus::Variant;
++
++static constexpr const char* kAvahi = "org.freedesktop.Avahi";
++static constexpr const char* kServer = "org.freedesktop.Avahi.Server";
++static constexpr const char* kServiceBrowser = "org.freedesktop.Avahi.ServiceBrowser";
++static constexpr const char* kFileSharing = "_smb._tcp";
++static constexpr const char* kDeviceInfo = "_device-info._tcp";
++// AVAHI_IF_UNSPEC and AVAHI_PROTO_UNSPEC.
++static constexpr int32_t kAny = -1;
++// AVAHI_LOOKUP_RESULT_LOCAL: this computer announces it itself.
++static constexpr uint32_t kOwn = 8;
++static constexpr int kSmbPort = 445;
++
++static std::unique_ptr<NetworkBrowser>& shared()
++{
++    static std::unique_ptr<NetworkBrowser> browser;
++    return browser;
++}
++
++bool isNetworkUrl(const std::string& url)
++{
++    return url.starts_with(kNetworkUrl);
++}
++
++NetworkBrowser& NetworkBrowser::instance()
++{
++    if (!shared())
++        shared() = std::make_unique<NetworkBrowser>(base::dbus::Connection::system());
++    return *shared();
++}
++
++void NetworkBrowser::setBus(base::dbus::Connection* bus)
++{
++    shared() = std::make_unique<NetworkBrowser>(bus);
++}
++
++std::string NetworkBrowser::urlFor(const std::string& name)
++{
++    return kNetworkUrl + base::url::percentEncoded(name);
++}
++
++NetworkBrowser::NetworkBrowser(base::dbus::Connection* bus)
++    : m_bus(bus)
++{
++    if (!m_bus)
++        return;
++    // Again whenever the daemon starts anew, which forgets its browsers.
++    m_watch = m_bus->watchName(kAvahi, [this](const std::string& owner) { start(owner); });
++}
++
++void NetworkBrowser::start(const std::string& owner)
++{
++    m_signals.reset();
++    m_calls.clear();
++    m_browser.clear();
++    m_services.clear();
++    update();
++    if (owner.empty())
++        return;
++
++    // Heard before the browser is made: it reports what is known at once.
++    base::dbus::MatchRule rule;
++    rule.sender = owner;
++    rule.interface = kServiceBrowser;
++    m_signals = m_bus->subscribe(rule, [this](const Message& message) {
++        const bool found = message.member() == "ItemNew";
++        if (message.path() != m_browser || (!found && message.member() != "ItemRemove"))
++            return;
++        int32_t interface = 0;
++        int32_t protocol = 0;
++        std::string name;
++        std::string type;
++        std::string domain;
++        uint32_t flags = 0;
++        if (!message.read(interface, protocol, name, type, domain, flags) || (flags & kOwn))
++            return;
++        const Service service {interface, protocol, name, domain};
++        if (!found) {
++            m_services.erase(service);
++        } else {
++            m_services.insert(service);
++            if (!m_icons.contains(name))
++                askModel(name, domain);
++        }
++        update();
++    });
++    call("ServiceBrowserNew",
++         {Variant(kAny), Variant(kAny), Variant(std::string(kFileSharing)), Variant(std::string()), Variant(uint32_t(0))},
++         [this](const Reply& reply) {
++             if (const auto path = reply.value<ObjectPath>())
++                 m_browser = path->path;
++         });
++}
++
++// A Mac says which model it is, as many servers do that pass for one.
++static std::string iconForModel(const std::string& model)
++{
++    const auto has = [&model](const char* part) { return model.find(part) != std::string::npos; };
++    if (has("Book"))
++        return "computer-laptop";
++    if (has("RackMac") || has("Xserve") || has("TimeCapsule") || has("AirPort") || has("NAS"))
++        return "network-server";
++    return "computer";
++}
++
++void NetworkBrowser::askModel(const std::string& name, const std::string& domain)
++{
++    m_icons[name] = "computer";
++    call("ResolveService",
++         {Variant(kAny), Variant(kAny), Variant(name), Variant(std::string(kDeviceInfo)), Variant(domain), Variant(kAny),
++          Variant(uint32_t(0))},
++         [this, name](const Reply& reply) {
++             const auto records = reply.value<std::vector<std::vector<uint8_t>>>(9);
++             if (!records)
++                 return;
++             for (const std::vector<uint8_t>& record : *records) {
++                 const std::string text(record.begin(), record.end());
++                 if (!text.starts_with("model="))
++                     continue;
++                 m_icons[name] = iconForModel(text.substr(6));
++                 update();
++             }
++         });
++}
++
++void NetworkBrowser::update()
++{
++    std::vector<Computer> computers;
++    std::set<std::string> names;
++    for (const Service& service : m_services) {
++        const std::string& name = std::get<2>(service);
++        if (names.insert(name).second)
++            computers.push_back({name, m_icons[name]});
++    }
++    std::sort(computers.begin(), computers.end(),
++              [](const Computer& a, const Computer& b) { return a.name < b.name; });
++    const auto same = [](const Computer& a, const Computer& b) { return a.name == b.name && a.icon == b.icon; };
++    if (std::equal(computers.begin(), computers.end(), m_computers.begin(), m_computers.end(), same))
++        return;
++    m_computers = std::move(computers);
++    changed.emit();
++}
++
++void NetworkBrowser::resolve(const std::string& name, std::function<void(const std::string&)> done)
++{
++    const auto service = std::find_if(m_services.begin(), m_services.end(),
++                                      [&name](const Service& entry) { return std::get<2>(entry) == name; });
++    if (service == m_services.end()) {
++        done({});
++        return;
++    }
++    call("ResolveService",
++         {Variant(kAny), Variant(kAny), Variant(name), Variant(std::string(kFileSharing)), Variant(std::get<3>(*service)),
++          Variant(kAny), Variant(uint32_t(0))},
++         [done = std::move(done)](const Reply& reply) {
++             // Its host name, not the address, which may change.
++             const std::string host = reply.value<std::string>(5).value_or(std::string());
++             const int port = reply.value<uint16_t>(8).value_or(0);
++             if (host.empty()) {
++                 done({});
++                 return;
++             }
++             done("smb://" + host + (port && port != kSmbPort ? ':' + std::to_string(port) : std::string()));
++         });
++}
++
++void NetworkBrowser::call(const std::string& method, const std::vector<Variant>& arguments,
++                          std::function<void(const Reply&)> done)
++{
++    Message message = m_bus->newMethodCall(kAvahi, "/", kServer, method);
++    for (const Variant& argument : arguments)
++        message.appendAs(argument);
++    const int id = m_nextCall++;
++    m_calls[id] = m_bus->callAsync(message, [this, id, done = std::move(done)](const Reply& reply) {
++        done(reply);
++        base::EventLoop::current()->post([this, alive = std::weak_ptr(m_alive), id] {
++            if (!alive.expired())
++                m_calls.erase(id);
++        });
++    });
++}
++
++} // namespace fm
+diff --git a/src/core/network.h b/src/core/network.h
+new file mode 100644
+index 0000000..f408611
+--- /dev/null
++++ b/src/core/network.h
+@@ -0,0 +1,78 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "core/common.h"
++
++#include "base/dbus.h"
++#include "base/signal.h"
++
++#include <functional>
++#include <map>
++#include <memory>
++#include <set>
++#include <string>
++#include <tuple>
++#include <vector>
++
++namespace fm {
++
++// Where the computers of the network are listed, as a folder's URL.
++inline constexpr char kNetworkUrl[] = "network:/";
++// A folder's URL is the network's, or an item's is a computer in it.
++bool isNetworkUrl(const std::string& url);
++
++// The computers that announce shared files over Bonjour (_smb._tcp), as
++// avahi-daemon hears them. It looks from the first use on.
++class NetworkBrowser
++{
++public:
++    struct Computer
++    {
++        // As it calls itself, such as "Anna's MacBook".
++        std::string name;
++        std::string icon;
++    };
++
++    static NetworkBrowser& instance();
++    // The bus avahi-daemon is on, for tests; the browser starts over on it.
++    static void setBus(base::dbus::Connection* bus);
++
++    explicit NetworkBrowser(base::dbus::Connection* bus);
++
++    // By name, each once however many networks it is on; not this computer.
++    const std::vector<Computer>& computers() const { return m_computers; }
++    // The computer's smb:// address, or an empty one when it does not answer.
++    void resolve(const std::string& name, std::function<void(const std::string& address)> done);
++
++    // The item for a computer: kNetworkUrl with its name.
++    static std::string urlFor(const std::string& name);
++
++    base::Signal<> changed;
++
++private:
++    // Interface, protocol, name and domain: one announcement.
++    using Service = std::tuple<int32_t, int32_t, std::string, std::string>;
++
++    void start(const std::string& owner);
++    void update();
++    void askModel(const std::string& name, const std::string& domain);
++    void call(const std::string& method, const std::vector<base::dbus::Variant>& arguments,
++              std::function<void(const base::dbus::Reply&)> done);
++
++    base::dbus::Connection* m_bus;
++    base::dbus::Match m_signals;
++    std::map<int, base::dbus::PendingCall> m_calls;
++    int m_nextCall = 1;
++    // The browser's object; its signals carry it as their path.
++    std::string m_browser;
++    std::set<Service> m_services;
++    std::map<std::string, std::string> m_icons;
++    std::vector<Computer> m_computers;
++    // Last, so its first answer finds the rest made.
++    base::dbus::NameWatch m_watch;
++    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
++};
++
++} // namespace fm
+diff --git a/src/model/foldercontents.cpp b/src/model/foldercontents.cpp
+index b0a84c4..0d9cc77 100644
+--- a/src/model/foldercontents.cpp
++++ b/src/model/foldercontents.cpp
+@@ -242,9 +242,12 @@ void FolderContents::prepare()
+     std::vector<files::FileItem> listed;
+     if (relist)
+         listed = m_lister->items();
++    FileItemList computers;
++    if (relist)
++        computers = m_lister->computers();
+     m_job = base::ThreadPool::global().run(
+-            [listed = std::move(listed), relist, kept = m_listed, generation = m_listingGeneration, previous = m_items,
+-             query = m_query, renames = m_renames, filter = m_filter, cancelled]() -> std::shared_ptr<Prepared> {
++            [listed = std::move(listed), computers = std::move(computers), relist, kept = m_listed,
++             generation = m_listingGeneration, previous = m_items, query = m_query, renames = m_renames, filter = m_filter, cancelled]() -> std::shared_ptr<Prepared> {
+                 auto result = std::make_shared<Prepared>();
+                 result->listingGeneration = generation;
+                 const auto checkpoint = [&] {
+@@ -281,6 +284,16 @@ void FolderContents::prepare()
+                             snapshot.sortKey = collator.sortKey(name);
+                             result->listed.push_back(std::make_shared<const FileItem>(std::move(snapshot)));
+                         }
++                        for (const FileItemPtr& computer : computers) {
++                            const auto found = known.find(computer->url);
++                            if (found != known.end() && (*found->second)->sameMetadata(*computer)) {
++                                result->listed.push_back(*found->second);
++                                continue;
++                            }
++                            FileItem snapshot = *computer;
++                            snapshot.sortKey = collator.sortKey(snapshot.name);
++                            result->listed.push_back(std::make_shared<const FileItem>(std::move(snapshot)));
++                        }
+                     } else {
+                         result->listed = kept;
+                     }
+diff --git a/src/model/foldermodel.cpp b/src/model/foldermodel.cpp
+index 69bc7f3..ae73bd7 100644
+--- a/src/model/foldermodel.cpp
++++ b/src/model/foldermodel.cpp
+@@ -26,6 +26,8 @@
+ #include "cutefish/files/local_file_system.h"
+ #include "cutefish/files/url.h"
+ 
++#include <cerrno>
++#include <cstring>
+ #include <algorithm>
+ #include <chrono>
+ #include <fcntl.h>
+@@ -201,6 +203,8 @@ FolderModel::FolderModel(FolderModelHost* host, bool desktop)
+     }));
+     m_subscriptions.push_back(m_lister.error.connect([this](const std::string& message) {
+         notification.emit(message);
++        if (message == std::strerror(EACCES))
++            accessDenied.emit();
+     }));
+     m_subscriptions.push_back(m_lister.started.connect([this] {
+         setStatus(Status::Listing);
+@@ -357,6 +361,9 @@ std::string FolderModel::displayName(int row) const
+     return file->text();
+ }
+ 
++// What a computer of the network has neither of: a size and a date.
++static constexpr const char* kNone = "--";
++
+ std::string FolderModel::fileSizeText(int row)
+ {
+     const FileItemPtr file = item(row);
+@@ -368,6 +375,8 @@ std::string FolderModel::fileSizeText(int row)
+             return {};
+         return trn("{n} item", "{n} items", uint64_t(count));
+     }
++    if (isNetworkUrl(file->url))
++        return kNone;
+     // The folder's own size says nothing about the application's.
+     if (file->isBundle)
+         return {};
+@@ -377,12 +386,16 @@ std::string FolderModel::fileSizeText(int row)
+ std::string FolderModel::modifiedText(int row) const
+ {
+     const FileItemPtr file = item(row);
++    if (file && isNetworkUrl(file->url))
++        return kNone;
+     return file ? dates::friendlyTime(file->modified) : std::string();
+ }
+ 
+ std::string FolderModel::modifiedDateText(int row) const
+ {
+     const FileItemPtr file = item(row);
++    if (file && isNetworkUrl(file->url))
++        return kNone;
+     return file ? dates::columnTime(file->modified) : std::string();
+ }
+ 
+@@ -466,7 +479,9 @@ void FolderModel::setUrl(const std::string& url)
+         return;
+ 
+     const bool trash = url.starts_with("trash:/");
+-    const std::string resolved = trash ? std::string("trash:/") : resolve(url);
++    const std::string resolved = trash ? std::string("trash:/")
++            : isNetworkUrl(url)        ? std::string(kNetworkUrl)
++                                       : resolve(url);
+ 
+     // Opening a folder ends a search; opening the searched one lists it again.
+     const bool wasSearching = !m_searchText.empty();
+@@ -514,9 +529,14 @@ std::string FolderModel::folderName(const std::string& url)
+ {
+     if (url.starts_with("trash:/"))
+         return tr("Trash");
++    if (isNetworkUrl(url))
++        return tr("Network");
+     std::string path = url;
+     while (path.size() > 1 && path.back() == '/')
+         path.pop_back();
++    // Its folder may be called "Attic (2)", next to a guest's that is about to go.
++    if (const MountsClient::Mount mount = MountsClient::instance().mountAt(path); mount.network && mount.path == path)
++        return mount.name;
+     const std::string standard = standardFolderName(path);
+     if (!standard.empty())
+         return standard;
+@@ -557,8 +577,15 @@ void FolderModel::setOpensFoldersInWindows(bool inWindows)
+ 
+ void FolderModel::up()
+ {
+-    const std::string child = resolvedUrl();
+-    const std::string parent = upUrl(child);
++    if (isNetwork())
++        return;
++    std::string child = resolvedUrl();
++    std::string parent = upUrl(child);
++    // A server is in the network, not in the folder it is mounted in.
++    if (const MountsClient::Mount mount = MountsClient::instance().mountAt(m_url); mount.network && mount.path == m_url) {
++        parent = kNetworkUrl;
++        child = NetworkBrowser::urlFor(mount.name);
++    }
+     if (parent.empty())
+         return;
+     if (opensFoldersInWindows()) {
+@@ -1345,6 +1372,12 @@ void FolderModel::openSelected()
+         return;
+ 
+     const auto rows = selectedRows();
++    if (isNetworkUrl(item(rows.front())->url)) {
++        // One: the window can show only one server.
++        if (m_host && rows.size() == 1)
++            m_host->openComputer(item(rows.front())->name);
++        return;
++    }
+     if (!opensFoldersInWindows() && rows.size() == 1 && item(rows.front())->isDir) {
+         setUrl(item(rows.front())->url);
+         return;
+@@ -2018,6 +2051,7 @@ void FolderModel::updateActions()
+     bool hasDir = false;
+     bool hasStandardFolder = false;
+     const bool trash = isTrash();
++    const bool network = isNetwork() && (rows.empty() || isNetworkUrl(item(rows.front())->url));
+ 
+     if (rows.empty()) {
+         items.push_back(std::make_shared<const FileItem>(rootItem()));
+@@ -2097,6 +2131,12 @@ void FolderModel::updateActions()
+             return file->isDir && file->isLocalFile();
+         }) && !(rows.empty() && (m_isDesktop || searching)));
+     set("showOriginal", !trash && rows.size() == 1 && items.front()->isLink && items.front()->isLocalFile(), true);
++    // Computers are no files: they open, and that is all.
++    if (network) {
++        for (const char* name : {"copy", "cut", "openWith", "newFolder", "newTextFile", "paste", "rename", "trash",
++                                 "terminal", "properties", "duplicate", "copyPath", "addToSidebar"})
++            set(name, m_actions[name].visible, false);
++    }
+     set("undo", true, OperationsClient::instance().undoAvailable());
+     set("redo", true, OperationsClient::instance().redoAvailable());
+ 
+diff --git a/src/model/foldermodel.h b/src/model/foldermodel.h
+index 2dd4fe4..735d4de 100644
+--- a/src/model/foldermodel.h
++++ b/src/model/foldermodel.h
+@@ -6,6 +6,7 @@
+ #include "core/common.h"
+ #include "core/fileitem.h"
+ #include "core/lister.h"
++#include "core/network.h"
+ #include "model/foldercontents.h"
+ #include "model/foldersizecache.h"
+ #include "model/pathhistory.h"
+@@ -40,6 +41,8 @@ public:
+     virtual void confirmLaunch(const std::string& path) = 0;
+     // A message in the window, for a few seconds.
+     virtual void notify(const std::string& message) = 0;
++    // A computer of the network opened: connect to it and show what it shares.
++    virtual void openComputer(const std::string& name) { (void)name; }
+     // The volume of a disk image just opened, in the window the image arranges.
+     virtual void openDiskImageWindow(const std::string& path) { openFolders({path}); }
+     // A file selected in its folder, in a window of its own.
+@@ -111,6 +114,7 @@ public:
+     void setUrl(const std::string& url);
+     std::string resolvedUrl() const { return m_lister.url(); }
+     bool isTrash() const { return resolvedUrl().starts_with("trash:"); }
++    bool isNetwork() const { return isNetworkUrl(resolvedUrl()); }
+     // ~, ~/x, absolute paths and URLs, as the path bar takes them.
+     static std::string resolve(const std::string& url);
+     Status status() const { return m_status; }
+@@ -292,6 +296,8 @@ public:
+     base::Signal<> showHiddenFilesChanged;
+     base::Signal<> archiveChanged;
+     base::Signal<> listingCompleted;
++    // The folder could not be read; notification says why.
++    base::Signal<> accessDenied;
+     base::Signal<> aboutToLeaveFolder;
+     base::Signal<> requestRename;
+     base::Signal<int> scrollToItem;
+diff --git a/src/model/pathbarmodel.cpp b/src/model/pathbarmodel.cpp
+index 4aa649d..35b86b1 100644
+--- a/src/model/pathbarmodel.cpp
++++ b/src/model/pathbarmodel.cpp
+@@ -4,6 +4,7 @@
+ #include "model/pathbarmodel.h"
+ #include "core/common.h"
+ #include "core/mounts.h"
++#include "core/network.h"
+ #include "core/standardfolders.h"
+ 
+ #include "base/collator.h"
+@@ -32,6 +33,10 @@ std::vector<Crumb> pathCrumbs(const std::string& url, std::string* resolved)
+         crumbs.push_back({tr("Trash"), path});
+         return crumbs;
+     }
++    if (isNetworkUrl(path)) {
++        crumbs.push_back({tr("Network"), kNetworkUrl});
++        return crumbs;
++    }
+ 
+     const std::string home = homePath();
+     std::string directory = cleanPath(path.starts_with('/') ? path : "/" + path);
+@@ -44,6 +49,8 @@ std::vector<Crumb> pathCrumbs(const std::string& url, std::string* resolved)
+         const MountsClient::Mount mount = MountsClient::instance().mountAt(directory);
+         if (!mount.path.empty() && directory == mount.path) {
+             crumbs.push_back({mount.name, mount.path});
++            if (mount.network)
++                crumbs.push_back({tr("Network"), kNetworkUrl});
+             break;
+         }
+         if (directory == "/") {
+diff --git a/src/model/places.cpp b/src/model/places.cpp
+index d87047c..3679207 100644
+--- a/src/model/places.cpp
++++ b/src/model/places.cpp
+@@ -4,6 +4,7 @@
+ #include "model/places.h"
+ #include "core/config.h"
+ #include "core/mounts.h"
++#include "core/network.h"
+ #include "core/preferences.h"
+ #include "core/standardfolders.h"
+ #include "ops/operations.h"
+@@ -35,7 +36,6 @@ using cutefish::i18n::trNoop;
+ static constexpr const char* kFavorites = trNoop("Favorites");
+ static constexpr const char* kLocations = trNoop("Locations");
+ static constexpr const char* kInternalDrives = trNoop("Internal Drives");
+-static constexpr const char* kNetwork = trNoop("Network");
+ 
+ static std::string settingsPath()
+ {
+@@ -184,6 +184,13 @@ PlacesModel::PlacesModel(bool volumes, std::string settingsFile, base::dbus::Con
+     trash.iconName = "user-trash";
+     m_items.push_back(trash);
+ 
++    Place network;
++    network.name = tr("Network");
++    network.url = kNetworkUrl;
++    network.iconName = "network-workgroup";
++    network.category = kLocations;
++    m_items.push_back(network);
++
+     m_subscriptions.push_back(MountsClient::instance().mountsChanged.connect([this] { syncMounts(); }));
+     syncMounts();
+     if (m_volumes) {
+@@ -206,6 +213,10 @@ void PlacesModel::retranslate()
+             place.name = tr("Trash");
+             continue;
+         }
++        if (place.url == kNetworkUrl) {
++            place.name = tr("Network");
++            continue;
++        }
+         const std::string standard = standardFolderName(place.path());
+         if (!standard.empty())
+             place.name = standard;
+@@ -256,7 +267,7 @@ void PlacesModel::syncMounts()
+         }
+         Place place;
+         setVolume(place, volume);
+-        insertLocation(place, mount.network ? kNetwork : kLocations);
++        insertLocation(place, kLocations);
+     }
+ 
+     std::erase_if(m_items, [&present](const Place& place) {
+@@ -265,21 +276,22 @@ void PlacesModel::syncMounts()
+     changed.emit();
+ }
+ 
+-// Sections need their rows together: Locations, then Internal Drives, then Network.
+-static int sectionOrder(const std::string& category)
++// Sections need their rows together: Locations, the network at their end, then
++// Internal Drives.
++static int sectionOrder(const PlacesModel::Place& place)
+ {
+-    if (category == kNetwork)
++    if (place.category == kInternalDrives)
+         return 3;
+-    if (category == kInternalDrives)
+-        return 2;
+-    return category == kLocations ? 1 : 0;
++    if (place.category != kLocations)
++        return 0;
++    return isNetworkUrl(place.url) ? 2 : 1;
+ }
+ 
+ void PlacesModel::insertLocation(Place place, const std::string& category)
+ {
+     place.category = category;
+-    const auto at = std::find_if(m_items.begin(), m_items.end(), [&category](const Place& existing) {
+-        return sectionOrder(existing.category) > sectionOrder(category);
++    const auto at = std::find_if(m_items.begin(), m_items.end(), [&place](const Place& existing) {
++        return sectionOrder(existing) > sectionOrder(place);
+     });
+     m_items.insert(at, std::move(place));
+ }
+@@ -362,6 +374,21 @@ void PlacesModel::mountLocation(const std::string& address)
+                     const auto found = details.find(key);
+                     return found != details.end() && found->second.value<bool>();
+                 };
++                VariantMap& options = m_connecting[address];
++                if (m_guestNext.contains(address) && status == "password") {
++                    m_guestNext.erase(address);
++                    if (flag("anonymousAllowed")) {
++                        options["anonymous"] = Variant(true);
++                        mountLocation(address);
++                        return;
++                    }
++                }
++                // A guest was not let in, and nobody asked to be one: who is it then?
++                if (status != "mounted" && options.contains("anonymous") && !options.contains("user")) {
++                    options.erase("anonymous");
++                    passwordRequested.emit(address, {}, {}, true, true, false);
++                    return;
++                }
+                 if (status == "password") {
+                     passwordRequested.emit(address, text("user"), text("domain"), flag("needsDomain"),
+                                            flag("anonymousAllowed"), flag("retry"));
+@@ -371,16 +398,60 @@ void PlacesModel::mountLocation(const std::string& address)
+                     hostKeyRequested.emit(address, text("fingerprint"), flag("changed"));
+                     return;
+                 }
++                // The servers typed in, not what the network offers by itself.
++                const bool recent = !options.contains("name");
++                const auto replaced = m_replacing.extract(address);
+                 m_connecting.erase(address);
++                m_guestNext.erase(address);
+                 if (status == "mounted") {
+-                    addRecentServer(address);
+-                    deviceSetupDone.emit(text("path"));
++                    if (recent)
++                        addRecentServer(address);
++                    // First there, then the guest leaves: a window on a server that goes closes.
++                    deviceSetupDone.emit(text("path") + (replaced ? replaced.mapped().second : std::string()));
++                    if (replaced && *alive)
++                        unmountLocation(replaced.mapped().first);
+                 } else {
+                     deviceOperationFailed.emit(text("message"));
+                 }
+             });
+ }
+ 
++void PlacesModel::connectToComputer(const std::string& name)
++{
++    NetworkBrowser::instance().resolve(name, [this, alive = m_alive, name](const std::string& address) {
++        if (!*alive)
++            return;
++        if (address.empty()) {
++            deviceOperationFailed.emit(tr("The server could not be reached."));
++            return;
++        }
++        // Opened twice: the first is still on its way, or asks already.
++        const std::string location = MountsClient::normalizedAddress(address);
++        if (location.empty() || m_connecting.contains(location))
++            return;
++        m_connecting[location] = {{"name", Variant(name)}};
++        m_guestNext.insert(location);
++        mountLocation(location);
++    });
++}
++
++void PlacesModel::connectAs(const std::string& mountPath, const std::string& folder)
++{
++    const MountsClient::Mount mount = MountsClient::instance().mountAt(mountPath);
++    if (!mount.guest || m_connecting.contains(mount.id))
++        return;
++    m_connecting[mount.id] = {{"name", Variant(mount.name)}};
++    m_replacing[mount.id] = {mount.id, folder.starts_with(mount.path + '/') ? folder.substr(mount.path.size())
++                                                                          : std::string()};
++    passwordRequested.emit(mount.id, {}, {}, true, false, false);
++}
++
++void PlacesModel::disconnect(const std::string& mountPath)
++{
++    if (const MountsClient::Mount mount = MountsClient::instance().mountAt(mountPath); !mount.id.empty())
++        unmountLocation(mount.id);
++}
++
+ void PlacesModel::answerPassword(const std::string& address, const std::string& user, const std::string& domain,
+                                  const std::string& password, bool anonymous, bool remember)
+ {
+@@ -406,6 +477,8 @@ void PlacesModel::acceptHostKey(const std::string& address, const std::string& f
+ void PlacesModel::cancelConnection(const std::string& address)
+ {
+     m_connecting.erase(address);
++    m_guestNext.erase(address);
++    m_replacing.erase(address);
+ }
+ 
+ void PlacesModel::answerPassphrase(const std::string& udi, const std::string& passphrase)
+diff --git a/src/model/places.h b/src/model/places.h
+index ce722b6..7e059f1 100644
+--- a/src/model/places.h
++++ b/src/model/places.h
+@@ -10,7 +10,9 @@
+ 
+ #include <map>
+ #include <memory>
++#include <set>
+ #include <string>
++#include <utility>
+ #include <vector>
+ 
+ namespace cutefish::files {
+@@ -23,7 +25,7 @@ namespace fm {
+ // PlacesModel: the sidebar's rows. Favourites (kept in filemanager.conf
+ // [Sidebar] favorites), the trash, removable disks under Locations, internal
+ // ones under Internal Drives, and the phones and servers cutefish-mountd
+-// serves, under Locations and Network.
++// serves under Locations, which end with the network.
+ class PlacesModel
+ {
+ public:
+@@ -31,7 +33,7 @@ public:
+     {
+         std::string name;
+         std::string iconName;
+-        // file:// or trash:///; empty for a disk that is not mounted.
++        // file://, trash:/// or network:/; empty for a disk that is not mounted.
+         std::string url;
+         std::string category;
+         // A disk's UDisks object path, or a mount's URL; empty for a folder.
+@@ -84,6 +86,13 @@ public:
+     void removeRecentServer(const std::string& address);
+     // Connects to a server, asking through passwordRequested and hostKeyRequested.
+     void connectToServer(const std::string& address);
++    // Connects to a computer of the network as the Finder does: with a saved
++    // password, else as a guest, and only then it asks.
++    void connectToComputer(const std::string& name);
++    // Asks for an account on the server mounted there, in place of the guest's.
++    // Once in, folder opens, a path in that mount.
++    void connectAs(const std::string& mountPath, const std::string& folder);
++    void disconnect(const std::string& mountPath);
+     void answerPassword(const std::string& address, const std::string& user, const std::string& domain,
+                         const std::string& password, bool anonymous, bool remember);
+     void acceptHostKey(const std::string& address, const std::string& fingerprint);
+@@ -126,6 +135,11 @@ private:
+     std::vector<Place> m_items;
+     std::unique_ptr<files::VolumeManager> m_volumes;
+     std::map<std::string, base::dbus::VariantMap> m_connecting;
++    // Computers of the network still to be tried as a guest, by address.
++    std::set<std::string> m_guestNext;
++    // The guest's mount that signing in replaces, by address, and the folder
++    // in it to open again.
++    std::map<std::string, std::pair<std::string, std::string>> m_replacing;
+     std::vector<base::Subscription> m_subscriptions;
+     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+ };
+diff --git a/src/views/folderwindow.cpp b/src/views/folderwindow.cpp
+index 216d9a6..a600f4f 100644
+--- a/src/views/folderwindow.cpp
++++ b/src/views/folderwindow.cpp
+@@ -3,6 +3,8 @@
+ 
+ #include "views/colors.h"
+ #include "views/folderwindow.h"
++#include "core/mounts.h"
++#include "core/network.h"
+ #include "core/preferences.h"
+ #include "core/standardfolders.h"
+ #include "model/places.h"
+@@ -279,6 +281,63 @@ private:
+     ui::DialogButton* m_empty;
+ };
+ 
++// Who the server was told one is, and the way to another account, over the
++// list of what it shares.
++class ServerBar : public ui::View
++{
++public:
++    ServerBar()
++    {
++        setName("serverBar");
++        m_title = addChild<ui::Label>();
++        m_title->setElide(ui::Label::Elide::Right);
++        m_button = addChild<ui::DialogButton>(std::string());
++        m_button->setName("serverButton");
++        for (const auto& child : m_button->children()) {
++            if (auto* label = dynamic_cast<ui::Label*>(child.get()))
++                label->setFontSize(0);
++        }
++        m_button->onClicked = [this] {
++            if (m_guest && onConnectAs)
++                onConnectAs();
++            else if (!m_guest && onDisconnect)
++                onDisconnect();
++        };
++    }
++
++    void setServer(const MountsClient::Mount& mount)
++    {
++        m_guest = mount.guest;
++        m_title->setText(m_guest ? std::string(tr("Connected as: Guest"))
++                                 : format(tr("Connected as: {user}"), {{"user", mount.user}}));
++        m_button->setText(m_guest ? tr("Connect As…") : tr("Disconnect"));
++        requestLayout();
++    }
++
++    bool acceptsPointer() const override { return true; }
++
++    std::function<void()> onConnectAs;
++    std::function<void()> onDisconnect;
++
++protected:
++    void layout() override
++    {
++        const double height = geometry().height;
++        const double left = kSmallSpacing * 1.5 + kSmallSpacing;
++        const double width = std::ceil(m_button->sizeHint().width);
++        const double right = geometry().width - kLargeSpacing - width;
++        m_button->setGeometry({right, centeredStart(height, 24), width, 24});
++        const double titleHeight = m_title->sizeHint().height;
++        m_title->setGeometry({left, centeredStart(height, titleHeight), std::max(0.0, right - kSmallSpacing - left),
++                              titleHeight});
++    }
++
++private:
++    bool m_guest = false;
++    ui::Label* m_title;
++    ui::DialogButton* m_button;
++};
++
+ // The header's own part: back, forward, the path bar, view mode and search, from the
+ // sidebar's edge; in a disk image's window, the volume's name alone.
+ class HeaderRow : public ui::View
+@@ -395,6 +454,7 @@ public:
+         newTab->setPlateAlphas({0.05, 0.10}, {0.05, 0.10});
+         scopeBar = addChild<SearchScopeBar>();
+         trashBar = addChild<TrashBar>();
++        serverBar = addChild<ServerBar>();
+         header = addChild<ui::WindowHeader>(FolderWindow::kHeaderInset);
+         row = header->setContent<HeaderRow>(header);
+         header->setContentUnderButtons(true);
+@@ -427,16 +487,18 @@ public:
+     ui::HeaderButton* newTab;
+     SearchScopeBar* scopeBar;
+     TrashBar* trashBar;
++    ServerBar* serverBar;
+     ui::WindowHeader* header;
+     HeaderRow* row;
+     bool tabsShown = false;
+     bool scopeShown = false;
+     bool trashShown = false;
++    bool serverShown = false;
+ 
+     double barsHeight() const
+     {
+         return FolderWindow::kHeaderInset + (tabsShown ? FolderWindow::kTabBarHeight : 0) + (scopeShown ? kBarHeight : 0)
+-                + (trashShown ? kBarHeight : 0);
++                + (trashShown ? kBarHeight : 0) + (serverShown ? kBarHeight : 0);
+     }
+ 
+ protected:
+@@ -472,6 +534,9 @@ protected:
+         y += scopeShown ? kBarHeight : 0;
+         trashBar->setVisible(trashShown);
+         trashBar->setGeometry({left, y, content.width, trashShown ? kBarHeight : 0});
++        y += trashShown ? kBarHeight : 0;
++        serverBar->setVisible(serverShown);
++        serverBar->setGeometry({left, y, content.width, serverShown ? kBarHeight : 0});
+ 
+         header->setGeometry({0, 0, width, FolderWindow::kHeaderInset});
+         m_window->updateBlur();
+@@ -616,6 +681,11 @@ FolderWindow::FolderWindow(FileManagerHost* host, const FolderPage::Start& start
+         if (FolderPage* page = currentPage())
+             page->openFrom(path, path);
+     };
++    m_root->serverBar->onConnectAs = [this] {
++        if (FolderPage* page = currentPage())
++            connectAs(page->currentUrl());
++    };
++    m_root->serverBar->onDisconnect = [this] { disconnectServer(); };
+     m_sidebar->onOpenInNewTab = [this](const std::string& path) { openTab(path, path); };
+     m_sidebar->onOpenInNewWindow = [this](const std::string& path) {
+         if (FolderPage* page = currentPage())
+@@ -662,7 +732,10 @@ FolderWindow::FolderWindow(FileManagerHost* host, const FolderPage::Start& start
+                 closeTab(i);
+         }
+     }));
+-    m_subscriptions.push_back(m_sidebar->places().changed.connect([this] { updateMounts(); }));
++    m_subscriptions.push_back(m_sidebar->places().changed.connect([this] {
++        updateMounts();
++        updateHeader();
++    }));
+     updateMounts();
+ 
+     addShortcuts();
+@@ -898,6 +971,11 @@ void FolderWindow::openTabSelecting(const FolderPage::Start& start, int index)
+     tab.subscriptions.push_back(raw->model().notification.connect([this](const std::string& message) {
+         notify(message);
+     }));
++    // A guest may see a folder that only an account opens.
++    tab.subscriptions.push_back(raw->model().accessDenied.connect([this, raw] {
++        if (currentPage() == raw)
++            connectAs(raw->currentUrl());
++    }));
+     tab.subscriptions.push_back(raw->model().countChanged.connect([this, raw] {
+         if (currentPage() == raw)
+             m_root->trashBar->requestLayout();
+@@ -1186,6 +1264,11 @@ void FolderWindow::updateHeader()
+     m_root->tabsShown = m_tabs.size() > 1 || m_incoming || m_detaching;
+     m_root->scopeShown = !model.searchText().empty();
+     m_root->trashShown = model.isTrash() && model.searchText().empty();
++    const MountsClient::Mount mount = MountsClient::instance().mountAt(page->currentUrl());
++    m_root->serverShown = mount.isSmb() && mount.path == page->currentUrl() && (mount.guest || !mount.user.empty())
++            && model.searchText().empty();
++    if (m_root->serverShown)
++        m_root->serverBar->setServer(mount);
+     m_root->scopeBar->setModel(&model, FolderModel::folderName(page->shownUrl()));
+     m_root->trashBar->setModel(&model);
+     const double height = headerHeight();
+@@ -1494,6 +1577,28 @@ void FolderWindow::openPlace(const std::string& path)
+         page->openFrom(path, path);
+ }
+ 
++void FolderWindow::openComputer(const std::string& name)
++{
++    m_sidebar->places().connectToComputer(name);
++}
++
++void FolderWindow::connectAs(const std::string& folder)
++{
++    m_sidebar->places().connectAs(folder, folder);
++}
++
++void FolderWindow::disconnectServer()
++{
++    FolderPage* page = currentPage();
++    const MountsClient::Mount mount = page ? MountsClient::instance().mountAt(page->currentUrl())
++                                           : MountsClient::Mount();
++    if (!mount.network)
++        return;
++    // Back in the network first: a tab on a server that goes closes.
++    openPlace(kNetworkUrl);
++    m_sidebar->places().disconnect(mount.path);
++}
++
+ static FolderPage::Start stateOf(const FolderPage& page)
+ {
+     const FolderModel::TabState state = page.model().tabState();
+diff --git a/src/views/folderwindow.h b/src/views/folderwindow.h
+index c878e3b..65e0396 100644
+--- a/src/views/folderwindow.h
++++ b/src/views/folderwindow.h
+@@ -105,6 +105,7 @@ public:
+     void confirmEmptyTrash() override;
+     void confirmLaunch(const std::string& path) override;
+     void notify(const std::string& message) override;
++    void openComputer(const std::string& name) override;
+     void openDiskImageWindow(const std::string& path) override;
+     void showItem(const std::string& url) override;
+ 
+@@ -145,6 +146,9 @@ private:
+     void showAbout();
+     void fillWindowMenu(ui::Menu& menu);
+     void openPlace(const std::string& path);
++    // The server the current page is in as a guest: sign in, and come back.
++    void connectAs(const std::string& folder);
++    void disconnectServer();
+     // The disk, phone or server the folder is on that can be ejected, or -1.
+     int ejectablePlace() const;
+     void eject();
+diff --git a/src/views/mainmenu.cpp b/src/views/mainmenu.cpp
+index 22ad808..9e2c0e9 100644
+--- a/src/views/mainmenu.cpp
++++ b/src/views/mainmenu.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "views/mainmenu.h"
+ #include "core/config.h"
++#include "core/network.h"
+ #include "core/standardfolders.h"
+ #include "model/foldermodel.h"
+ #include "views/foldermenu.h"
+@@ -74,6 +75,7 @@ std::vector<GoPlace> goPlaces()
+     add(userDirectory(UserDirectory::Downloads), 'l', true);
+     add(homePath(), 'h');
+     places.push_back({"/", tr("Computer"), 'c'});
++    places.push_back({kNetworkUrl, tr("Network"), 'k'});
+     if (isCutefishSystem())
+         add("/Applications", 'a');
+     return places;
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index e0b0251..4e44122 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -32,7 +32,7 @@ gtest_discover_tests(permissions-tests)
+ add_executable(filemanager-tests testmain.cpp chooser_test.cpp foldermodel_test.cpp places_test.cpp preview_test.cpp
+     launcher_test.cpp positioner_test.cpp shortcut_test.cpp header_test.cpp gridcolumns_test.cpp columnview_test.cpp
+     previewclient_test.cpp drop_test.cpp dsstore_test.cpp diskimagewindow_test.cpp properties_test.cpp
+-    openwith_test.cpp quicklook_test.cpp mainmenu_test.cpp ${PROJECT_SOURCE_DIR}/src/app/chooserservice.cpp)
++    openwith_test.cpp quicklook_test.cpp mainmenu_test.cpp network_test.cpp ${PROJECT_SOURCE_DIR}/src/app/chooserservice.cpp)
+ pkg_check_modules(FilemanagerTestSystemd REQUIRED IMPORTED_TARGET libsystemd)
+ target_link_libraries(filemanager-tests PRIVATE fm-ui GTest::gtest PkgConfig::FilemanagerTestSystemd PkgConfig::LibArchive)
+ target_compile_definitions(filemanager-tests PRIVATE
+diff --git a/tests/network_test.cpp b/tests/network_test.cpp
+new file mode 100644
+index 0000000..d9926e5
+--- /dev/null
++++ b/tests/network_test.cpp
+@@ -0,0 +1,413 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "testutil.h"
++
++#include "core/mounts.h"
++#include "core/network.h"
++#include "core/preferences.h"
++#include "model/foldermodel.h"
++#include "model/pathbarmodel.h"
++#include "model/places.h"
++
++#include "base/dbus.h"
++#include "ui/application.h"
++
++#include <gtest/gtest.h>
++
++#include <memory>
++#include <string>
++#include <vector>
++
++using namespace cutefish;
++using base::dbus::Connection;
++using base::dbus::MethodCall;
++using base::dbus::ObjectPath;
++using base::dbus::Variant;
++using base::dbus::VariantMap;
++using fmtest::runUntil;
++
++extern ui::Application* s_app;
++
++namespace {
++
++constexpr const char* kBrowserPath = "/Client1/ServiceBrowser1";
++constexpr uint32_t kOwn = 8;
++
++// avahi-daemon, on the test's session bus.
++class Avahi
++{
++public:
++    Avahi()
++        : m_bus(Connection::open(Connection::Bus::Session, &s_app->loop()))
++        , m_server(m_bus.get(), "/", "org.freedesktop.Avahi.Server")
++    {
++        m_server.addMethod("ServiceBrowserNew", "iissu", "o", [this](MethodCall& call) {
++            int32_t interface = 0;
++            int32_t protocol = 0;
++            call.read(interface, protocol, browsed);
++            call.reply(ObjectPath {kBrowserPath});
++        });
++        m_server.addMethod("ResolveService", "iisssiu", "iissssisqaayu", [this](MethodCall& call) {
++            int32_t interface = 0;
++            int32_t protocol = 0;
++            std::string name;
++            std::string type;
++            std::string domain;
++            call.read(interface, protocol, name, type, domain);
++            const bool info = type == "_device-info._tcp";
++            if (info && !models.contains(name)) {
++                call.replyError("org.freedesktop.Avahi.TimeoutError", "Timeout reached");
++                return;
++            }
++            std::vector<std::vector<uint8_t>> text;
++            if (info) {
++                const std::string record = "model=" + models[name];
++                text.emplace_back(record.begin(), record.end());
++            }
++            call.reply(interface, protocol, name, type, domain, std::string("nas.local"), int32_t(0),
++                       std::string("192.0.2.7"), port, text, uint32_t(0));
++        });
++        m_server.publish();
++        m_bus->requestName("org.freedesktop.Avahi");
++        fm::NetworkBrowser::setBus(Connection::session(&s_app->loop()));
++        runUntil(s_app->loop(), [this] { return !browsed.empty(); });
++        fmtest::runFor(s_app->loop(), 50);
++    }
++
++    ~Avahi() { fm::NetworkBrowser::setBus(nullptr); }
++
++    void announce(const std::string& signal, int32_t interface, const std::string& name, uint32_t flags = 0)
++    {
++        m_bus->emitSignal(kBrowserPath, "org.freedesktop.Avahi.ServiceBrowser", signal, interface, int32_t(0), name,
++                          std::string("_smb._tcp"), std::string("local"), flags);
++    }
++
++    std::string browsed;
++    std::map<std::string, std::string> models;
++    uint16_t port = 445;
++
++private:
++    std::unique_ptr<Connection> m_bus;
++    base::dbus::Object m_server;
++};
++
++// cutefish-mountd, answering what the test wants.
++class Mountd
++{
++public:
++    Mountd()
++        : m_bus(Connection::open(Connection::Bus::Session, &s_app->loop()))
++        , m_object(m_bus.get(), "/org/cutefish/Mounts1", "org.cutefish.Mounts1")
++    {
++        m_object.addMethod("Mount", "sa{sv}", "sa{sv}", [this](MethodCall& call) {
++            std::string location;
++            VariantMap options;
++            call.read(location, options);
++            requests.emplace_back(location, options);
++            const auto [status, details] = answer(options);
++            call.reply(status, details);
++        });
++        m_object.addMethod("Unmount", "s", "", [this](MethodCall& call) {
++            std::string id;
++            call.read(id);
++            unmounted.push_back(id);
++            call.reply();
++        });
++        m_object.addMethod("Mounts", "", "aa{sv}", [this](MethodCall& call) { call.reply(mounts); });
++        m_object.addSignal("MountsChanged", "");
++        m_object.publish();
++        m_bus->requestName("org.cutefish.Mounts1");
++        fm::MountsClient::instance();
++        fmtest::runFor(s_app->loop(), 50);
++    }
++
++    ~Mountd() { setMounts({}); }
++
++    void setMounts(std::vector<VariantMap> list)
++    {
++        mounts = std::move(list);
++        m_object.emitSignal("MountsChanged");
++        runUntil(s_app->loop(), [this] { return fm::MountsClient::instance().mounts().size() == mounts.size(); });
++    }
++
++    static bool flag(const VariantMap& options, const char* key)
++    {
++        const auto found = options.find(key);
++        return found != options.end() && found->second.value<bool>();
++    }
++
++    std::function<std::pair<std::string, VariantMap>(const VariantMap& options)> answer;
++    std::vector<std::pair<std::string, VariantMap>> requests;
++    std::vector<std::string> unmounted;
++    std::vector<VariantMap> mounts;
++
++private:
++    std::unique_ptr<Connection> m_bus;
++    base::dbus::Object m_object;
++};
++
++VariantMap needsPassword()
++{
++    return {{"user", Variant(std::string())}, {"domain", Variant(std::string())}, {"needsDomain", Variant(true)},
++            {"anonymousAllowed", Variant(true)}, {"retry", Variant(false)}};
++}
++
++VariantMap serverMount(const std::string& path)
++{
++    return {{"id", Variant(std::string("smb://nas.local"))}, {"name", Variant(std::string("Attic"))},
++            {"icon", Variant(std::string("network-server"))}, {"path", Variant(path)}, {"network", Variant(true)},
++            {"guest", Variant(true)}};
++}
++
++struct ComputerHost : fm::FolderModelHost
++{
++    void openFolders(const std::vector<std::string>&) override {}
++    void showProperties(const fm::FileItemList&) override {}
++    void showOpenWith(const std::string&) override {}
++    void confirmDelete(const std::vector<std::string>&) override {}
++    void confirmEmptyTrash() override {}
++    void confirmLaunch(const std::string&) override {}
++    void notify(const std::string&) override {}
++    void openComputer(const std::string& name) override { computers.push_back(name); }
++
++    std::vector<std::string> computers;
++};
++
++std::vector<std::string> names()
++{
++    std::vector<std::string> result;
++    for (const auto& computer : fm::NetworkBrowser::instance().computers())
++        result.push_back(computer.name);
++    return result;
++}
++
++using Names = std::vector<std::string>;
++
++} // namespace
++
++TEST(NetworkTest, ComputersComeAndGo)
++{
++    Avahi avahi;
++    EXPECT_EQ(avahi.browsed, "_smb._tcp");
++    avahi.models["Anna's MacBook"] = "MacBookPro16,2";
++    avahi.models["Attic"] = "RackMac";
++
++    avahi.announce("ItemNew", 2, "Attic");
++    // The same one over Wi-Fi.
++    avahi.announce("ItemNew", 3, "Attic");
++    avahi.announce("ItemNew", 2, "Anna's MacBook");
++    avahi.announce("ItemNew", 2, "This computer", kOwn);
++    avahi.announce("ItemNew", 2, "Plain");
++    ASSERT_TRUE(runUntil(s_app->loop(), [] { return names() == Names {"Anna's MacBook", "Attic", "Plain"}; }));
++    const auto icon = [](size_t i) { return fm::NetworkBrowser::instance().computers()[i].icon; };
++    EXPECT_TRUE(runUntil(s_app->loop(), [&] { return icon(0) == "computer-laptop" && icon(1) == "network-server"; }));
++    EXPECT_EQ(icon(2), "computer");
++
++    avahi.announce("ItemRemove", 3, "Attic");
++    avahi.announce("ItemRemove", 2, "Plain");
++    EXPECT_TRUE(runUntil(s_app->loop(), [] { return names() == Names {"Anna's MacBook", "Attic"}; }));
++}
++
++TEST(NetworkTest, AnAddressHasThePortOnlyWhenItIsAnother)
++{
++    Avahi avahi;
++    avahi.announce("ItemNew", 2, "Attic");
++    ASSERT_TRUE(runUntil(s_app->loop(), [] { return !names().empty(); }));
++    const auto resolved = [](const std::string& name) {
++        std::optional<std::string> address;
++        fm::NetworkBrowser::instance().resolve(name, [&address](const std::string& answer) { address = answer; });
++        runUntil(s_app->loop(), [&address] { return address.has_value(); });
++        return address.value_or("no answer");
++    };
++    EXPECT_EQ(resolved("Attic"), "smb://nas.local");
++    avahi.port = 4450;
++    EXPECT_EQ(resolved("Attic"), "smb://nas.local:4450");
++    EXPECT_EQ(resolved("Gone"), "");
++}
++
++TEST(NetworkTest, TheNetworkIsAFolderOfComputers)
++{
++    fmtest::TemporaryDir directory;
++    ASSERT_TRUE(directory.isValid());
++    ASSERT_TRUE(fmtest::writeFile(directory.filePath("a.txt")));
++    Avahi avahi;
++    avahi.announce("ItemNew", 2, "Basement");
++    avahi.announce("ItemNew", 2, "Attic");
++    ASSERT_TRUE(runUntil(s_app->loop(), [] { return names().size() == 2; }));
++
++    ComputerHost host;
++    fm::FolderModel model(&host);
++    const auto ready = [&model](int count) {
++        return runUntil(s_app->loop(), [&model, count] {
++            return model.status() == fm::FolderModel::Status::Ready && model.count() == count;
++        });
++    };
++    model.setUrl(directory.path());
++    ASSERT_TRUE(ready(1));
++    model.setUrl("network:/");
++    ASSERT_TRUE(ready(2));
++    EXPECT_TRUE(model.isNetwork());
++    EXPECT_FALSE(model.folderName().empty());
++    EXPECT_EQ(model.displayName(0), "Attic");
++    EXPECT_EQ(model.displayName(1), "Basement");
++    EXPECT_EQ(model.fileSizeText(0), "--");
++
++    model.setSelected(0);
++    model.prepareContextMenu();
++    for (const char* name : {"copy", "rename", "trash", "newFolder", "properties", "duplicate"})
++        EXPECT_FALSE(model.action(name).visible && model.action(name).enabled) << name;
++    EXPECT_TRUE(model.action("open").visible && model.action("open").enabled);
++    model.openSelected();
++    EXPECT_EQ(host.computers, Names {"Attic"});
++
++    // It follows the network while it is open, and only then.
++    avahi.announce("ItemNew", 2, "Plain");
++    ASSERT_TRUE(ready(3));
++    model.goBack();
++    ASSERT_TRUE(ready(1));
++    EXPECT_FALSE(model.isNetwork());
++    avahi.announce("ItemRemove", 2, "Plain");
++    ASSERT_TRUE(runUntil(s_app->loop(), [] { return names().size() == 2; }));
++    fmtest::runFor(s_app->loop(), 100);
++    EXPECT_EQ(model.count(), 1);
++    model.goForward();
++    ASSERT_TRUE(ready(2));
++}
++
++TEST(NetworkTest, AnEmptyNetworkIsAnEmptyFolder)
++{
++    fm::NetworkBrowser::setBus(nullptr);
++    fm::FolderModel model;
++    model.setUrl("network:/");
++    EXPECT_TRUE(runUntil(s_app->loop(), [&] { return model.status() == fm::FolderModel::Status::Ready; }));
++    EXPECT_EQ(model.count(), 0);
++}
++
++TEST(NetworkTest, TheSidebarEndsLocationsWithIt)
++{
++    Mountd mountd;
++    fmtest::TemporaryDir config;
++    ASSERT_TRUE(config.isValid());
++    fm::PlacesModel places(false, config.filePath("filemanager.conf"));
++    mountd.setMounts({serverMount("/run/user/1/mounts/Attic")});
++    const int last = places.count() - 1;
++    ASSERT_GE(last, 1);
++    EXPECT_EQ(places.at(last).url, "network:/");
++    EXPECT_EQ(places.at(last).category, "Locations");
++    EXPECT_FALSE(places.at(last).isDevice());
++    EXPECT_EQ(places.at(last - 1).name, "Attic");
++    EXPECT_EQ(places.at(last - 1).category, "Locations");
++}
++
++TEST(NetworkTest, AServerIsInTheNetwork)
++{
++    Mountd mountd;
++    fmtest::TemporaryDir server;
++    ASSERT_TRUE(server.isValid());
++    std::filesystem::create_directories(server.filePath("Music"));
++    mountd.setMounts({serverMount(server.path())});
++
++    std::vector<std::string> urls;
++    for (const fm::Crumb& crumb : fm::pathCrumbs(server.filePath("Music"), nullptr))
++        urls.push_back(crumb.path);
++    EXPECT_EQ(urls, (Names {"network:/", server.path(), server.filePath("Music")}));
++
++    EXPECT_EQ(fm::FolderModel::folderName(server.path()), "Attic");
++    EXPECT_EQ(fm::FolderModel::folderName(server.filePath("Music")), "Music");
++
++    fm::FolderModel model;
++    model.setUrl(server.filePath("Music"));
++    model.up();
++    EXPECT_EQ(model.url(), server.path());
++    model.up();
++    EXPECT_TRUE(model.isNetwork());
++    model.up();
++    EXPECT_TRUE(model.isNetwork());
++}
++
++TEST(NetworkTest, AComputerIsTriedAsAGuestBeforeItAsks)
++{
++    Avahi avahi;
++    avahi.announce("ItemNew", 2, "Attic");
++    ASSERT_TRUE(runUntil(s_app->loop(), [] { return !names().empty(); }));
++    Mountd mountd;
++    fmtest::TemporaryDir config;
++    ASSERT_TRUE(config.isValid());
++    fm::PlacesModel places(false, config.filePath("filemanager.conf"));
++    std::vector<std::string> opened;
++    int asked = 0;
++    const auto open = places.deviceSetupDone.connect([&](const std::string& path) { opened.push_back(path); });
++    const auto ask = places.passwordRequested.connect(
++            [&](std::string, std::string, std::string, bool, bool, bool) { ++asked; });
++    const std::vector<std::string> recent = places.recentServers();
++
++    mountd.answer = [](const VariantMap& options) -> std::pair<std::string, VariantMap> {
++        if (Mountd::flag(options, "anonymous"))
++            return {"mounted", {{"path", Variant(std::string("/server"))}}};
++        return {"password", needsPassword()};
++    };
++    places.connectToComputer("Attic");
++    ASSERT_TRUE(runUntil(s_app->loop(), [&] { return !opened.empty(); }));
++    EXPECT_EQ(opened, Names {"/server"});
++    EXPECT_EQ(asked, 0);
++    ASSERT_EQ(mountd.requests.size(), 2u);
++    EXPECT_EQ(mountd.requests[0].first, "smb://nas.local");
++    EXPECT_EQ(mountd.requests[0].second["name"].value<std::string>(), "Attic");
++    // What the network offers is not what was typed.
++    EXPECT_EQ(places.recentServers(), recent);
++
++    // No guests here: now it asks, and the answer is no guest's.
++    mountd.requests.clear();
++    opened.clear();
++    mountd.answer = [](const VariantMap& options) -> std::pair<std::string, VariantMap> {
++        if (Mountd::flag(options, "anonymous"))
++            return {"failed", {{"message", Variant(std::string("no"))}}};
++        if (options.contains("password"))
++            return {"mounted", {{"path", Variant(std::string("/server"))}}};
++        return {"password", needsPassword()};
++    };
++    places.connectToComputer("Attic");
++    ASSERT_TRUE(runUntil(s_app->loop(), [&] { return asked == 1; }));
++    EXPECT_TRUE(opened.empty());
++    places.answerPassword("smb://nas.local", "anna", {}, "secret", false, false);
++    ASSERT_TRUE(runUntil(s_app->loop(), [&] { return !opened.empty(); }));
++    EXPECT_FALSE(Mountd::flag(mountd.requests.back().second, "anonymous"));
++    EXPECT_EQ(asked, 1);
++}
++
++TEST(NetworkTest, SigningInReplacesTheGuest)
++{
++    Mountd mountd;
++    mountd.setMounts({serverMount("/guest")});
++    fmtest::TemporaryDir config;
++    ASSERT_TRUE(config.isValid());
++    fm::PlacesModel places(false, config.filePath("filemanager.conf"));
++    std::vector<std::string> opened;
++    std::vector<std::string> asked;
++    const auto open = places.deviceSetupDone.connect([&](const std::string& path) {
++        opened.push_back(path);
++        EXPECT_TRUE(mountd.unmounted.empty());
++    });
++    const auto ask = places.passwordRequested.connect(
++            [&](std::string address, std::string, std::string, bool, bool guest, bool) {
++                asked.push_back(address);
++                EXPECT_FALSE(guest);
++            });
++    mountd.answer = [](const VariantMap&) -> std::pair<std::string, VariantMap> {
++        return {"mounted", {{"path", Variant(std::string("/account"))}}};
++    };
++
++    places.connectAs("/guest", "/guest/Private");
++    // Asked for already.
++    places.connectAs("/guest", "/guest/Private");
++    EXPECT_EQ(asked, Names {"smb://nas.local"});
++    places.cancelConnection("smb://nas.local");
++    EXPECT_TRUE(mountd.requests.empty());
++
++    places.connectAs("/guest", "/guest/Private");
++    places.answerPassword("smb://nas.local", "anna", {}, "secret", false, false);
++    ASSERT_TRUE(runUntil(s_app->loop(), [&] { return !mountd.unmounted.empty(); }));
++    EXPECT_EQ(opened, Names {"/account/Private"});
++    EXPECT_EQ(mountd.unmounted, Names {"smb://nas.local"});
++}
