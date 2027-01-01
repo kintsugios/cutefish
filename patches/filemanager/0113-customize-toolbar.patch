@@ -1,0 +1,2056 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a0c887f..47cf160 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -153,6 +153,7 @@ add_library(fm-ui STATIC
+     src/views/renameeditor.cpp
+     src/views/sidebar.cpp
+     src/views/style.cpp
++    src/views/toolbar.cpp
+     src/views/viewmodebuttons.cpp
+     src/dialogs/archivepassworddialog.cpp
+     src/dialogs/archivepasswordprompt.cpp
+diff --git a/po/de.po b/po/de.po
+index f6f6083..32cf93f 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1468,3 +1468,43 @@ msgstr "Verbinden als …"
+ #: src/views/folderwindow.cpp
+ msgid "Disconnect"
+ msgstr "Trennen"
++
++#: src/views/toolbar.cpp
++msgid "Back/Forward"
++msgstr "Zurück/Vorwärts"
++
++#: src/views/toolbar.cpp
++msgid "Path"
++msgstr "Pfad"
++
++#: src/views/toolbar.cpp
++msgid "Action"
++msgstr "Aktion"
++
++#: src/views/toolbar.cpp
++msgid "Preview"
++msgstr "Vorschau"
++
++#: src/views/toolbar.cpp
++msgid "Space"
++msgstr "Abstand"
++
++#: src/views/toolbar.cpp
++msgid "Drag your favorite items into the toolbar…"
++msgstr "Ziehen Sie Ihre bevorzugten Objekte in die Symbolleiste …"
++
++#: src/views/toolbar.cpp
++msgid "… or drag the default set into the toolbar."
++msgstr "… oder ziehen Sie die Standardobjekte in die Symbolleiste."
++
++#: src/views/toolbar.cpp
++msgid "Done"
++msgstr "Fertig"
++
++#: src/views/folderwindow.cpp
++msgid "Customize Toolbar…"
++msgstr "Symbolleiste anpassen …"
++
++#: src/views/folderwindow.cpp
++msgid "Remove Item"
++msgstr "Objekt entfernen"
+diff --git a/src/core/preferences.cpp b/src/core/preferences.cpp
+index cd56703..ee3e902 100644
+--- a/src/core/preferences.cpp
++++ b/src/core/preferences.cpp
+@@ -40,6 +40,7 @@ Preferences::Preferences(const std::string& path)
+     m_sidebarWidth = s.doubleValue("sidebarWidth", m_sidebarWidth);
+     m_showHiddenFiles = s.boolValue("showHiddenFiles", m_showHiddenFiles);
+     m_showPreview = s.boolValue("showPreview", m_showPreview);
++    m_toolbarItems = s.stringListValue("toolbarItems");
+     // Type sorting used to be stored as 6, which is not a model column.
+     if (m_sortMode == 6)
+         m_sortMode = Type;
+@@ -70,6 +71,9 @@ void Preferences::save()
+     s.setValue("sidebarWidth", m_sidebarWidth);
+     s.setValue("showHiddenFiles", m_showHiddenFiles);
+     s.setValue("showPreview", m_showPreview);
++    // Left out until the toolbar is customized, so a later default reaches it.
++    if (!m_toolbarItems.empty())
++        s.setValue("toolbarItems", m_toolbarItems);
+     s.sync();
+     changed.emit();
+ }
+@@ -90,6 +94,14 @@ void Preferences::setShowPreview(bool show)
+     save();
+ }
+ 
++void Preferences::setToolbarItems(const std::vector<std::string>& items)
++{
++    if (m_toolbarItems == items)
++        return;
++    m_toolbarItems = items;
++    save();
++}
++
+ void Preferences::setViewMethod(int method)
+ {
+     if (m_viewMethod == method)
+diff --git a/src/core/preferences.h b/src/core/preferences.h
+index aa2226f..01c4e02 100644
+--- a/src/core/preferences.h
++++ b/src/core/preferences.h
+@@ -79,6 +79,11 @@ public:
+     bool showPreview() const { return m_showPreview; }
+     void setShowPreview(bool show);
+ 
++    // The browser window's toolbar, as views/toolbar.h names its items; empty
++    // for the default set.
++    const std::vector<std::string>& toolbarItems() const { return m_toolbarItems; }
++    void setToolbarItems(const std::vector<std::string>& items);
++
+     // [Network] recentServers, newest first, at most ten.
+     std::vector<std::string> recentServers() const;
+     void addRecentServer(const std::string& address);
+@@ -115,6 +120,7 @@ private:
+     double m_sidebarWidth = 190;
+     bool m_showHiddenFiles = false;
+     bool m_showPreview = true;
++    std::vector<std::string> m_toolbarItems;
+ };
+ 
+ } // namespace fm
+diff --git a/src/model/pathbarmodel.cpp b/src/model/pathbarmodel.cpp
+index 35b86b1..34ed4eb 100644
+--- a/src/model/pathbarmodel.cpp
++++ b/src/model/pathbarmodel.cpp
+@@ -65,6 +65,18 @@ std::vector<Crumb> pathCrumbs(const std::string& url, std::string* resolved)
+     return crumbs;
+ }
+ 
++std::vector<Crumb> enclosingFolders(const std::string& url)
++{
++    std::vector<Crumb> crumbs = pathCrumbs(url);
++    const std::string home = homePath();
++    if (home != "/" && !crumbs.empty() && crumbs.front().path == home) {
++        const std::vector<Crumb> above = pathCrumbs(parentPath(home));
++        crumbs.insert(crumbs.begin(), above.begin(), above.end());
++    }
++    std::reverse(crumbs.begin(), crumbs.end());
++    return crumbs;
++}
++
+ void PathCompletion::setText(const std::string& text)
+ {
+     if (m_text == text)
+diff --git a/src/model/pathbarmodel.h b/src/model/pathbarmodel.h
+index 0fc76c8..8fc2e79 100644
+--- a/src/model/pathbarmodel.h
++++ b/src/model/pathbarmodel.h
+@@ -20,6 +20,10 @@ struct Crumb
+ // The URL comes back as a path when it is local.
+ std::vector<Crumb> pathCrumbs(const std::string& url, std::string* resolved = nullptr);
+ 
++// The folder and every one it is in, up to the computer, as the Finder's path
++// menu lists them. The path bar starts from Home; this goes on above it.
++std::vector<Crumb> enclosingFolders(const std::string& url);
++
+ // PathCompletionModel: the folders that complete what is typed in a path
+ // editor; it lists a directory once and filters it as the text grows.
+ class PathCompletion
+diff --git a/src/views/folderwindow.cpp b/src/views/folderwindow.cpp
+index a600f4f..ab6b3f9 100644
+--- a/src/views/folderwindow.cpp
++++ b/src/views/folderwindow.cpp
+@@ -7,6 +7,7 @@
+ #include "core/network.h"
+ #include "core/preferences.h"
+ #include "core/standardfolders.h"
++#include "model/pathbarmodel.h"
+ #include "model/places.h"
+ #include "ops/operations.h"
+ #include "views/folderview.h"
+@@ -17,6 +18,7 @@
+ #include "views/pathbar.h"
+ #include "views/sidebar.h"
+ #include "views/style.h"
++#include "views/toolbar.h"
+ #include "views/viewmodebuttons.h"
+ 
+ #include "base/event_loop.h"
+@@ -27,11 +29,9 @@
+ #include "ui/progress_bar.h"
+ #include "ui/dialog_window.h"
+ #include "ui/header_button.h"
+-#include "ui/header_button_group.h"
+ #include "ui/keys.h"
+ #include "ui/label.h"
+ #include "ui/menu.h"
+-#include "ui/navigation_buttons.h"
+ #include "ui/painter.h"
+ #include "ui/shortcut_convention.h"
+ #include "ui/sidebar_divider.h"
+@@ -48,6 +48,7 @@
+ #include <cmath>
+ #include <filesystem>
+ #include <functional>
++#include <map>
+ #include <set>
+ #include <utility>
+ 
+@@ -65,6 +66,9 @@ static constexpr double kButtonsTopMargin = 4;
+ // From the sidebar's edge to the back and forward plate.
+ static constexpr double kNavigationStart = 10;
+ static constexpr double kBarHeight = 34;
++// The path bar keeps this much before toolbar items go to the overflow menu.
++static constexpr double kMinimumLocation = 120;
++static constexpr double kMinimumLocationCustomizing = 48;
+ static constexpr double kMinimumWidth = 600;
+ static constexpr double kMinimumContentWidth = kMinimumWidth - SideBar::kDefaultWidth;
+ // A disk image's window when its image keeps no arrangement.
+@@ -338,52 +342,140 @@ private:
+     ui::DialogButton* m_button;
+ };
+ 
+-// The header's own part: back, forward, the path bar, view mode and search, from the
+-// sidebar's edge; in a disk image's window, the volume's name alone.
+-class HeaderRow : public ui::View
++// The header's own part, from the sidebar's edge: the toolbar with the items
++// the user chose around the path bar; in a disk image's window, the volume's
++// name alone.
++class HeaderRow
++    : public ui::View
++    , public ToolbarEditor
+ {
+ public:
+     explicit HeaderRow(ui::WindowHeader* header)
+         : m_header(header)
+     {
+-        navigation = addChild<ui::NavigationButtons>();
+-        back = navigation->back();
++        setTouchBehavior(ui::TouchBehavior::Drag);
++        navigation = addItem<ToolbarGroup>("navigation");
++        back = addButton(navigation, "back");
+         back->setName("backButton");
+-        forward = navigation->forward();
++        forward = addButton(navigation, "forward");
+         forward->setName("forwardButton");
+-        pathBar = addChild<PathBar>();
+-        viewMode = addChild<ViewModeButtons>();
+-        searchPlate = addChild<ui::HeaderButtonGroup>();
+-        search = searchPlate->addButton("search");
+-        search->setName("searchButton");
++        pathBar = addItem<PathBar>(toolbar::kLocation);
++        viewMode = addItem<ViewModeButtons>("view");
++        viewMode->onContextMenu = [this](ui::PointF position) { contextMenu(position); };
++        for (const std::string& item : toolbar::paletteItems()) {
++            if (item == toolbar::kSpace || m_views.count(item))
++                continue;
++            ToolbarButton* button = addButton(addItem<ToolbarGroup>(item), item);
++            button->setName(item + "Button");
++            button->onClicked = [this, item, button] {
++                if (onItemClicked)
++                    onItemClicked(item, button);
++            };
++            buttons[item] = button;
++        }
++        m_overflow = addChild<ToolbarGroup>();
++        overflow = addButton(m_overflow, "overflow");
++        overflow->setName("overflowButton");
+         title = addChild<ui::Label>();
+         title->setName("windowTitle");
+         title->setWeight(700);
+         title->setElide(ui::Label::Elide::Middle);
+         title->setVisible(false);
++        retranslate();
++        setItems(toolbar::defaultItems());
+     }
+ 
+     void setTitleOnly(bool titleOnly)
+     {
+         m_titleOnly = titleOnly;
+-        navigation->setVisible(!titleOnly);
+-        pathBar->setVisible(!titleOnly);
+-        viewMode->setVisible(!titleOnly);
+-        searchPlate->setVisible(!titleOnly);
+         title->setVisible(titleOnly);
++        updateVisibility();
++        requestLayout();
++    }
++
++    void setItems(const toolbar::Items& items)
++    {
++        if (items == m_items)
++            return;
++        m_items = items;
++        updateVisibility();
+         requestLayout();
++        requestPaint();
+     }
+ 
+-    ui::NavigationButtons* navigation;
+-    ui::HeaderButton* back;
+-    ui::HeaderButton* forward;
++    // While the sheet is open: gaps show, and the path bar gives up more room.
++    void setCustomizing(bool customizing)
++    {
++        m_customizing = customizing;
++        requestLayout();
++        requestPaint();
++    }
++
++    void retranslate()
++    {
++        for (const auto& [item, button] : buttons)
++            button->setToolTip(toolbar::label(item));
++    }
++
++    // The items there was no room for, in their order.
++    toolbar::Items overflowed() const
++    {
++        toolbar::Items items;
++        for (const Place& place : places(m_items)) {
++            if (place.overflowed && place.item != toolbar::kSpace)
++                items.push_back(place.item);
++        }
++        return items;
++    }
++
++    bool acceptsPointer() const override { return true; }
++
++    // ToolbarEditor.
++    toolbar::Items toolbarItems() const override { return m_items; }
++    void previewToolbar(const toolbar::Items& items, int lifted) override
++    {
++        for (const auto& [item, view] : m_views)
++            view->setOpacity(lifted >= 0 && size_t(lifted) < items.size() && items[size_t(lifted)] == item ? 0.4 : 1);
++        setItems(items);
++    }
++    void commitToolbar(const toolbar::Items& items) override { Preferences::instance().setToolbarItems(items); }
++    int toolbarItemAt(ui::PointF point) const override
++    {
++        const ui::PointF local = mapFromWindow(point);
++        const std::vector<Place> all = places(m_items);
++        for (size_t i = 0; i < all.size(); ++i) {
++            if (!all[i].overflowed && all[i].rect.contains(local))
++                return int(i);
++        }
++        return -1;
++    }
++    int toolbarIndexAt(const toolbar::Items& items, double x, int skip) const override
++    {
++        const double local = mapFromWindow({x, 0}).x;
++        const std::vector<Place> all = places(items);
++        int index = 0;
++        for (size_t i = 0; i < all.size(); ++i) {
++            if (int(i) != skip && !all[i].overflowed && all[i].rect.x + all[i].rect.width / 2 < local)
++                ++index;
++        }
++        return index;
++    }
++
++    ToolbarGroup* navigation;
++    ToolbarButton* back;
++    ToolbarButton* forward;
+     PathBar* pathBar;
+     ViewModeButtons* viewMode;
+-    ui::HeaderButtonGroup* searchPlate;
+-    ui::HeaderButton* search;
++    // The items of a single button.
++    std::map<std::string, ToolbarButton*> buttons;
++    ToolbarButton* overflow;
+     ui::Label* title;
+     double sidebarWidth = SideBar::kDefaultWidth;
+ 
++    std::function<void(const std::string& item, ToolbarButton* button)> onItemClicked;
++    // A right click, with the item under it or -1.
++    std::function<void(ui::PointF windowPosition, int index)> onContextMenu;
++
+ protected:
+     void layout() override
+     {
+@@ -391,28 +483,133 @@ protected:
+             layoutTitle();
+             return;
+         }
+-        double x = sidebarWidth + kNavigationStart;
+-        const double right = geometry().width;
+-        // The plate is centred on the window controls' line.
+-        const ui::SizeF plate = navigation->sizeHint();
+-        navigation->setGeometry({x, kButtonsTopMargin + (kButtonSize - plate.height) / 2, plate.width,
+-                                 plate.height});
+-        x += plate.width + ui::window_controls::kSpacing;
+-        // The end margin lines the search glyph up with the tab bar's "+" below.
+-        const double end = right - kHeaderEndMargin;
+-        const ui::SizeF searchPlateSize = searchPlate->sizeHint();
+-        const double searchX = end - (kButtonSize + searchPlateSize.width) / 2;
+-        searchPlate->setGeometry({searchX, kButtonsTopMargin + (kButtonSize - searchPlateSize.height) / 2,
+-                                  searchPlateSize.width, searchPlateSize.height});
+-        const ui::SizeF viewModeSize = viewMode->sizeHint();
+-        const double viewModeX = searchX - ui::window_controls::kSpacing - viewModeSize.width;
+-        viewMode->setGeometry({viewModeX, kButtonsTopMargin + (kButtonSize - viewModeSize.height) / 2,
+-                               viewModeSize.width, viewModeSize.height});
+-        const double pathEnd = viewModeX - ui::window_controls::kSpacing;
+-        pathBar->setGeometry({x, kButtonsTopMargin, std::max(0.0, pathEnd - x), kButtonSize});
++        bool overflowing = false;
++        for (const Place& place : places(m_items)) {
++            overflowing |= place.overflowed;
++            const auto view = m_views.find(place.item);
++            if (view == m_views.end())
++                continue;
++            view->second->setVisible(!place.overflowed);
++            if (!place.overflowed)
++                view->second->setGeometry(place.rect);
++        }
++        m_overflow->setVisible(overflowing);
++        m_overflow->setGeometry({itemsEnd() - toolbar::kItemHeight, itemTop(toolbar::kItemHeight), toolbar::kItemHeight,
++                                 toolbar::kItemHeight});
++    }
++
++    void paint(ui::Painter& painter) override
++    {
++        if (!m_customizing)
++            return;
++        for (const Place& place : places(m_items)) {
++            if (place.item == toolbar::kSpace && !place.overflowed)
++                painter.strokeRoundedRect(place.rect, 5, style::textAlpha(0.35), painter.borderWidth(1));
++        }
++    }
++
++    // As on the header, which this lies over.
++    void pointerPress(const ui::PointerEvent& event) override
++    {
++        if (event.button != ui::MouseButton::Left || !window() || window()->states().fullScreen)
++            return;
++        if (event.clickCount == 2)
++            m_header->toggleMaximized();
++        else
++            window()->startMove();
++    }
++    void pointerRelease(const ui::PointerEvent& event) override
++    {
++        if (event.button == ui::MouseButton::Right && localRect().contains(event.position)
++            && event.position.x >= sidebarWidth)
++            contextMenu(mapToWindow(event.position));
+     }
+ 
+ private:
++    struct Place
++    {
++        std::string item;
++        ui::RectF rect;
++        bool overflowed = false;
++    };
++
++    template<typename T>
++    T* addItem(const std::string& item)
++    {
++        T* view = addChild<T>();
++        m_views[item] = view;
++        return view;
++    }
++
++    ToolbarButton* addButton(ToolbarGroup* group, const std::string& item)
++    {
++        ToolbarButton* button = group->addButton(item);
++        button->onContextMenu = [this](ui::PointF position) { contextMenu(position); };
++        return button;
++    }
++
++    void contextMenu(ui::PointF position)
++    {
++        if (!m_titleOnly && onContextMenu)
++            onContextMenu(position, toolbarItemAt(position));
++    }
++
++    void updateVisibility()
++    {
++        for (const auto& [item, view] : m_views)
++            view->setVisible(!m_titleOnly && std::find(m_items.begin(), m_items.end(), item) != m_items.end());
++        if (m_titleOnly)
++            m_overflow->setVisible(false);
++    }
++
++    // The end margin lines the last button up with the tab bar's "+" below.
++    double itemsEnd() const { return geometry().width - kHeaderEndMargin - (kButtonSize - toolbar::kItemHeight) / 2; }
++    // Centred on the window controls' line.
++    static double itemTop(double height) { return kButtonsTopMargin + (kButtonSize - height) / 2; }
++
++    double widthOf(const std::string& item) const
++    {
++        const auto view = m_views.find(item);
++        return view == m_views.end() ? toolbar::kSpaceWidth : view->second->sizeHint().width;
++    }
++
++    // Where a toolbar of these items has them. The path bar takes what the
++    // others leave; when that is too little, the last ones go to a menu.
++    std::vector<Place> places(const toolbar::Items& items) const
++    {
++        const double start = sidebarWidth + kNavigationStart;
++        const double minimum = m_customizing ? kMinimumLocationCustomizing : kMinimumLocation;
++        std::vector<Place> result;
++        double taken = 0;
++        for (const std::string& item : items) {
++            result.push_back({item, {}, false});
++            if (item != toolbar::kLocation)
++                taken += widthOf(item) + toolbar::kGap;
++        }
++        const double room = itemsEnd() - start;
++        if (room - taken < minimum) {
++            taken += toolbar::kItemHeight + toolbar::kGap;
++            for (size_t i = result.size(); i-- > 0 && room - taken < minimum;) {
++                const std::string& item = result[i].item;
++                if (item == toolbar::kLocation || item == "navigation" || item == "search")
++                    continue;
++                result[i].overflowed = true;
++                taken -= widthOf(item) + toolbar::kGap;
++            }
++        }
++        double x = start;
++        for (Place& place : result) {
++            if (place.overflowed)
++                continue;
++            const bool location = place.item == toolbar::kLocation;
++            const double width = location ? std::max(0.0, room - taken) : widthOf(place.item);
++            const double height = location ? kButtonSize : toolbar::kItemHeight;
++            place.rect = {x, itemTop(height), width, height};
++            x += width + toolbar::kGap;
++        }
++        return result;
++    }
++
+     // Centred on the window, clear of the controls by as much at the end as
+     // they take at the start; the capitals centred on the controls' line.
+     void layoutTitle()
+@@ -432,6 +629,10 @@ private:
+ 
+     ui::WindowHeader* m_header;
+     bool m_titleOnly = false;
++    bool m_customizing = false;
++    toolbar::Items m_items;
++    std::map<std::string, ui::View*> m_views;
++    ToolbarGroup* m_overflow;
+ };
+ 
+ class FolderWindowRoot : public ui::View
+@@ -490,6 +691,8 @@ public:
+     ServerBar* serverBar;
+     ui::WindowHeader* header;
+     HeaderRow* row;
++    // Only while the toolbar is being customized.
++    ToolbarCustomizer* customizer = nullptr;
+     bool tabsShown = false;
+     bool scopeShown = false;
+     bool trashShown = false;
+@@ -539,6 +742,8 @@ protected:
+         serverBar->setGeometry({left, y, content.width, serverShown ? kBarHeight : 0});
+ 
+         header->setGeometry({0, 0, width, FolderWindow::kHeaderInset});
++        if (customizer)
++            customizer->setGeometry(content);
+         m_window->updateBlur();
+     }
+ 
+@@ -657,7 +862,9 @@ FolderWindow::FolderWindow(FileManagerHost* host, const FolderPage::Start& start
+             page->goForward();
+     };
+     m_root->row->viewMode->onChosen = [this](int method) { chooseView(method); };
+-    m_root->row->search->onClicked = [this] { m_pathBar->openSearch(); };
++    m_root->row->onItemClicked = [this](const std::string& item, ToolbarButton* button) { useToolbarItem(item, button); };
++    m_root->row->overflow->onClicked = [this] { showToolbarOverflow(); };
++    m_root->row->onContextMenu = [this](ui::PointF position, int index) { showToolbarMenu(position, index); };
+ 
+     m_pathBar->onItemClicked = [this](const std::string& path) {
+         if (FolderPage* page = currentPage())
+@@ -764,6 +971,8 @@ void FolderWindow::retranslate()
+     m_sidebar->retranslate();
+     m_pathBar->retranslate();
+     m_root->row->viewMode->retranslate();
++    m_root->row->retranslate();
++    endToolbarCustomization();
+     m_root->scopeBar->retranslate();
+     m_root->trashBar->retranslate();
+     for (const Tab& tab : m_tabs)
+@@ -968,6 +1177,10 @@ void FolderWindow::openTabSelecting(const FolderPage::Start& start, int index)
+         if (currentPage() == raw)
+             updateHeader();
+     }));
++    tab.subscriptions.push_back(raw->model().selectionChanged.connect([this, raw] {
++        if (currentPage() == raw)
++            updateToolbar();
++    }));
+     tab.subscriptions.push_back(raw->model().notification.connect([this](const std::string& message) {
+         notify(message);
+     }));
+@@ -1258,6 +1471,9 @@ void FolderWindow::updateHeader()
+     m_back->setEnabled(model.canGoBack());
+     m_forward->setEnabled(model.canGoForward());
+     m_root->row->viewMode->updateMode(page->arrangement() != nullptr, model.isTrash());
++    if (m_kind == Kind::Browser)
++        m_root->row->setItems(toolbar::normalized(Preferences::instance().toolbarItems()));
++    updateToolbar();
+ 
+     // A tab being dragged out or in keeps the bar up even with one tab, so
+     // it can be dragged back.
+@@ -1277,6 +1493,172 @@ void FolderWindow::updateHeader()
+     m_root->requestLayout();
+ }
+ 
++// What the buttons do is known from the page, without the work the menus do
++// for it: a click asks the folder again.
++void FolderWindow::updateToolbar()
++{
++    const FolderPage* page = currentPage();
++    if (!page || m_kind != Kind::Browser)
++        return;
++    const FolderModel& model = page->model();
++    const bool trash = model.isTrash();
++    const bool customizing = m_root->customizer != nullptr;
++    const std::map<std::string, bool> enabled {
++        {"newFolder", !trash && model.searchText().empty()},
++        {"trash", !trash && model.hasSelection()},
++        {"info", !trash},
++        {"eject", ejectablePlace() >= 0},
++        {"preview", showsColumns()},
++        {"quickLook", !trash && model.hasSelection()},
++    };
++    for (const auto& [item, button] : m_root->row->buttons) {
++        const auto found = enabled.find(item);
++        button->setEnabled(customizing || found == enabled.end() || found->second);
++    }
++}
++
++void FolderWindow::useToolbarItem(const std::string& item, ToolbarButton* button)
++{
++    FolderPage* page = currentPage();
++    if (!page)
++        return;
++    FolderModel& model = page->model();
++    const auto trigger = [&model](const std::string& name) {
++        model.prepareContextMenu();
++        const FolderModel::Action& action = model.action(name);
++        if (action.visible && action.enabled)
++            triggerAction(model, name);
++    };
++    const auto popup = [this, button](std::unique_ptr<ui::Menu> menu) {
++        m_menu = std::move(menu);
++        m_menu->onClosed = [button] { button->setChecked(false); };
++        button->setChecked(true);
++        m_menu->popupFor(button, 6);
++    };
++    if (item == "search") {
++        m_pathBar->openSearch();
++    } else if (item == "path") {
++        auto menu = std::make_unique<ui::Menu>();
++        fillPathMenu(*menu);
++        popup(std::move(menu));
++    } else if (item == "sort") {
++        auto menu = std::make_unique<ui::Menu>();
++        fillSortMenu(*menu);
++        popup(std::move(menu));
++    } else if (item == "action") {
++        popup(createFolderMenu(model, [this] {
++            if (FolderPage* page = currentPage())
++                page->toggleQuickLook();
++        }));
++    } else if (item == "newFolder" || item == "trash") {
++        trigger(item);
++    } else if (item == "info") {
++        trigger("properties");
++    } else if (item == "eject") {
++        eject();
++    } else if (item == "connect") {
++        m_sidebar->connectToServer();
++    } else if (item == "preview") {
++        if (showsColumns())
++            Preferences::instance().setShowPreview(!Preferences::instance().showPreview());
++    } else if (item == "quickLook") {
++        page->toggleQuickLook();
++    }
++}
++
++void FolderWindow::fillPathMenu(ui::Menu& menu)
++{
++    FolderPage* page = currentPage();
++    if (!page)
++        return;
++    for (const Crumb& folder : enclosingFolders(page->shownUrl())) {
++        const size_t row = menu.addItem(folder.name, [this, path = folder.path] {
++            if (FolderPage* page = currentPage())
++                page->openUrl(path);
++        });
++        std::string icon = folder.path == "/" ? "computer" : standardFolderIconName(folder.path);
++        menu.setItemIcon(row, icon.empty() ? "folder" : icon);
++    }
++}
++
++void FolderWindow::showToolbarOverflow()
++{
++    ToolbarButton* button = m_root->row->overflow;
++    auto menu = std::make_unique<ui::Menu>();
++    for (const std::string& item : m_root->row->overflowed()) {
++        if (item == "view") {
++            const int current = Preferences::instance().viewMethod();
++            const FolderPage* page = currentPage();
++            const bool trash = page && page->model().isTrash();
++            const auto add = [&](const std::string& text, int method) {
++                const size_t row = menu->addItem(text, [this, method] { chooseView(method); });
++                menu->setItemChecked(row, method == current);
++            };
++            add(tr("as Icons"), Preferences::Grid);
++            add(tr("as List"), Preferences::List);
++            if (!trash)
++                add(tr("as Columns"), Preferences::Columns);
++            continue;
++        }
++        // Later: some open a menu, in the place of this one.
++        const size_t row = menu->addItem(toolbar::label(item), [this, item, button] {
++            base::EventLoop::current()->post([this, alive = m_alive, item, button] {
++                if (*alive)
++                    useToolbarItem(item, button);
++            });
++        });
++        menu->setItemEnabled(row, m_root->row->buttons.at(item)->isEnabled());
++    }
++    m_menu = std::move(menu);
++    m_menu->onClosed = [button] { button->setChecked(false); };
++    button->setChecked(true);
++    m_menu->popupFor(button, 6);
++}
++
++void FolderWindow::showToolbarMenu(ui::PointF position, int index)
++{
++    if (m_root->customizer)
++        return;
++    const toolbar::Items items = m_root->row->toolbarItems();
++    m_menu = std::make_unique<ui::Menu>();
++    if (index >= 0 && size_t(index) < items.size() && items[size_t(index)] != toolbar::kLocation) {
++        m_menu->addItem(tr("Remove Item"), [items, index] {
++            Preferences::instance().setToolbarItems(toolbar::withoutItem(items, index));
++        });
++        m_menu->addSeparator();
++    }
++    m_menu->addItem(tr("Customize Toolbar…"), [this] { customizeToolbar(); });
++    m_menu->popup(m_window.get(), position);
++}
++
++void FolderWindow::customizeToolbar()
++{
++    if (m_kind != Kind::Browser || m_root->customizer)
++        return;
++    m_pathBar->closeEditor();
++    m_root->customizer = m_root->addChild<ToolbarCustomizer>(*m_root->row);
++    m_root->customizer->onDone = [this] { endToolbarCustomization(); };
++    m_root->row->setCustomizing(true);
++    updateToolbar();
++    m_root->customizer->setFocus();
++    m_root->requestLayout();
++}
++
++void FolderWindow::endToolbarCustomization()
++{
++    if (!m_root->customizer)
++        return;
++    // Later: this runs in a handler of its button.
++    std::shared_ptr<ui::View> gone = m_root->takeChild(std::exchange(m_root->customizer, nullptr));
++    base::EventLoop::current()->post([gone] {});
++    m_root->row->setCustomizing(false);
++    m_root->row->previewToolbar(toolbar::normalized(Preferences::instance().toolbarItems()), -1);
++    updateToolbar();
++    m_root->requestPaint();
++    if (FolderPage* page = currentPage())
++        page->focusView();
++}
++
+ void FolderWindow::updateBackground()
+ {
+     const bool active = m_window->isActive();
+@@ -1460,6 +1842,10 @@ void FolderWindow::buildMainMenu()
+     view->addSeparator();
+     const size_t refresh = view->addItem(tr("Refresh"), onPage([](FolderPage& page) { page.model().refresh(); }));
+     view->setItemKeyEquivalent(refresh, "F5", 0);
++    if (browser) {
++        view->addSeparator();
++        view->addItem(tr("Customize Toolbar…"), [this] { customizeToolbar(); });
++    }
+     view->onAboutToShow = [this, prepare, view, icons, list, columns, hidden, preview] {
+         prepare();
+         const Preferences& preferences = Preferences::instance();
+@@ -1479,27 +1865,7 @@ void FolderWindow::buildMainMenu()
+     };
+     sort->onAboutToShow = [this, sort] {
+         sort->clear();
+-        FolderPage* page = currentPage();
+-        const bool trash = page && page->model().isTrash();
+-        Preferences& preferences = Preferences::instance();
+-        const int sortMode = trash ? preferences.trashSortMode() : preferences.sortMode();
+-        const auto sortItem = [&](const std::string& text, int mode) {
+-            const size_t index = sort->addItem(text, [trash, mode] {
+-                Preferences& preferences = Preferences::instance();
+-                if (trash)
+-                    preferences.setTrashSort(mode, preferences.trashSortDesc());
+-                else
+-                    preferences.setSort(mode, preferences.sortDesc());
+-            });
+-            sort->setItemChecked(index, sortMode == mode);
+-        };
+-        sortItem(tr("Name"), Preferences::Name);
+-        if (trash)
+-            sortItem(tr("Original Location"), Preferences::OriginalPath);
+-        sortItem(trash ? tr("Date Deleted") : tr("Date"), trash ? Preferences::DeletionTime : Preferences::ModifiedTime);
+-        if (!trash)
+-            sortItem(tr("Type"), Preferences::Type);
+-        sortItem(tr("Size"), Preferences::Size);
++        fillSortMenu(*sort);
+     };
+ 
+     ui::Menu* go = m_mainMenu->addSubmenu(tr("Go"));
+@@ -1537,6 +1903,31 @@ void FolderWindow::buildMainMenu()
+     m_window->setMainMenu(m_mainMenu.get());
+ }
+ 
++void FolderWindow::fillSortMenu(ui::Menu& menu)
++{
++    FolderPage* page = currentPage();
++    const bool trash = page && page->model().isTrash();
++    Preferences& preferences = Preferences::instance();
++    const int sortMode = trash ? preferences.trashSortMode() : preferences.sortMode();
++    const auto sortItem = [&](const std::string& text, int mode) {
++        const size_t index = menu.addItem(text, [trash, mode] {
++            Preferences& preferences = Preferences::instance();
++            if (trash)
++                preferences.setTrashSort(mode, preferences.trashSortDesc());
++            else
++                preferences.setSort(mode, preferences.sortDesc());
++        });
++        menu.setItemChecked(index, sortMode == mode);
++    };
++    sortItem(tr("Name"), Preferences::Name);
++    if (trash)
++        sortItem(tr("Original Location"), Preferences::OriginalPath);
++    sortItem(trash ? tr("Date Deleted") : tr("Date"), trash ? Preferences::DeletionTime : Preferences::ModifiedTime);
++    if (!trash)
++        sortItem(tr("Type"), Preferences::Type);
++    sortItem(tr("Size"), Preferences::Size);
++}
++
+ void FolderWindow::fillWindowMenu(ui::Menu& menu)
+ {
+     menu.addItem(tr("Minimize"), [this] { m_window->minimize(); });
+diff --git a/src/views/folderwindow.h b/src/views/folderwindow.h
+index 65e0396..ba57658 100644
+--- a/src/views/folderwindow.h
++++ b/src/views/folderwindow.h
+@@ -31,6 +31,7 @@ namespace fm {
+ class FolderWindowRoot;
+ class PathBar;
+ class SideBar;
++class ToolbarButton;
+ 
+ // What a browser window asks of the process: other windows and the dialogs.
+ class FileManagerHost
+@@ -94,6 +95,8 @@ public:
+     void openLocationEditor();
+     void openSearch();
+     void openConnectToServer();
++    // Opens the sheet to choose the toolbar's items.
++    void customizeToolbar();
+     void show();
+     void close();
+ 
+@@ -145,6 +148,14 @@ private:
+     void buildMainMenu();
+     void showAbout();
+     void fillWindowMenu(ui::Menu& menu);
++    void fillSortMenu(ui::Menu& menu);
++    void fillPathMenu(ui::Menu& menu);
++    // Which buttons of the toolbar can be used.
++    void updateToolbar();
++    void useToolbarItem(const std::string& item, ToolbarButton* button);
++    void showToolbarOverflow();
++    void showToolbarMenu(ui::PointF position, int index);
++    void endToolbarCustomization();
+     void openPlace(const std::string& path);
+     // The server the current page is in as a guest: sign in, and come back.
+     void connectAs(const std::string& folder);
+diff --git a/src/views/toolbar.cpp b/src/views/toolbar.cpp
+new file mode 100644
+index 0000000..67aeb40
+--- /dev/null
++++ b/src/views/toolbar.cpp
+@@ -0,0 +1,594 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "views/toolbar.h"
++#include "views/folderwindow.h"
++#include "views/style.h"
++#include "views/viewmodebuttons.h"
++
++#include "base/event_loop.h"
++#include "base/i18n.h"
++#include "ui/color_provider.h"
++#include "ui/dialog_window.h"
++#include "ui/keys.h"
++#include "ui/label.h"
++#include "ui/painter.h"
++#include "ui/theme.h"
++#include "ui/window.h"
++#include "ui/window_controls.h"
++
++#include <algorithm>
++#include <cmath>
++#include <memory>
++#include <utility>
++
++using cutefish::i18n::tr;
++
++namespace fm {
++
++namespace toolbar {
++
++Items defaultItems()
++{
++    return {"navigation", "path", kLocation, "view", "search"};
++}
++
++Items paletteItems()
++{
++    return {"navigation", "path",  "view",    "sort",  "action",    "newFolder", "trash",
++            "info",       "eject", "connect", "preview", "quickLook", kSpace,      "search"};
++}
++
++Items normalized(const Items& items)
++{
++    if (items.empty())
++        return defaultItems();
++    const Items known = paletteItems();
++    Items result;
++    for (const std::string& item : items) {
++        if (item != kLocation && std::find(known.begin(), known.end(), item) == known.end())
++            continue;
++        if (item != kSpace && std::find(result.begin(), result.end(), item) != result.end())
++            continue;
++        result.push_back(item);
++    }
++    if (std::find(result.begin(), result.end(), kLocation) == result.end()) {
++        const bool navigation = !result.empty() && result.front() == "navigation";
++        result.insert(result.begin() + (navigation ? 1 : 0), kLocation);
++    }
++    return result;
++}
++
++std::string label(const std::string& item)
++{
++    if (item == "navigation")
++        return tr("Back/Forward");
++    if (item == "path")
++        // TRANSLATORS: a toolbar button whose menu lists the folders the shown one is in.
++        return tr("Path");
++    if (item == "view")
++        return tr("View");
++    if (item == "sort")
++        return tr("Sort By");
++    if (item == "action")
++        // TRANSLATORS: a toolbar button with the menu of the selected files.
++        return tr("Action");
++    if (item == "newFolder")
++        return tr("New Folder");
++    if (item == "trash")
++        return tr("Delete");
++    if (item == "info")
++        return tr("Properties");
++    if (item == "eject")
++        return tr("Eject");
++    if (item == "connect")
++        // TRANSLATORS: a toolbar button that connects to a server.
++        return tr("Connect");
++    if (item == "preview")
++        // TRANSLATORS: a toolbar button that shows or hides the preview beside the columns.
++        return tr("Preview");
++    if (item == "quickLook")
++        return tr("Quick Look");
++    if (item == kSpace)
++        // TRANSLATORS: an empty gap in the toolbar.
++        return tr("Space");
++    if (item == "search")
++        return tr("Find");
++    return {};
++}
++
++Items withItem(Items items, int from, const std::string& item, int index)
++{
++    if (from >= 0 && from < int(items.size()))
++        items.erase(items.begin() + from);
++    if (item != kSpace)
++        std::erase(items, item);
++    items.insert(items.begin() + std::clamp(index, 0, int(items.size())), item);
++    return items;
++}
++
++Items withoutItem(Items items, int index)
++{
++    if (index >= 0 && index < int(items.size()) && items[size_t(index)] != kLocation)
++        items.erase(items.begin() + index);
++    return items;
++}
++
++} // namespace toolbar
++
++// The toolkit has these glyphs; the rest is drawn here, on 16 pixels around
++// the middle, in the strokes of the view buttons.
++static std::string toolkitGlyph(const std::string& item)
++{
++    if (item == "back")
++        return "chevron-left";
++    if (item == "forward")
++        return "chevron-right";
++    if (item == "search")
++        return "search";
++    return {};
++}
++
++static void drawGlyph(const std::string& item, ui::Path& outline, ui::Path& filled)
++{
++    const auto line = [&outline](std::initializer_list<ui::PointF> points) {
++        bool first = true;
++        for (const ui::PointF& point : points) {
++            if (first)
++                outline.moveTo(point.x, point.y);
++            else
++                outline.lineTo(point.x, point.y);
++            first = false;
++        }
++    };
++    if (item == "path") {
++        // Up, out of the folder.
++        line({{5.5, 5.5}, {-2.5, 5.5}, {-2.5, -5.5}});
++        line({{-6, -2}, {-2.5, -5.5}, {1, -2}});
++    } else if (item == "sort") {
++        line({{-6, -4}, {6, -4}});
++        line({{-4, 0}, {4, 0}});
++        line({{-2, 4}, {2, 4}});
++    } else if (item == "action") {
++        for (double x : {-5.0, 0.0, 5.0})
++            filled.addEllipse({x - 1.2, -1.2, 2.4, 2.4});
++    } else if (item == "newFolder") {
++        line({{6.5, 0}, {6.5, -3.5}, {0.5, -3.5}, {-1, -5.5}, {-6.5, -5.5}, {-6.5, 5}, {0.5, 5}});
++        line({{4.5, 2}, {4.5, 7}});
++        line({{2, 4.5}, {7, 4.5}});
++    } else if (item == "trash") {
++        line({{-5.5, -4}, {5.5, -4}});
++        line({{-2, -4}, {-2, -6}, {2, -6}, {2, -4}});
++        line({{-4.3, -4}, {-3.5, 6.5}, {3.5, 6.5}, {4.3, -4}});
++        line({{-1.3, -1}, {-1.1, 3.8}});
++        line({{1.3, -1}, {1.1, 3.8}});
++    } else if (item == "info") {
++        outline.addEllipse({-6, -6, 12, 12});
++        filled.addEllipse({-0.9, -3.6, 1.8, 1.8});
++        line({{0, -0.3}, {0, 3.2}});
++    } else if (item == "eject") {
++        line({{0, -5}, {5.5, 1.5}, {-5.5, 1.5}, {0, -5}, {5.5, 1.5}});
++        line({{-5.5, 5}, {5.5, 5}});
++    } else if (item == "connect") {
++        outline.addEllipse({-6, -6, 12, 12});
++        outline.addEllipse({-2.6, -6, 5.2, 12});
++        line({{-6, 0}, {6, 0}});
++    } else if (item == "preview") {
++        line({{-6.5, -5}, {6.5, -5}, {6.5, 5}, {-6.5, 5}, {-6.5, -5}, {6.5, -5}});
++        line({{2, -5}, {2, 5}});
++    } else if (item == "quickLook") {
++        // Two arcs for the lids.
++        constexpr int kSteps = 16;
++        for (const double side : {-1.0, 1.0}) {
++            for (int i = 0; i <= kSteps; ++i) {
++                const double t = double(i) / kSteps;
++                const double x = -7 + 14 * t;
++                const double y = side * 4.6 * std::sin(M_PI * t);
++                if (i == 0)
++                    outline.moveTo(x, y);
++                else
++                    outline.lineTo(x, y);
++            }
++        }
++        outline.addEllipse({-2, -2, 4, 4});
++    } else if (item == "overflow") {
++        line({{-4.5, -4}, {-0.5, 0}, {-4.5, 4}});
++        line({{0.5, -4}, {4.5, 0}, {0.5, 4}});
++    }
++}
++
++ToolbarButton::ToolbarButton(const std::string& item)
++    : ui::HeaderButton({}, toolbar::kItemHeight)
++{
++    setSegment(true);
++    const std::string glyph = toolkitGlyph(item);
++    if (!glyph.empty()) {
++        setGlyph(glyph);
++        return;
++    }
++    m_drawn = true;
++    setTracksHover(true);
++    drawGlyph(item, m_outline, m_filled);
++}
++
++void ToolbarButton::paint(ui::Painter& painter)
++{
++    // The plate's shade, and the toolkit's glyph when it is one of those.
++    paintSegment(painter);
++    if (!m_drawn)
++        return;
++    const bool dark = window() ? window()->headerDarkMode() : ui::Theme::current().darkMode;
++    const bool active = window() && window()->isActive();
++    const ui::Color ink = ui::window_controls::inkColor(dark, active || isHovered());
++    const ui::Rect bounds = painter.snappedRect(localRect());
++    painter.save();
++    painter.multiplyOpacity(isEnabled() ? 1.0 : 0.35);
++    painter.translate({(bounds.x + bounds.width / 2.0) / painter.scale() - painter.offset().x,
++                       (bounds.y + bounds.height / 2.0) / painter.scale() - painter.offset().y});
++    painter.strokePath(m_outline, ink, 1);
++    painter.fillPath(m_filled, ink);
++    painter.restore();
++}
++
++void ToolbarButton::pointerRelease(const ui::PointerEvent& event)
++{
++    if (event.button == ui::MouseButton::Right) {
++        if (onContextMenu && localRect().contains(event.position))
++            onContextMenu(mapToWindow(event.position));
++        return;
++    }
++    HeaderButton::pointerRelease(event);
++}
++
++ToolbarGroup::ToolbarGroup()
++{
++    setMovesWindow(true);
++}
++
++ToolbarButton* ToolbarGroup::addButton(const std::string& item)
++{
++    m_buttons.push_back(addChild<ToolbarButton>(item));
++    return m_buttons.back();
++}
++
++ui::SizeF ToolbarGroup::sizeHint() const
++{
++    return {double(m_buttons.size()) * toolbar::kItemHeight, toolbar::kItemHeight};
++}
++
++ui::RectF ToolbarGroup::visualRect() const
++{
++    return ui::window_controls::visualRect(localRect(), {});
++}
++
++void ToolbarGroup::layout()
++{
++    double x = 0;
++    for (ToolbarButton* button : m_buttons) {
++        button->setGeometry({x, 0, toolbar::kItemHeight, toolbar::kItemHeight});
++        x += toolbar::kItemHeight;
++    }
++}
++
++void ToolbarGroup::paint(ui::Painter& painter)
++{
++    const bool dark = window() ? window()->headerDarkMode() : ui::Theme::current().darkMode;
++    ui::window_controls::paintGroupPlate(painter, localRect(), dark);
++    const ui::Color edge = (dark ? ui::Color::rgb(0xFFFFFF) : ui::Color::rgb(0x000000)).withAlpha(dark ? 0.14 : 0.12);
++    for (size_t i = 1; i < m_buttons.size(); ++i)
++        painter.drawVerticalLine(m_buttons[i]->geometry().x, 6, toolbar::kItemHeight - 12, edge);
++}
++
++// A gap has nothing to show: its outline stands for it.
++class SpaceSample : public ui::View
++{
++public:
++    ui::SizeF sizeHint() const override { return {toolbar::kSpaceWidth, toolbar::kItemHeight}; }
++
++protected:
++    void paint(ui::Painter& painter) override
++    {
++        painter.strokeRoundedRect(localRect(), 5, style::textAlpha(0.35), painter.borderWidth(1));
++    }
++};
++
++std::unique_ptr<ui::View> createToolbarSample(const std::string& item)
++{
++    std::unique_ptr<ui::View> view;
++    if (item == toolbar::kSpace) {
++        view = std::make_unique<SpaceSample>();
++    } else if (item == "view") {
++        view = std::make_unique<ViewModeButtons>();
++    } else {
++        auto group = std::make_unique<ToolbarGroup>();
++        if (item == "navigation") {
++            group->addButton("back");
++            group->addButton("forward");
++        } else {
++            group->addButton(item);
++        }
++        view = std::move(group);
++    }
++    view->setName("sample-" + item);
++    return view;
++}
++
++static constexpr double kPadding = 16;
++static constexpr double kSheetWidth = 580;
++static constexpr double kSheetRadius = 12;
++static constexpr double kSheetTop = 8;
++static constexpr double kCellWidth = 88;
++static constexpr double kCellHeight = 54;
++static constexpr double kTitleHeight = 32;
++static constexpr double kDefaultLocationWidth = 90;
++static constexpr double kDoneHeight = 26;
++// How far past the toolbar an item still counts as over it.
++static constexpr double kReach = 10;
++
++struct ToolbarCustomizer::Sample
++{
++    std::string item;
++    ui::View* view = nullptr;
++    ui::Label* label = nullptr;
++    ui::RectF cell;
++};
++
++// Over the samples, whose buttons would take the presses.
++class ToolbarCustomizer::Shield : public ui::View
++{
++public:
++    explicit Shield(ToolbarCustomizer* owner)
++        : m_owner(owner)
++    {
++        setTouchBehavior(ui::TouchBehavior::Drag);
++    }
++
++    bool acceptsPointer() const override { return true; }
++
++protected:
++    // It lies over the whole customizer, so the positions are the same.
++    void pointerPress(const ui::PointerEvent& event) override { m_owner->pointerPress(event); }
++    void pointerMove(const ui::PointerEvent& event) override { m_owner->pointerMove(event); }
++    void pointerRelease(const ui::PointerEvent& event) override { m_owner->pointerRelease(event); }
++
++private:
++    ToolbarCustomizer* m_owner;
++};
++
++ToolbarCustomizer::ToolbarCustomizer(ToolbarEditor& editor)
++    : m_editor(editor)
++{
++    setName("toolbarCustomizer");
++    m_title = addChild<ui::Label>(tr("Drag your favorite items into the toolbar…"));
++    m_defaultTitle = addChild<ui::Label>(tr("… or drag the default set into the toolbar."));
++    for (ui::View* title : {m_title, m_defaultTitle})
++        static_cast<ui::Label*>(title)->setElide(ui::Label::Elide::Right);
++    for (const std::string& item : toolbar::paletteItems()) {
++        Sample sample;
++        sample.item = item;
++        auto view = createToolbarSample(item);
++        sample.view = view.get();
++        addChild(std::move(view));
++        sample.label = addChild<ui::Label>(toolbar::label(item));
++        sample.label->setFontSize(11);
++        sample.label->setElide(ui::Label::Elide::Right);
++        m_samples.push_back(sample);
++    }
++    for (const std::string& item : toolbar::defaultItems()) {
++        Sample sample;
++        sample.item = item;
++        if (item != toolbar::kLocation) {
++            auto view = createToolbarSample(item);
++            view->setName("default-" + item);
++            sample.view = view.get();
++            addChild(std::move(view));
++        }
++        m_defaults.push_back(sample);
++    }
++    m_shield = addChild<Shield>(this);
++    auto* done = addChild<ui::DialogButton>(tr("Done"), true);
++    done->setName("toolbarDone");
++    done->onClicked = [this] {
++        if (onDone)
++            onDone();
++    };
++    m_done = done;
++}
++
++ToolbarCustomizer::~ToolbarCustomizer() = default;
++
++void ToolbarCustomizer::layout()
++{
++    const double width = geometry().width;
++    const double sheetWidth = std::min(kSheetWidth, width - 2 * kSheetTop);
++    const double inner = sheetWidth - 2 * kPadding;
++    const int columns = std::max(1, int(inner / kCellWidth));
++    const double cellWidth = inner / columns;
++    const double left = std::round((width - sheetWidth) / 2);
++    const double top = FolderWindow::kHeaderInset + kSheetTop;
++
++    double y = top + kPadding / 2;
++    const auto placeTitle = [&](ui::View* title) {
++        const double height = title->sizeHint().height;
++        title->setGeometry({left + kPadding, y + std::round((kTitleHeight - height) / 2), inner, height});
++        y += kTitleHeight;
++    };
++    placeTitle(m_title);
++    const double grid = y;
++    for (size_t i = 0; i < m_samples.size(); ++i) {
++        Sample& sample = m_samples[i];
++        sample.cell = {left + kPadding + cellWidth * double(int(i) % columns), grid + kCellHeight * double(int(i) / columns),
++                       cellWidth, kCellHeight};
++        const ui::SizeF size = sample.view->sizeHint();
++        sample.view->setGeometry({std::round(sample.cell.x + (cellWidth - size.width) / 2), sample.cell.y + 4,
++                                  size.width, size.height});
++        const ui::SizeF text = sample.label->sizeHint();
++        const double textWidth = std::min(std::ceil(text.width), cellWidth - 4);
++        sample.label->setGeometry({std::round(sample.cell.x + (cellWidth - textWidth) / 2),
++                                   sample.cell.y + 4 + toolbar::kItemHeight + 4, textWidth, text.height});
++    }
++    y = grid + kCellHeight * double((int(m_samples.size()) + columns - 1) / columns);
++    placeTitle(m_defaultTitle);
++
++    double x = left + kPadding + kSheetRadius / 2;
++    for (Sample& sample : m_defaults) {
++        if (!sample.view) {
++            m_defaultLocation = {x, y + 7, kDefaultLocationWidth, toolbar::kItemHeight};
++            x += kDefaultLocationWidth + toolbar::kGap;
++            continue;
++        }
++        const ui::SizeF size = sample.view->sizeHint();
++        sample.view->setGeometry({x, y + 7, size.width, size.height});
++        x += size.width + toolbar::kGap;
++    }
++    m_defaultRect = {left + kPadding, y, x - toolbar::kGap + kSheetRadius / 2 - left - kPadding, 40};
++    y += 40 + kPadding / 2;
++
++    const double doneWidth = std::max(80.0, std::ceil(m_done->sizeHint().width));
++    m_done->setGeometry({left + sheetWidth - kPadding - doneWidth, y, doneWidth, kDoneHeight});
++    y += kDoneHeight + kPadding;
++    m_sheet = {left, top, sheetWidth, y - top};
++    m_shield->setGeometry(localRect());
++}
++
++void ToolbarCustomizer::paint(ui::Painter& painter)
++{
++    const ui::Theme& theme = ui::Theme::current();
++    const ui::RectF below {0, FolderWindow::kHeaderInset, geometry().width,
++                           std::max(0.0, geometry().height - FolderWindow::kHeaderInset)};
++    painter.save();
++    painter.clip(below);
++    painter.fillRect(below, ui::Color::rgb(0x000000).withAlpha(0.12));
++    painter.drawShadow(m_sheet, kSheetRadius, 12, ui::Color::rgb(0x000000).withAlpha(0.25), {0, 4});
++    painter.drawSmoothRectangle(m_sheet, kSheetRadius, theme.secondBackground, 1, style::textAlpha(0.12));
++    painter.strokeRoundedRect(m_defaultRect, 8, style::textAlpha(0.2), painter.borderWidth(1));
++    // The path bar's place.
++    painter.drawSmoothRectangle(m_defaultLocation, m_defaultLocation.height / 2, style::textAlpha(0.08));
++    painter.restore();
++}
++
++bool ToolbarCustomizer::overToolbar(ui::PointF position) const
++{
++    return position.y < FolderWindow::kHeaderInset + kReach && position.y > -kReach && position.x > -kReach
++            && position.x < geometry().width + kReach;
++}
++
++void ToolbarCustomizer::pointerPress(const ui::PointerEvent& event)
++{
++    setFocus();
++    if (event.button != ui::MouseButton::Left || !m_item.empty() || m_defaultSet)
++        return;
++    m_press = event.position;
++    m_from = -1;
++    if (event.position.y < FolderWindow::kHeaderInset) {
++        m_from = m_editor.toolbarItemAt(mapToWindow(event.position));
++        if (m_from >= 0)
++            m_item = m_editor.toolbarItems()[size_t(m_from)];
++        return;
++    }
++    if (m_defaultRect.contains(event.position)) {
++        m_defaultSet = true;
++        return;
++    }
++    for (const Sample& sample : m_samples) {
++        if (sample.cell.contains(event.position))
++            m_item = sample.item;
++    }
++}
++
++// Where the item in the hand is in the toolbar now, or -1: one from the sheet
++// may be there already, and then moves.
++static int placeOf(const toolbar::Items& items, int from, const std::string& item)
++{
++    if (from >= 0 || item == toolbar::kSpace)
++        return from;
++    const auto found = std::find(items.begin(), items.end(), item);
++    return found == items.end() ? -1 : int(found - items.begin());
++}
++
++void ToolbarCustomizer::pointerMove(const ui::PointerEvent& event)
++{
++    if (m_item.empty() && !m_defaultSet)
++        return;
++    if (!m_dragging) {
++        if (std::hypot(event.position.x - m_press.x, event.position.y - m_press.y) <= 4)
++            return;
++        m_dragging = true;
++        m_before = m_editor.toolbarItems();
++        m_shown = m_before;
++        m_lifted = m_defaultSet ? -1 : placeOf(m_before, m_from, m_item);
++        // The path bar follows along in the toolbar itself.
++        if (!m_defaultSet && m_item != toolbar::kLocation) {
++            auto ghost = createToolbarSample(m_item);
++            ghost->setName("toolbarGhost");
++            ghost->setOpacity(0.85);
++            m_ghost = ghost.get();
++            addChild(std::move(ghost));
++        }
++    }
++    dragTo(event.position);
++}
++
++void ToolbarCustomizer::dragTo(ui::PointF position)
++{
++    if (m_ghost) {
++        const ui::SizeF size = m_ghost->sizeHint();
++        m_ghost->setGeometry({std::round(position.x - size.width / 2), std::round(position.y - size.height / 2),
++                              size.width, size.height});
++    }
++    toolbar::Items items = m_before;
++    int lifted = -1;
++    if (m_defaultSet) {
++        if (overToolbar(position))
++            items = toolbar::defaultItems();
++    } else if (overToolbar(position)) {
++        const int index = m_editor.toolbarIndexAt(m_shown, mapToWindow(position).x, m_lifted);
++        items = toolbar::withItem(m_before, m_from, m_item, index);
++        lifted = index;
++    } else if (m_from >= 0) {
++        items = toolbar::withoutItem(m_before, m_from);
++    }
++    m_shown = items;
++    m_lifted = lifted;
++    m_editor.previewToolbar(items, lifted);
++}
++
++void ToolbarCustomizer::pointerRelease(const ui::PointerEvent& event)
++{
++    if (event.button == ui::MouseButton::Left)
++        endDrag(true);
++}
++
++void ToolbarCustomizer::endDrag(bool dropped)
++{
++    const bool dragging = std::exchange(m_dragging, false);
++    m_item.clear();
++    m_defaultSet = false;
++    m_from = -1;
++    if (m_ghost) {
++        std::shared_ptr<ui::View> gone = takeChild(std::exchange(m_ghost, nullptr));
++        base::EventLoop::current()->post([gone] {});
++    }
++    if (!dragging)
++        return;
++    const toolbar::Items items = dropped ? m_shown : m_before;
++    m_editor.previewToolbar(items, -1);
++    if (items != m_before)
++        m_editor.commitToolbar(items);
++}
++
++bool ToolbarCustomizer::keyPress(const ui::KeyEvent& event)
++{
++    if (event.key == ui::key::Escape && m_dragging) {
++        endDrag(false);
++        return true;
++    }
++    if (event.key == ui::key::Escape || event.key == ui::key::Return) {
++        if (onDone)
++            onDone();
++    }
++    // The folder's keys wait until the sheet is gone.
++    return true;
++}
++
++} // namespace fm
+diff --git a/src/views/toolbar.h b/src/views/toolbar.h
+new file mode 100644
+index 0000000..0cdbbaa
+--- /dev/null
++++ b/src/views/toolbar.h
+@@ -0,0 +1,163 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "core/common.h"
++
++#include "ui/header_button.h"
++#include "ui/path.h"
++#include "ui/view.h"
++
++#include <functional>
++#include <memory>
++#include <string>
++#include <vector>
++
++namespace fm {
++
++// The items of the browser window's toolbar, by the names the preferences
++// keep them under, in the order they are shown.
++namespace toolbar {
++
++using Items = std::vector<std::string>;
++
++// The path bar: takes the room the others leave, and always there, as the
++// Finder's title is.
++inline constexpr const char* kLocation = "location";
++// A gap; the only item that can be there more than once.
++inline constexpr const char* kSpace = "space";
++
++inline constexpr double kGap = 6;
++inline constexpr double kItemHeight = 26;
++inline constexpr double kSpaceWidth = 26;
++
++Items defaultItems();
++// What the customize sheet offers, in its order.
++Items paletteItems();
++// Without names this version does not know and without doubles; with a path
++// bar. The default for an empty list.
++Items normalized(const Items& items);
++std::string label(const std::string& item);
++
++// The list with what is at `from` (-1: nothing) taken out and the item put in
++// so that `index` of the others come before it. One that is there already moves.
++Items withItem(Items items, int from, const std::string& item, int index);
++Items withoutItem(Items items, int index);
++
++} // namespace toolbar
++
++// A button of the toolbar's plates: one of the toolkit's glyphs or a drawing
++// of its own, and a right click.
++class ToolbarButton : public ui::HeaderButton
++{
++public:
++    explicit ToolbarButton(const std::string& item);
++
++    std::function<void(ui::PointF windowPosition)> onContextMenu;
++
++protected:
++    void paint(ui::Painter& painter) override;
++    void pointerRelease(const ui::PointerEvent& event) override;
++
++private:
++    bool m_drawn = false;
++    ui::Path m_outline;
++    ui::Path m_filled;
++};
++
++// Toolbar buttons on one plate, as ui::HeaderButtonGroup has them.
++class ToolbarGroup : public ui::View
++{
++public:
++    ToolbarGroup();
++
++    ToolbarButton* addButton(const std::string& item);
++    const std::vector<ToolbarButton*>& buttons() const { return m_buttons; }
++
++    ui::SizeF sizeHint() const override;
++    ui::RectF visualRect() const override;
++
++protected:
++    void layout() override;
++    void paint(ui::Painter& painter) override;
++
++private:
++    std::vector<ToolbarButton*> m_buttons;
++};
++
++// The item as the toolbar shows it, for the sheet and under the pointer.
++std::unique_ptr<ui::View> createToolbarSample(const std::string& item);
++
++// The toolbar as the sheet works on it; positions are the window's.
++class ToolbarEditor
++{
++public:
++    virtual ~ToolbarEditor() = default;
++
++    virtual toolbar::Items toolbarItems() const = 0;
++    // Shown, not kept; `lifted` is the place of the one in the hand, or -1.
++    virtual void previewToolbar(const toolbar::Items& items, int lifted) = 0;
++    virtual void commitToolbar(const toolbar::Items& items) = 0;
++    // The place of the item at a point, or -1.
++    virtual int toolbarItemAt(ui::PointF point) const = 0;
++    // How many of these items, without the one at `skip`, have their middle before x.
++    virtual int toolbarIndexAt(const toolbar::Items& items, double x, int skip) const = 0;
++};
++
++// "Customize Toolbar…": over the folder and the toolbar, whose items can be
++// dragged to another place or out of it, and new ones in from the sheet.
++class ToolbarCustomizer : public ui::View
++{
++public:
++    explicit ToolbarCustomizer(ToolbarEditor& editor);
++    ~ToolbarCustomizer() override;
++
++    std::function<void()> onDone;
++
++    bool acceptsPointer() const override { return true; }
++    bool acceptsFocus() const override { return true; }
++    // The sheet, in this view's coordinates, as of the last layout.
++    const ui::RectF& sheet() const { return m_sheet; }
++
++protected:
++    void layout() override;
++    void paint(ui::Painter& painter) override;
++    void pointerPress(const ui::PointerEvent& event) override;
++    void pointerMove(const ui::PointerEvent& event) override;
++    void pointerRelease(const ui::PointerEvent& event) override;
++    bool keyPress(const ui::KeyEvent& event) override;
++
++private:
++    struct Sample;
++    class Shield;
++
++    void dragTo(ui::PointF position);
++    void endDrag(bool dropped);
++    bool overToolbar(ui::PointF position) const;
++
++    ToolbarEditor& m_editor;
++    ui::RectF m_sheet;
++    ui::RectF m_defaultRect;
++    ui::RectF m_defaultLocation;
++    ui::View* m_title;
++    ui::View* m_defaultTitle;
++    std::vector<Sample> m_samples;
++    std::vector<Sample> m_defaults;
++    ui::View* m_shield;
++    ui::View* m_done;
++
++    // The drag: the item, or the default set; where it came from.
++    std::string m_item;
++    bool m_defaultSet = false;
++    int m_from = -1;
++    bool m_dragging = false;
++    ui::PointF m_press;
++    toolbar::Items m_before;
++    toolbar::Items m_shown;
++    // The place of the item in the hand in m_shown, or -1.
++    int m_lifted = -1;
++    ui::View* m_ghost = nullptr;
++};
++
++} // namespace fm
+diff --git a/src/views/viewmodebuttons.cpp b/src/views/viewmodebuttons.cpp
+index 5b5afe7..cd786c6 100644
+--- a/src/views/viewmodebuttons.cpp
++++ b/src/views/viewmodebuttons.cpp
+@@ -44,6 +44,17 @@ public:
+     }
+ 
+ protected:
++    void pointerRelease(const ui::PointerEvent& event) override
++    {
++        if (event.button != ui::MouseButton::Right) {
++            HeaderButton::pointerRelease(event);
++            return;
++        }
++        const auto* buttons = static_cast<const ViewModeButtons*>(parent());
++        if (buttons->onContextMenu && localRect().contains(event.position))
++            buttons->onContextMenu(mapToWindow(event.position));
++    }
++
+     void paint(ui::Painter& painter) override
+     {
+         const ui::RectF plate = localRect().shrunk({kGap / 2, kInset, kGap / 2, kInset});
+diff --git a/src/views/viewmodebuttons.h b/src/views/viewmodebuttons.h
+index c493a51..1b24f63 100644
+--- a/src/views/viewmodebuttons.h
++++ b/src/views/viewmodebuttons.h
+@@ -25,6 +25,8 @@ public:
+     void updateMode(bool arranged, bool trash);
+     // A Preferences::ViewMethod was clicked.
+     std::function<void(int method)> onChosen;
++    // A right click on one of the buttons.
++    std::function<void(ui::PointF windowPosition)> onContextMenu;
+     ui::SizeF sizeHint() const override;
+     ui::RectF visualRect() const override;
+ 
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 4e44122..006ff9a 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -32,7 +32,8 @@ gtest_discover_tests(permissions-tests)
+ add_executable(filemanager-tests testmain.cpp chooser_test.cpp foldermodel_test.cpp places_test.cpp preview_test.cpp
+     launcher_test.cpp positioner_test.cpp shortcut_test.cpp header_test.cpp gridcolumns_test.cpp columnview_test.cpp
+     previewclient_test.cpp drop_test.cpp dsstore_test.cpp diskimagewindow_test.cpp properties_test.cpp
+-    openwith_test.cpp quicklook_test.cpp mainmenu_test.cpp network_test.cpp ${PROJECT_SOURCE_DIR}/src/app/chooserservice.cpp)
++    openwith_test.cpp quicklook_test.cpp mainmenu_test.cpp network_test.cpp toolbar_test.cpp
++    ${PROJECT_SOURCE_DIR}/src/app/chooserservice.cpp)
+ pkg_check_modules(FilemanagerTestSystemd REQUIRED IMPORTED_TARGET libsystemd)
+ target_link_libraries(filemanager-tests PRIVATE fm-ui GTest::gtest PkgConfig::FilemanagerTestSystemd PkgConfig::LibArchive)
+ target_compile_definitions(filemanager-tests PRIVATE
+diff --git a/tests/capture.cpp b/tests/capture.cpp
+index ceb99e2..6f80b6a 100644
+--- a/tests/capture.cpp
++++ b/tests/capture.cpp
+@@ -2,7 +2,7 @@
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
+ // Renders a browser window headless with its layout:
+-//   filemanager-capture OUT.png FOLDER [WIDTH HEIGHT SCALE [dark] [list|columns] [select=NAME...]]
++//   filemanager-capture OUT.png FOLDER [WIDTH HEIGHT SCALE [dark] [list|columns] [customize] [toolbar=ITEM,...] [select=NAME...]]
+ #include "model/foldermodel.h"
+ #include "desktop/desktopview.h"
+ #include "views/folderwindow.h"
+@@ -20,6 +20,7 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <fstream>
++#include <sstream>
+ #include <string>
+ 
+ using namespace cutefish;
+@@ -103,6 +104,7 @@ int main(int argc, char** argv)
+     bool dark = false;
+     int method = fm::Preferences::Grid;
+     bool lateWorkArea = false;
++    bool customize = false;
+     std::vector<std::string> select;
+     for (int i = 6; i < argc; ++i) {
+         const std::string argument = argv[i];
+@@ -112,7 +114,16 @@ int main(int argc, char** argv)
+             method = fm::Preferences::List;
+         else if (argument == "columns")
+             method = fm::Preferences::Columns;
+-        else if (argument == "late-work-area")
++        else if (argument == "customize")
++            customize = true;
++        else if (argument.starts_with("toolbar=")) {
++            std::vector<std::string> items;
++            std::istringstream names(argument.substr(8));
++            for (std::string item; std::getline(names, item, ',');)
++                items.push_back(item);
++            fm::Preferences::instance().setReadOnly(true);
++            fm::Preferences::instance().setToolbarItems(items);
++        } else if (argument == "late-work-area")
+             lateWorkArea = true;
+         else if (argument.starts_with("select="))
+             select.push_back(argument.substr(7));
+@@ -130,6 +141,8 @@ int main(int argc, char** argv)
+     window.window().setScale(scale);
+     window.window().resize({width, height});
+     window.show();
++    if (customize)
++        window.customizeToolbar();
+ 
+     base::Timer poll;
+     int ticks = 0;
+diff --git a/tests/toolbar_test.cpp b/tests/toolbar_test.cpp
+new file mode 100644
+index 0000000..5fa52fd
+--- /dev/null
++++ b/tests/toolbar_test.cpp
+@@ -0,0 +1,302 @@
++// SPDX-FileCopyrightText: 2026 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "testutil.h"
++
++#include "core/preferences.h"
++#include "core/standardfolders.h"
++#include "model/foldermodel.h"
++#include "model/pathbarmodel.h"
++#include "views/folderpage.h"
++#include "views/folderwindow.h"
++#include "views/toolbar.h"
++
++#include "base/url.h"
++#include "ui/application.h"
++#include "ui/header_button.h"
++#include "ui/keys.h"
++#include "ui/menu.h"
++#include "ui/test_input.h"
++#include "ui/window.h"
++
++#include <gtest/gtest.h>
++
++#include <algorithm>
++#include <filesystem>
++#include <fstream>
++#include <memory>
++
++using namespace cutefish;
++using fm::toolbar::Items;
++using fmtest::runUntil;
++
++extern ui::Application* s_app;
++
++namespace {
++
++class WindowHost : public fm::FileManagerHost
++{
++public:
++    fm::FolderWindow* openFolderWindow(const fm::FolderPage::Start&, ui::Window*) override { return nullptr; }
++    void openFolders(const std::vector<std::string>&) override {}
++    void showProperties(const fm::FileItemList&, ui::Window*) override {}
++    void showOpenWith(const std::string&, ui::Window*) override {}
++    void confirmDelete(const std::vector<std::string>&, ui::Window*) override {}
++    void confirmEmptyTrash(ui::Window*) override {}
++    void confirmLaunch(const std::string&, ui::Window*) override {}
++    void windowClosed(fm::FolderWindow*) override {}
++};
++
++ui::View* findView(ui::View* view, const std::string& name)
++{
++    if (view->name() == name)
++        return view;
++    for (const auto& child : view->children()) {
++        if (ui::View* found = findView(child.get(), name))
++            return found;
++    }
++    return nullptr;
++}
++
++class ToolbarTest : public testing::Test
++{
++protected:
++    void SetUp() override
++    {
++        ASSERT_TRUE(directory.isValid());
++        fm::Preferences::instance().setToolbarItems({});
++        fm::Preferences::instance().setViewMethod(fm::Preferences::Grid);
++        open(900);
++    }
++    void TearDown() override
++    {
++        folderWindow.reset();
++        fm::Preferences::instance().setToolbarItems({});
++    }
++
++    void open(double width)
++    {
++        fm::FolderPage::Start start;
++        start.url = base::url::fromLocalFile(directory.path());
++        folderWindow = std::make_unique<fm::FolderWindow>(&host, start, ui::SizeF {width, 640});
++        folderWindow->show();
++        ASSERT_TRUE(runUntil(s_app->loop(), [&] {
++            return folderWindow->currentPage()->model().status() == fm::FolderModel::Status::Ready;
++        }));
++        window().grab();
++    }
++
++    ui::Window& window() { return folderWindow->window(); }
++    ui::View* find(const std::string& name) { return findView(window().contentView(), name); }
++    ui::HeaderButton* button(const std::string& name) { return dynamic_cast<ui::HeaderButton*>(find(name)); }
++    static ui::PointF middle(ui::View* view)
++    {
++        return view->mapToWindow({view->geometry().width / 2, view->geometry().height / 2});
++    }
++    // A button in a group hidden because the toolbar does not have it.
++    bool shown(const std::string& name)
++    {
++        for (ui::View* view = find(name); view; view = view->parent()) {
++            if (!view->isVisible())
++                return false;
++        }
++        return find(name) != nullptr;
++    }
++    void drag(ui::PointF from, ui::PointF to)
++    {
++        ui::TestInput::movePointer(window(), from);
++        ui::TestInput::press(window(), from);
++        ui::TestInput::movePointer(window(), {(from.x + to.x) / 2, (from.y + to.y) / 2});
++        window().grab();
++        ui::TestInput::movePointer(window(), to);
++        window().grab();
++        ui::TestInput::release(window(), to);
++        window().grab();
++    }
++    Items stored() { return fm::Preferences::instance().toolbarItems(); }
++
++    fmtest::TemporaryDir directory;
++    WindowHost host;
++    std::unique_ptr<fm::FolderWindow> folderWindow;
++};
++
++} // namespace
++
++TEST(ToolbarItemsTest, UnknownAndRepeatedItemsGo)
++{
++    namespace toolbar = fm::toolbar;
++    EXPECT_EQ(toolbar::normalized({}), toolbar::defaultItems());
++    EXPECT_EQ(toolbar::normalized({"navigation", "burn", "search", "search"}),
++              (Items {"navigation", "location", "search"}));
++    EXPECT_EQ(toolbar::normalized({"space", "location", "space"}), (Items {"space", "location", "space"}));
++    for (const std::string& item : toolbar::paletteItems())
++        EXPECT_FALSE(toolbar::label(item).empty()) << item;
++}
++
++TEST(ToolbarItemsTest, ItemsMoveAndStayUnique)
++{
++    namespace toolbar = fm::toolbar;
++    const Items items {"navigation", "location", "view", "search"};
++    EXPECT_EQ(toolbar::withItem(items, 3, "search", 0), (Items {"search", "navigation", "location", "view"}));
++    // From the sheet, though it is there already.
++    EXPECT_EQ(toolbar::withItem(items, -1, "view", 3), (Items {"navigation", "location", "search", "view"}));
++    EXPECT_EQ(toolbar::withItem(items, -1, "space", 1), (Items {"navigation", "space", "location", "view", "search"}));
++    EXPECT_EQ(toolbar::withoutItem(items, 2), (Items {"navigation", "location", "search"}));
++    EXPECT_EQ(toolbar::withoutItem(items, 1), items);
++}
++
++TEST(ToolbarItemsTest, PreferencesKeepThem)
++{
++    fmtest::TemporaryDir directory;
++    const std::string file = directory.filePath("filemanager.conf");
++    {
++        fm::Preferences preferences(file);
++        EXPECT_TRUE(preferences.toolbarItems().empty());
++        preferences.setToolbarItems({"location", "space", "path"});
++    }
++    EXPECT_EQ(fm::Preferences(file).toolbarItems(), (Items {"location", "space", "path"}));
++}
++
++TEST_F(ToolbarTest, PathButtonListsTheFoldersAbove)
++{
++    std::filesystem::create_directories(directory.filePath("one/two"));
++    fm::FolderPage* page = folderWindow->currentPage();
++    page->openUrl(directory.filePath("one/two"));
++    ASSERT_TRUE(runUntil(s_app->loop(), [&] { return page->currentUrl() == directory.filePath("one/two"); }));
++    window().grab();
++    ASSERT_TRUE(shown("pathButton"));
++    ui::TestInput::click(window(), middle(find("pathButton")));
++    EXPECT_TRUE(button("pathButton")->isChecked());
++
++    const std::vector<fm::Crumb> folders = fm::enclosingFolders(directory.filePath("one/two"));
++    ASSERT_GE(folders.size(), 3u);
++    EXPECT_EQ(folders[0].path, directory.filePath("one/two"));
++    EXPECT_EQ(folders[1].path, directory.filePath("one"));
++    EXPECT_EQ(folders[2].path, directory.path());
++    EXPECT_EQ(folders.back().path, "/");
++    // Above the home folder too, where the path bar stops.
++    EXPECT_EQ(fm::enclosingFolders(fm::homePath()).front().path, fm::homePath());
++    EXPECT_EQ(fm::enclosingFolders(fm::homePath()).back().path, "/");
++}
++
++TEST_F(ToolbarTest, ButtonsFollowTheSelection)
++{
++    std::ofstream(directory.filePath("file.txt")) << "x";
++    fm::Preferences::instance().setToolbarItems({"location", "trash", "quickLook", "newFolder", "connect", "eject"});
++    window().grab();
++    fm::FolderModel& model = folderWindow->currentPage()->model();
++    ASSERT_TRUE(runUntil(s_app->loop(), [&] { return model.count() == 1; }));
++    EXPECT_TRUE(shown("trashButton"));
++    EXPECT_FALSE(shown("pathButton"));
++    EXPECT_FALSE(shown("searchButton"));
++    EXPECT_FALSE(button("trashButton")->isEnabled());
++    EXPECT_FALSE(button("quickLookButton")->isEnabled());
++    EXPECT_FALSE(button("ejectButton")->isEnabled());
++    EXPECT_TRUE(button("newFolderButton")->isEnabled());
++    model.setSelected(0);
++    EXPECT_TRUE(button("trashButton")->isEnabled());
++    EXPECT_TRUE(button("quickLookButton")->isEnabled());
++}
++
++TEST_F(ToolbarTest, ItemsAreDraggedInMovedAndOut)
++{
++    folderWindow->customizeToolbar();
++    window().grab();
++    ASSERT_TRUE(find("toolbarCustomizer"));
++
++    // From the sheet to the end.
++    const double end = window().size().width - 4;
++    drag(middle(find("sample-newFolder")), {end, 20});
++    EXPECT_EQ(stored(), (Items {"navigation", "path", "location", "view", "search", "newFolder"}));
++    EXPECT_TRUE(shown("newFolderButton"));
++    EXPECT_FALSE(find("toolbarGhost") && find("toolbarGhost")->isVisible());
++
++    // Within the toolbar, before back and forward.
++    drag(middle(find("newFolderButton")), {middle(find("backButton")).x - 10, 20});
++    EXPECT_EQ(stored(), (Items {"newFolder", "navigation", "path", "location", "view", "search"}));
++
++    // Out of it.
++    drag(middle(find("newFolderButton")), {400, 600});
++    EXPECT_EQ(stored(), (Items {"navigation", "path", "location", "view", "search"}));
++    // The path bar stays.
++    drag(middle(find("pathBar")), {400, 600});
++    EXPECT_EQ(stored(), (Items {"navigation", "path", "location", "view", "search"}));
++
++    // Two gaps, one after the other.
++    drag(middle(find("sample-space")), {end, 20});
++    drag(middle(find("sample-space")), {end, 20});
++    const Items gaps = stored();
++    EXPECT_EQ(std::count(gaps.begin(), gaps.end(), "space"), 2);
++
++    // The default set puts all of it back.
++    drag(middle(find("default-view")), {500, 20});
++    EXPECT_EQ(stored(), fm::toolbar::defaultItems());
++}
++
++TEST_F(ToolbarTest, LetGoOutsideTheToolbarNothingChanges)
++{
++    folderWindow->customizeToolbar();
++    window().grab();
++    drag(middle(find("sample-trash")), {400, 600});
++    EXPECT_TRUE(stored().empty());
++    EXPECT_FALSE(shown("trashButton"));
++}
++
++TEST_F(ToolbarTest, EscapeCancelsTheDragThenClosesTheSheet)
++{
++    ui::TestInput::setKeyboardFocus(window(), true);
++    folderWindow->customizeToolbar();
++    window().grab();
++    const ui::PointF from = middle(find("sample-trash"));
++    ui::TestInput::movePointer(window(), from);
++    ui::TestInput::press(window(), from);
++    ui::TestInput::movePointer(window(), {600, 20});
++    window().grab();
++    EXPECT_TRUE(shown("trashButton"));
++    ui::TestInput::typeKey(window(), ui::key::Escape);
++    window().grab();
++    EXPECT_FALSE(shown("trashButton"));
++    ui::TestInput::release(window(), {600, 20});
++    EXPECT_TRUE(stored().empty());
++    ASSERT_TRUE(find("toolbarCustomizer"));
++    ui::TestInput::typeKey(window(), ui::key::Escape);
++    EXPECT_FALSE(find("toolbarCustomizer"));
++}
++
++TEST_F(ToolbarTest, DoneClosesTheSheet)
++{
++    folderWindow->customizeToolbar();
++    window().grab();
++    ui::TestInput::click(window(), middle(find("toolbarDone")));
++    EXPECT_FALSE(find("toolbarCustomizer"));
++    window().grab();
++    EXPECT_TRUE(shown("pathButton"));
++}
++
++// At the narrowest the sheet and its button are all there, and what the
++// toolbar has no room for goes to a menu at its end.
++TEST_F(ToolbarTest, NarrowWindowsOverflow)
++{
++    fm::Preferences::instance().setToolbarItems(
++            {"navigation", "location", "path", "view", "sort", "action", "newFolder", "trash", "info", "search"});
++    window().grab();
++    EXPECT_FALSE(shown("overflowButton"));
++    folderWindow.reset();
++    open(600);
++    EXPECT_TRUE(shown("overflowButton"));
++    EXPECT_TRUE(shown("searchButton"));
++    EXPECT_TRUE(shown("backButton"));
++    EXPECT_FALSE(shown("infoButton"));
++    EXPECT_GE(find("pathBar")->geometry().width, 120);
++    const auto right = [&](const char* name) { return middle(find(name)).x + 13; };
++    EXPECT_LT(right("searchButton"), right("overflowButton"));
++    EXPECT_LE(right("overflowButton"), window().size().width);
++
++    window().resize({600, 500});
++    folderWindow->customizeToolbar();
++    window().grab();
++    auto* customizer = dynamic_cast<fm::ToolbarCustomizer*>(find("toolbarCustomizer"));
++    ASSERT_TRUE(customizer);
++    EXPECT_LE(customizer->sheet().y + customizer->sheet().height, 500);
++    EXPECT_GE(customizer->sheet().x, 0);
++}
