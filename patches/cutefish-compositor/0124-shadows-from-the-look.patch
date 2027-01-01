@@ -2,7 +2,9 @@ Shadows of the notifications, the volume and the modules come from the look
 
 In the dark appearance the cards of the notification centre had a shadow more
 than twice as strong as in the light one, and the cards of a stack added theirs
-up. It is as soft in both now, and a look can set how strong it is.
+up, with black shades on top, to a bar darker than the card in front. The shadow
+is as soft in both now, the shades are gone from the dark stack, and a look can
+set how strong the shadow is.
 
 The volume hanging from the menu bar and the separate modules of the Control
 Center cast none. That stays, unless the look asks for one: "shadow" of "osd"
@@ -185,19 +187,28 @@ index 9d97d2f..ad7c746 100644
  ui::Color plateColor(const ui::View *view, bool pressed = false);
  // A separate module's ink, the flat fill of its discs and the chevron it
 diff --git a/src/shell/notification/notification_centre_items.cpp b/src/shell/notification/notification_centre_items.cpp
-index 6cf94d6..5541a4a 100644
+index 6cf94d6..ef9b720 100644
 --- a/src/shell/notification/notification_centre_items.cpp
 +++ b/src/shell/notification/notification_centre_items.cpp
-@@ -82,7 +82,8 @@ protected:
+@@ -82,10 +82,14 @@ protected:
              painter.save();
              painter.multiplyOpacity(opacity);
              painter.clip(stripClip);
 -            paintFloatingGlassChrome(painter, peekRect, peekRadius, ui::themeCorners(), 0.75);
+-            painter.fillRoundedRect(peekRect, peekRadius,
+-                                    dark ? rgba(0, 0, 0, 0.14 * level) : rgba(0, 0, 0, 0.035 * level),
+-                                    ui::themeCorners());
 +            // Faint: the shadows of the whole stack add up below it.
 +            paintFloatingGlassChrome(painter, peekRect, peekRadius, ui::themeCorners(), 0.75, 0.3);
-             painter.fillRoundedRect(peekRect, peekRadius,
-                                     dark ? rgba(0, 0, 0, 0.14 * level) : rgba(0, 0, 0, 0.035 * level),
-                                     ui::themeCorners());
++            // Dark glass is dark enough: the cards lie on top of each other, so
++            // shades of them would add up to a bar darker than the lead card.
++            if (!dark) {
++                painter.fillRoundedRect(peekRect, peekRadius, rgba(0, 0, 0, 0.035 * level),
++                                        ui::themeCorners());
++            }
+             painter.restore();
+         }
+ 
 diff --git a/src/shell/notification/notification_controls.cpp b/src/shell/notification/notification_controls.cpp
 index 61f75e8..92b9ab2 100644
 --- a/src/shell/notification/notification_controls.cpp
