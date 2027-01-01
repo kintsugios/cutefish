@@ -1,0 +1,1280 @@
+Time Travel: the page of the backups
+
+Under General, once the package kintsugios-time-travel is installed: choose a share of the
+network or a disk, its recovery key, back up now, the options. Backups that are on the target
+already can be continued with their recovery key. The package does all the work, as root.
+
+diff --git a/po/de.po b/po/de.po
+index 387cc1f..98e4904 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -3855,3 +3855,147 @@ msgstr "Das System und seine Programme werden wieder so, wie sie am {date} waren
+ #: src/pages/softwareupdate/snapshots.cpp
+ msgid "Go Back and Restart"
+ msgstr "Zurückgehen und neu starten"
++
++msgid "Time Travel"
++msgstr "Time Travel"
++
++msgid "backup, Time Machine, snapshots, restore, NAS, external disk, recovery key"
++msgstr "backup, datensicherung, Time Machine, schnappschüsse, wiederherstellen, NAS, externe festplatte, wiederherstellungsschlüssel"
++
++msgid "The backup disk cannot be reached."
++msgstr "Das Backup-Volume ist nicht erreichbar."
++
++msgid "The user name or password is not correct."
++msgstr "Benutzername oder Passwort ist falsch."
++
++msgid "There is not enough space on the backup disk."
++msgstr "Auf dem Backup-Volume ist nicht genug Platz."
++
++msgid "The backup is no longer on the backup disk."
++msgstr "Das Backup ist nicht mehr auf dem Backup-Volume."
++
++msgid "The recovery key does not belong to this backup."
++msgstr "Der Wiederherstellungsschlüssel gehört nicht zu diesem Backup."
++
++msgid "The backup disk cannot be written to."
++msgstr "Auf das Backup-Volume kann nicht geschrieben werden."
++
++msgid "A backup is running. Try again when it is finished."
++msgstr "Gerade läuft ein Backup. Versuchen Sie es noch einmal, wenn es fertig ist."
++
++msgid "Something went wrong. Try again later."
++msgstr "Das hat nicht geklappt. Versuchen Sie es später noch einmal."
++
++msgid "Add Backup Disk"
++msgstr "Backup-Volume hinzufügen"
++
++msgid "Add Backup Disk…"
++msgstr "Backup-Volume hinzufügen …"
++
++msgid "Nothing found. Connect a disk, or turn on Time Machine for a shared folder of your NAS."
++msgstr "Nichts gefunden. Schließen Sie eine Festplatte an oder schalten Sie auf Ihrem NAS Time Machine für einen freigegebenen Ordner ein."
++
++msgid "Other server…"
++msgstr "Anderer Server …"
++
++msgid "Connect to a Server"
++msgstr "Mit einem Server verbinden"
++
++msgid "Connect to “{name}”"
++msgstr "Mit „{name}“ verbinden"
++
++msgid "Shared folder"
++msgstr "Freigegebener Ordner"
++
++msgid "Backup"
++msgstr "Backup"
++
++msgid "There are already backups here. To continue one, for example after a new installation, you need its recovery key. A new backup leaves the others as they are."
++msgstr "Hier liegen schon Backups. Um eines fortzusetzen, zum Beispiel nach einer Neuinstallation, brauchen Sie dessen Wiederherstellungsschlüssel. Ein neues Backup lässt die anderen unverändert."
++
++msgid "Start a new backup"
++msgstr "Neues Backup beginnen"
++
++msgid "The backups are encrypted. Write this key down and keep it in a safe place, not on this computer: if the computer is lost or broken, it is the only way to your backups. It is shown only now."
++msgstr "Die Backups sind verschlüsselt. Schreiben Sie diesen Schlüssel auf und bewahren Sie ihn an einem sicheren Ort auf, nicht auf diesem Computer: Geht der Computer verloren oder kaputt, kommen Sie nur damit an Ihre Backups. Er wird nur jetzt angezeigt."
++
++msgid "Time Travel keeps your files as they were: hourly for the last 24 hours on this computer, and with a backup disk also daily for the last month and weekly for all the time before. The oldest backups are deleted when the disk is full."
++msgstr "Time Travel bewahrt frühere Stände Ihrer Dateien auf: stündlich für die letzten 24 Stunden auf diesem Computer, mit einem Backup-Volume außerdem täglich für den letzten Monat und wöchentlich für die Zeit davor. Ist das Volume voll, werden die ältesten Backups gelöscht."
++
++msgid "Backup disk"
++msgstr "Backup-Volume"
++
++msgid "Back Up Now"
++msgstr "Backup jetzt erstellen"
++
++msgid "Oldest backup"
++msgstr "Ältestes Backup"
++
++msgid "Space used"
++msgstr "Belegter Platz"
++
++msgid "Snapshots on this computer"
++msgstr "Schnappschüsse auf diesem Computer"
++
++msgid "Options"
++msgstr "Optionen"
++
++msgid "Back up automatically"
++msgstr "Automatisch sichern"
++
++msgid "Back up on battery power"
++msgstr "Auch im Batteriebetrieb sichern"
++
++msgid "Use at most"
++msgstr "Höchstens belegen"
++
++msgid "No limit"
++msgstr "Kein Limit"
++
++msgid "Remove…"
++msgstr "Entfernen …"
++
++msgid "No backup disk"
++msgstr "Kein Backup-Volume"
++
++msgid "Disk"
++msgstr "Festplatte"
++
++msgid "Your files are only on this computer."
++msgstr "Ihre Dateien liegen nur auf diesem Computer."
++
++msgid "Removing old backups…"
++msgstr "Alte Backups werden entfernt …"
++
++msgid "Backing up: {percent} %"
++msgstr "Backup läuft: {percent} %"
++
++msgid "Last backup: {date}"
++msgstr "Letztes Backup: {date}"
++
++msgid "No backup yet"
++msgstr "Noch kein Backup"
++
++msgid "Create a new recovery key?"
++msgstr "Neuen Wiederherstellungsschlüssel erstellen?"
++
++msgid "The recovery key you have now no longer works after that."
++msgstr "Ihr bisheriger Wiederherstellungsschlüssel gilt danach nicht mehr."
++
++msgid "Create New Key"
++msgstr "Neu erstellen"
++
++msgid "Remove the backup disk?"
++msgstr "Backup-Volume entfernen?"
++
++msgid "Time Travel stops backing up to it. The backups there are not deleted. To continue them later, you need the recovery key."
++msgstr "Time Travel sichert dann nicht mehr darauf. Die Backups dort werden nicht gelöscht. Um sie später fortzusetzen, brauchen Sie den Wiederherstellungsschlüssel."
++
++msgid "Server"
++msgstr "Server"
++
++msgid "Connect"
++msgstr "Verbinden"
++
++msgid "Key"
++msgstr "Schlüssel"
+diff --git a/src/images/sidebar/dark/timetravel.svg b/src/images/sidebar/dark/timetravel.svg
+new file mode 100644
+index 0000000..eb64327
+--- /dev/null
++++ b/src/images/sidebar/dark/timetravel.svg
+@@ -0,0 +1,3 @@
++<svg width="16" height="16" version="1.1" viewBox="0 0 28 28" xmlns="http://www.w3.org/2000/svg">
++ <path d="M14 3a11 11 0 1 1-10.4 7.4l2.1.7A8.8 8.8 0 1 0 8.6 7l2.4 2.4H3.6V2L7 5.4A11 11 0 0 1 14 3ZM13 8h2v5.6l3.8 3.8-1.4 1.4L13 14.4Z" fill="#fff" fill-rule="evenodd"/>
++</svg>
+diff --git a/src/pages/general/generalpage.cpp b/src/pages/general/generalpage.cpp
+index de23b63..c09fe46 100644
+--- a/src/pages/general/generalpage.cpp
++++ b/src/pages/general/generalpage.cpp
+@@ -35,7 +35,7 @@ public:
+             {"about", "softwareupdate"},
+             {"datetime", "language"},
+             {"defaultapps"},
+-            {"startup"},
++            {"timetravel", "startup"},
+         };
+         for (const std::vector<std::string>& group : groups) {
+             Card* card = content()->addChild<Card>(Card::Style::List);
+diff --git a/src/pages/timetravel/dialogs.cpp b/src/pages/timetravel/dialogs.cpp
+new file mode 100644
+index 0000000..d463e5a
+--- /dev/null
++++ b/src/pages/timetravel/dialogs.cpp
+@@ -0,0 +1,258 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "pages/timetravel/dialogs.h"
++
++#include <utility>
++
++#include "base/i18n.h"
++#include "base/locale.h"
++#include "ui/cell_layout.h"
++#include "ui/color_provider.h"
++#include "ui/dialog_window.h"
++#include "ui/label.h"
++#include "ui/layout.h"
++#include "ui/text_field.h"
++#include "widgets/card.h"
++#include "widgets/listrow.h"
++#include "widgets/rowcombobox.h"
++#include "widgets/sections.h"
++#include "window/settingswindow.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using cutefish::i18n::format;
++using cutefish::i18n::tr;
++
++namespace settings::timetravel {
++
++static constexpr double kWidth = 440;
++static constexpr double kFieldWidth = 220;
++
++static TextField* addField(Card* card, const std::string& label, const std::string& name)
++{
++    TextField* field = card->addChild<TextFieldRow>(label, kFieldWidth)->field();
++    field->setName(name);
++    field->setPlaceholder(tr("Required"));
++    return field;
++}
++
++PickDialog::PickDialog(SettingsWindow& parent)
++    : FormDialog(parent, tr("Add Backup Disk"), kWidth)
++{
++    m_card = content()->addChild<Card>(Card::Style::List);
++    m_searching = m_card->addChild<ListRow>(tr("Searching…"));
++    m_searching->setInteractive(false);
++    m_none = content()->addChild<Footnote>(
++            tr("Nothing found. Connect a disk, or turn on Time Machine for a shared folder of your NAS."));
++    m_none->setName("pick:none");
++    m_none->setVisible(false);
++    DialogButton* cancel = addButtonRow()->addChild<DialogButton>(tr("Cancel"));
++    cancel->onClicked = [this] { requestClose(); };
++    m_tool.run({"find"}, [this](const Tool::Answer& answer) { showFound(answer.value); });
++}
++
++void PickDialog::showFound(const base::json::Value& found)
++{
++    m_searching->setVisible(false);
++    for (const base::json::Value& share : found["network"].toArray())
++        addTarget({.name = share["name"].toString(), .host = share["host"].toString(),
++                   .address = share["address"].toString(), .share = share["share"].toString()},
++                  share["share"].toString(), share["host"].toString() + "/" + share["share"].toString());
++    for (const base::json::Value& disk : found["disks"].toArray())
++        addTarget({.name = disk["name"].toString(), .uuid = disk["uuid"].toString()},
++                  base::Locale::system().toString(disk["size"].toDouble() / 1e9, 0) + " GB", disk["uuid"].toString());
++    m_none->setVisible(found["network"].size() + found["disks"].size() == 0);
++    addTarget({}, {}, "other");
++}
++
++void PickDialog::addTarget(const Target& target, const std::string& detail, const std::string& name)
++{
++    auto* row = m_card->addChild<NavigationItem>(target.name.empty() ? std::string(tr("Other server…")) : target.name);
++    row->setValue(detail);
++    row->setName("pick:" + name);
++    row->onClicked = [this, target] {
++        const auto picked = onPicked;
++        close();
++        picked(target);
++    };
++}
++
++ConnectDialog::ConnectDialog(SettingsWindow& parent, Target target)
++    // TRANSLATORS: {name} is a NAS or a disk.
++    : FormDialog(parent, target.name.empty() ? std::string(tr("Connect to a Server"))
++                                             : format(tr("Connect to “{name}”"), {{"name", target.name}}), kWidth)
++    , m_target(std::move(target))
++{
++    m_form = content()->addChild<Card>(Card::Style::List);
++    m_form->setVisible(isNetwork());
++    if (isNetwork()) {
++        if (m_target.host.empty()) {
++            m_host = addField(m_form, tr("Server"), "connect:host");
++            m_share = addField(m_form, tr("Shared folder"), "connect:share");
++        }
++        m_user = addField(m_form, tr("User name"), "connect:user");
++        m_password = addField(m_form, tr("Password"), "connect:password");
++        m_password->setEchoMode(TextField::EchoMode::Password);
++    }
++    m_existing = content()->addChild<Card>(Card::Style::List);
++    ListRow* choice = m_existing->addChild<ListRow>(tr("Backup"));
++    choice->setInteractive(false);
++    m_choice = choice->addContent<RowComboBox>();
++    m_choice->setName("connect:choice");
++    m_choice->onActivated = [this](int) { update(); };
++    auto* keyRow = m_existing->addChild<TextFieldRow>(tr("Key"), kFieldWidth + 80);
++    m_keyRow = keyRow;
++    m_key = keyRow->field();
++    m_key->setName("connect:key");
++    m_key->setPlaceholder(tr("Required"));
++    m_existing->setVisible(false);
++    m_existingNote = content()->addChild<Footnote>(
++            tr("There are already backups here. To continue one, for example after a new installation, you need its "
++               "recovery key. A new backup leaves the others as they are."));
++    m_existingNote->setVisible(false);
++    m_error = content()->addChild<Footnote>();
++    m_error->setName("connect:error");
++    m_error->setColor(accent::red);
++    m_error->setVisible(false);
++
++    RowLayout* buttons = addButtonRow();
++    m_cancel = buttons->addChild<DialogButton>(tr("Cancel"));
++    m_cancel->setName("connect:cancel");
++    m_cancel->onClicked = [this] { requestClose(); };
++    m_next = buttons->addChild<DialogButton>(tr("Connect"), true);
++    m_next->setName("connect:next");
++    m_next->onClicked = [this] { next(); };
++    for (TextField* field : {m_host, m_share, m_user, m_password, m_key})
++        if (field)
++            field->onTextChanged = [this] { update(); };
++    for (TextField* field : {m_password, m_key})
++        if (field)
++            field->onAccepted = [this] {
++                if (m_next->isEnabled())
++                    next();
++            };
++    canClose = [this] { return !m_tool.isRunning(); };
++    onShown = [this] {
++        if (m_user)
++            (m_host ? m_host : m_user)->setFocus();
++    };
++    update();
++}
++
++std::vector<std::string> ConnectDialog::arguments() const
++{
++    if (!isNetwork())
++        return {"set-target", "--disk=" + m_target.uuid, "--name=" + m_target.name};
++    std::vector<std::string> arguments = {"set-target", "--smb", m_host ? m_host->text() : m_target.host,
++                                          m_share ? m_share->text() : m_target.share, m_user->text()};
++    if (!m_target.address.empty())
++        arguments.push_back("--address=" + m_target.address);
++    return arguments;
++}
++
++// Over standard input: the command line can be read by everyone
++std::string ConnectDialog::secret() const
++{
++    base::json::Value secret = base::json::Value::object();
++    secret.insert("password", m_password ? m_password->text() : std::string());
++    secret.insert("recovery_key", m_choice->currentIndex() > 0 ? m_key->text() : std::string());
++    return secret.serialize();
++}
++
++void ConnectDialog::next()
++{
++    m_error->setVisible(false);
++    if (m_looked)
++        connect();
++    else
++        lookForBackups();
++    update();
++}
++
++void ConnectDialog::lookForBackups()
++{
++    std::vector<std::string> command = arguments();
++    command.push_back("--folders");
++    m_tool.run(command, [this](const Tool::Answer& answer) {
++        if (!answer.done) {
++            showError(answer.error);
++            return;
++        }
++        m_looked = true;
++        std::vector<std::string> items = {tr("Start a new backup")};
++        for (const base::json::Value& folder : answer.value["folders"].toArray()) {
++            m_folders.push_back(folder["folder"].toString());
++            items.push_back(m_folders.back());
++        }
++        if (m_folders.empty()) {
++            connect();
++            update();
++            return;
++        }
++        m_choice->setItems(items);
++        m_choice->setCurrentIndex(0);
++        m_existing->setVisible(true);
++        m_existingNote->setVisible(true);
++        update();
++    }, secret());
++}
++
++void ConnectDialog::connect()
++{
++    std::vector<std::string> command = arguments();
++    if (m_choice->currentIndex() > 0)
++        command.push_back("--adopt=" + m_folders[size_t(m_choice->currentIndex() - 1)]);
++    m_tool.run(command, [this](const Tool::Answer& answer) {
++        if (!answer.done) {
++            showError(answer.error);
++            return;
++        }
++        const auto connected = onConnected;
++        const std::string key = answer.value["recovery_key"].toString();
++        close();
++        connected(key);
++    }, secret());
++}
++
++void ConnectDialog::update()
++{
++    const bool waiting = m_tool.isRunning();
++    const auto filled = [](const TextField* field) { return !field || !field->text().empty(); };
++    const bool continues = m_choice->currentIndex() > 0;
++    m_keyRow->setVisible(continues);
++    m_form->setEnabled(!waiting && !m_looked);
++    m_existing->setEnabled(!waiting);
++    m_cancel->setEnabled(!waiting);
++    m_next->setText(waiting ? tr("One moment…") : m_looked ? tr("Continue") : tr("Connect"));
++    m_next->setEnabled(!waiting && filled(m_host) && filled(m_share) && filled(m_user) && filled(m_password)
++                       && (!continues || filled(m_key)));
++}
++
++void ConnectDialog::showError(const std::string& code)
++{
++    // Dismissed: no code
++    m_error->setVisible(!code.empty());
++    if (!code.empty())
++        m_error->setText(errorText(code));
++    update();
++}
++
++KeyDialog::KeyDialog(SettingsWindow& parent, const std::string& key)
++    : FormDialog(parent, tr("Your Recovery Key"), kWidth)
++{
++    Card* card = content()->addChild<Card>();
++    card->setLayoutHints({.fillWidth = true});
++    Label* label = card->addChild<Label>(key);
++    label->setName("timetravel:key");
++    label->setFontSize(15);
++    label->setTextAlignment(Label::TextAlignment::Center);
++    label->setLayoutHints({.fillWidth = true});
++    content()->addChild<Footnote>(
++            tr("The backups are encrypted. Write this key down and keep it in a safe place, not on this computer: if "
++               "the computer is lost or broken, it is the only way to your backups. It is shown only now."));
++    DialogButton* done = addButtonRow()->addChild<DialogButton>(tr("Done"), true);
++    done->setName("timetravel:key-done");
++    done->onClicked = [this] { requestClose(); };
++}
++
++} // namespace settings::timetravel
+diff --git a/src/pages/timetravel/dialogs.h b/src/pages/timetravel/dialogs.h
+new file mode 100644
+index 0000000..4949717
+--- /dev/null
++++ b/src/pages/timetravel/dialogs.h
+@@ -0,0 +1,99 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <functional>
++#include <string>
++#include <vector>
++
++#include "pages/timetravel/tool.h"
++#include "widgets/formdialog.h"
++
++namespace cutefish::ui {
++class DialogButton;
++class RowComboBox;
++class TextField;
++}
++
++namespace settings {
++class Card;
++class Footnote;
++class ListRow;
++}
++
++namespace settings::timetravel {
++
++struct Target
++{
++    std::string name;
++    // A disk; otherwise a share
++    std::string uuid;
++    std::string host;
++    std::string address;
++    std::string share;
++};
++
++// The shares in the network that offer themselves for backups, and the disks.
++class PickDialog : public FormDialog
++{
++public:
++    explicit PickDialog(SettingsWindow& parent);
++
++    std::function<void(const Target&)> onPicked;
++
++private:
++    void showFound(const cutefish::base::json::Value& found);
++    void addTarget(const Target& target, const std::string& detail, const std::string& name);
++
++    Tool m_tool;
++    Card* m_card;
++    ListRow* m_searching;
++    Footnote* m_none;
++};
++
++// Logs in, asks what to do with the backups that are there, and connects.
++class ConnectDialog : public FormDialog
++{
++public:
++    ConnectDialog(SettingsWindow& parent, Target target);
++
++    // With the recovery key of a new backup; empty for a continued one.
++    std::function<void(const std::string& recoveryKey)> onConnected;
++
++private:
++    bool isNetwork() const { return m_target.uuid.empty(); }
++    std::vector<std::string> arguments() const;
++    std::string secret() const;
++    void next();
++    void lookForBackups();
++    void connect();
++    void update();
++    void showError(const std::string& code);
++
++    Target m_target;
++    Tool m_tool;
++    Card* m_form;
++    cutefish::ui::TextField* m_host = nullptr;
++    cutefish::ui::TextField* m_share = nullptr;
++    cutefish::ui::TextField* m_user = nullptr;
++    cutefish::ui::TextField* m_password = nullptr;
++    Card* m_existing;
++    Footnote* m_existingNote;
++    cutefish::ui::RowComboBox* m_choice;
++    cutefish::ui::TextField* m_key;
++    ListRow* m_keyRow;
++    Footnote* m_error;
++    cutefish::ui::DialogButton* m_cancel;
++    cutefish::ui::DialogButton* m_next;
++    std::vector<std::string> m_folders;
++    bool m_looked = false;
++};
++
++// Shows a recovery key, the only time it can be seen.
++class KeyDialog : public FormDialog
++{
++public:
++    KeyDialog(SettingsWindow& parent, const std::string& key);
++};
++
++} // namespace settings::timetravel
+diff --git a/src/pages/timetravel/timetravelpage.cpp b/src/pages/timetravel/timetravelpage.cpp
+new file mode 100644
+index 0000000..8dfbc4c
+--- /dev/null
++++ b/src/pages/timetravel/timetravelpage.cpp
+@@ -0,0 +1,346 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <array>
++#include <chrono>
++#include <memory>
++#include <string>
++
++#include "base/i18n.h"
++#include "base/locale.h"
++#include "base/timer.h"
++#include "pages/timetravel/dialogs.h"
++#include "pages/timetravel/tool.h"
++#include "ui/button.h"
++#include "ui/cell_layout.h"
++#include "ui/color_provider.h"
++#include "ui/dialog_window.h"
++#include "ui/label.h"
++#include "ui/progress_bar.h"
++#include "ui/switch.h"
++#include "widgets/card.h"
++#include "widgets/listrow.h"
++#include "widgets/metrics.h"
++#include "widgets/rowcombobox.h"
++#include "widgets/rowicon.h"
++#include "widgets/sections.h"
++#include "window/page.h"
++#include "window/pagelist.h"
++#include "window/settingswindow.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using cutefish::i18n::format;
++using cutefish::i18n::tr;
++
++namespace settings::timetravel {
++
++namespace {
++
++constexpr std::chrono::seconds kBusyInterval{2};
++constexpr std::chrono::seconds kIdleInterval{30};
++constexpr std::array<int64_t, 6> kQuotas = {0, 250, 500, 1000, 2000, 4000};   // GB
++
++std::string dateText(int64_t seconds)
++{
++    return base::Locale::system().toString(base::DateTime::fromSecondsSinceEpoch(seconds),
++                                           base::Locale::FormatType::Short);
++}
++
++std::string sizeText(int64_t gigabytes)
++{
++    return gigabytes >= 1000 ? base::Locale::system().toString(gigabytes / 1000) + " TB"
++                             : base::Locale::system().toString(gigabytes) + " GB";
++}
++
++class TimeTravelPage : public Page
++{
++public:
++    explicit TimeTravelPage(SettingsWindow& window)
++        : Page(window, tr("Time Travel"))
++    {
++        content()->addChild<Footnote>(
++                tr("Time Travel keeps your files as they were: hourly for the last 24 hours on this computer, and with "
++                   "a backup disk also daily for the last month and weekly for all the time before. The oldest backups "
++                   "are deleted when the disk is full."));
++
++        Section* section = content()->addChild<Section>(tr("Backup disk"));
++        Card* card = section->addChild<Card>(Card::Style::List);
++        m_target = card->addChild<ListRow>();
++        m_target->setName("timetravel:target");
++        m_target->setInteractive(false);
++        m_target->setMinimumRowHeight(metrics::twoLineRowHeight);
++        m_target->setLeading<RowIcon>("timetravel.svg", Color::rgb(0x2EBC6B));
++        auto* texts = m_target->addContent<ColumnLayout>();
++        texts->setSpacing(metrics::textSpacing);
++        texts->setLayoutHints({.fillWidth = true, .verticalAlignment = Alignment::Center});
++        m_name = texts->addChild<Label>();
++        m_name->setElide(Label::Elide::Right);
++        m_name->setLayoutHints({.fillWidth = true});
++        m_state = texts->addChild<SecondaryLabel>();
++        m_state->setName("timetravel:state");
++        m_state->setElide(Label::Elide::Right);
++        m_state->setLayoutHints({.fillWidth = true});
++        m_bar = texts->addChild<ProgressBar>();
++        m_bar->setName("timetravel:bar");
++        m_bar->setLayoutHints({.fillWidth = true});
++        m_action = m_target->addContent<Button>(tr("Back Up Now"));
++        m_action->setName("timetravel:action");
++        m_action->onClicked = [this] { act(); };
++        m_oldest = card->addChild<InfoRow>(tr("Oldest backup"));
++        m_used = card->addChild<InfoRow>(tr("Space used"));
++        m_snapshots = card->addChild<InfoRow>(tr("Snapshots on this computer"));
++        m_problem = section->addChild<Footnote>();
++        m_problem->setName("timetravel:problem");
++        m_problem->setColor(accent::red);
++
++        m_options = content()->addChild<Section>(tr("Options"));
++        Card* options = m_options->addChild<Card>(Card::Style::List);
++        m_automatic = options->addChild<SwitchRow>(tr("Back up automatically"));
++        m_automatic->control()->setName("timetravel:automatic");
++        m_automatic->onToggled = [this](bool on) { change({"set", "--automatic", on ? "on" : "off"}); };
++        m_battery = options->addChild<SwitchRow>(tr("Back up on battery power"));
++        m_battery->control()->setName("timetravel:battery");
++        m_battery->onToggled = [this](bool on) { change({"set", "--on-battery", on ? "on" : "off"}); };
++        m_quota = options->addChild<ComboRow>(tr("Use at most"));
++        std::vector<std::string> sizes = {tr("No limit")};
++        for (size_t i = 1; i < kQuotas.size(); ++i)
++            sizes.push_back(sizeText(kQuotas[i]));
++        m_quota->control()->setItems(sizes);
++        m_quota->control()->setName("timetravel:quota");
++        m_quota->control()->onActivated = [this](int index) {
++            change({"set", "--quota", std::to_string(kQuotas[size_t(index)] * 1000000000)});
++        };
++        m_recovery = options->addChild<ListRow>(tr("Recovery key"));
++        m_recovery->setInteractive(false);
++        m_renew = m_recovery->addContent<Button>(tr("Create New Key…"));
++        m_renew->setName("timetravel:recovery");
++        m_renew->onClicked = [this] { renewKey(); };
++        m_remove = options->addChild<ListRow>(tr("Backup disk"));
++        m_remove->setInteractive(false);
++        m_removeButton = m_remove->addContent<Button>(tr("Remove…"));
++        m_removeButton->setName("timetravel:remove");
++        m_removeButton->onClicked = [this] { confirmRemoval(); };
++
++        m_poll.setSingleShot(true);
++        m_poll.onTimeout = [this] { reload(); };
++        update();
++        reload();
++    }
++
++private:
++    bool hasTarget() const { return m_status["target"].isObject(); }
++    bool isBackingUp() const { return m_status["running"].toBool(); }
++
++    void reload()
++    {
++        if (m_reader.isRunning())
++            return;
++        m_poll.stop();
++        m_reader.run({"status"}, [this](const Tool::Answer& answer) {
++            if (answer.done) {
++                m_status = answer.value;
++                update();
++            }
++            m_poll.start(isBackingUp() ? kBusyInterval : kIdleInterval);
++        });
++    }
++
++    void update()
++    {
++        const bool target = hasTarget();
++        const bool running = isBackingUp();
++        const bool waiting = m_writer.isRunning();
++        const base::json::Value& where = m_status["target"];
++        m_name->setText(!target ? std::string(tr("No backup disk"))
++                        : where["kind"].toString() == "smb"
++                                ? where["share"].toString() + " – " + where["host"].toString()
++                                : where["name"].toString(tr("Disk")));
++        m_action->setText(!target ? tr("Add Backup Disk…") : running ? tr("Stop") : tr("Back Up Now"));
++        m_action->setEnabled(!m_status.isNull() && !waiting);
++
++        const base::json::Value& progress = m_status["progress"];
++        const bool measured = progress["percent"].isNumber();
++        m_bar->setVisible(target && running);
++        m_bar->setIndeterminate(!measured);
++        m_bar->setValue(progress["percent"].toDouble() / 100);
++        const std::string step = progress["step"].toString();
++        const int64_t last = m_status["last_backup"].toInt();
++        m_state->setText(
++                !target ? std::string(tr("Your files are only on this computer."))
++                : running && step == "cleanup" ? std::string(tr("Removing old backups…"))
++                : running && measured
++                        ? format(tr("Backing up: {percent} %"), {{"percent", std::to_string(progress["percent"].toInt())}})
++                : running ? std::string(tr("Connecting…"))
++                : last    ? format(tr("Last backup: {date}"), {{"date", dateText(last)}})
++                          : std::string(tr("No backup yet")));
++
++        const base::json::Value& backups = m_status["backups"];
++        const size_t count = target ? backups.size() : 0;
++        m_oldest->setValue(count ? dateText(backups[0]["created"].toInt()) : std::string());
++        m_used->setValue(count && m_status["used"].isNumber()
++                                 ? base::Locale::system().toString(m_status["used"].toDouble() / 1e9, 1) + " GB"
++                                 : std::string());
++        m_snapshots->setValue(m_status["can_snapshot"].toBool()
++                                      ? base::Locale::system().toString(int64_t(m_status["snapshots"].size()))
++                                      : std::string());
++
++        const std::string error = m_error.empty() && target && !running ? m_status["error"]["code"].toString() : m_error;
++        m_problem->setVisible(!error.empty());
++        if (!error.empty())
++            m_problem->setText(errorText(error));
++
++        m_options->setVisible(!m_status.isNull());
++        m_automatic->setChecked(m_status["automatic"].toBool(true));
++        m_battery->setChecked(m_status["on_battery"].toBool());
++        m_battery->setVisible(target && m_status["has_battery"].toBool());
++        for (View* row : std::initializer_list<View*>{m_quota, m_recovery, m_remove})
++            row->setVisible(target);
++        const int64_t quota = m_status["quota"].toInt() / 1000000000;
++        int index = -1;
++        for (size_t i = 0; i < kQuotas.size(); ++i)
++            if (kQuotas[i] == quota)
++                index = int(i);
++        m_quota->control()->setCurrentIndex(index);
++        // One that was set on the command line
++        m_quota->control()->setDisplayText(index < 0 ? std::optional(sizeText(quota)) : std::nullopt);
++        for (View* control : std::initializer_list<View*>{m_automatic->control(), m_battery->control(),
++                                                          m_quota->control(), m_renew, m_removeButton})
++            control->setEnabled(!waiting && !running);
++    }
++
++    void change(const std::vector<std::string>& command, std::function<void(const Tool::Answer&)> done = {})
++    {
++        m_error.clear();
++        m_writer.run(command, [this, done = std::move(done)](const Tool::Answer& answer) {
++            m_error = answer.error;
++            // A switch goes back when nothing changed
++            update();
++            reload();
++            if (answer.done && done)
++                done(answer);
++        });
++        update();
++    }
++
++    void act()
++    {
++        if (!hasTarget())
++            pick();
++        else
++            change({isBackingUp() ? "stop" : "start"}, [this](const Tool::Answer&) {
++                // The service needs a moment to begin
++                m_poll.start(std::chrono::seconds(1));
++            });
++    }
++
++    void pick()
++    {
++        disposeDialog(m_pick);
++        m_pick = std::make_unique<PickDialog>(settingsWindow());
++        m_pick->onPicked = [this](const Target& target) { connect(target); };
++        m_pick->show();
++    }
++
++    void connect(const Target& target)
++    {
++        disposeDialog(m_connect);
++        m_connect = std::make_unique<ConnectDialog>(settingsWindow(), target);
++        m_connect->onConnected = [this](const std::string& key) {
++            if (key.empty())
++                change({"start"});
++            else
++                showKey(key, [this] { change({"start"}); });
++            reload();
++        };
++        m_connect->show();
++    }
++
++    void showKey(const std::string& key, std::function<void()> then = {})
++    {
++        disposeDialog(m_key);
++        m_key = std::make_unique<KeyDialog>(settingsWindow(), key);
++        m_key->onClosed = std::move(then);
++        m_key->show();
++    }
++
++    void renewKey()
++    {
++        ask(tr("Create a new recovery key?"), tr("The recovery key you have now no longer works after that."),
++            tr("Create New Key"), [this] {
++                change({"recovery"}, [this](const Tool::Answer& answer) { showKey(answer.value["recovery_key"].toString()); });
++            });
++    }
++
++    void confirmRemoval()
++    {
++        ask(tr("Remove the backup disk?"),
++            tr("Time Travel stops backing up to it. The backups there are not deleted. To continue them later, you need "
++               "the recovery key."),
++            tr("Remove"), [this] { change({"remove-target"}); });
++    }
++
++    void ask(const std::string& title, const std::string& text, const std::string& confirm, std::function<void()> accepted)
++    {
++        m_confirm = std::make_unique<ConfirmDialog>(&settingsWindow().window(), title, text);
++        m_confirm->setCancelText(tr("Cancel"));
++        m_confirm->setConfirmText(confirm);
++        m_confirm->onAccepted = std::move(accepted);
++        m_confirm->show();
++    }
++
++    // Apart, so that reading the state never stands in the way of a change.
++    Tool m_reader;
++    Tool m_writer;
++    base::Timer m_poll;
++    base::json::Value m_status;
++    std::string m_error;
++
++    std::unique_ptr<PickDialog> m_pick;
++    std::unique_ptr<ConnectDialog> m_connect;
++    std::unique_ptr<KeyDialog> m_key;
++    std::unique_ptr<ConfirmDialog> m_confirm;
++
++    ListRow* m_target;
++    Label* m_name;
++    Label* m_state;
++    ProgressBar* m_bar;
++    Button* m_action;
++    InfoRow* m_oldest;
++    InfoRow* m_used;
++    InfoRow* m_snapshots;
++    Footnote* m_problem;
++    Section* m_options;
++    SwitchRow* m_automatic;
++    SwitchRow* m_battery;
++    ComboRow* m_quota;
++    ListRow* m_recovery;
++    Button* m_renew;
++    ListRow* m_remove;
++    Button* m_removeButton;
++};
++
++// There once the package is installed.
++class Watch : public AvailabilityWatch
++{
++public:
++    explicit Watch(AvailabilityCallback callback)
++    {
++        m_answer.setSingleShot(true);
++        m_answer.onTimeout = [callback] { callback(Tool::isInstalled()); };
++        m_answer.start(std::chrono::milliseconds(0));
++    }
++
++private:
++    base::Timer m_answer;
++};
++
++} // namespace
++
++static const PageRegistration registration(
++        "timetravel",
++        [](SettingsWindow& window) -> std::unique_ptr<Page> { return std::make_unique<TimeTravelPage>(window); },
++        [](SettingsWindow&, AvailabilityCallback callback) -> std::unique_ptr<AvailabilityWatch> {
++            return std::make_unique<Watch>(std::move(callback));
++        });
++
++} // namespace settings::timetravel
+diff --git a/src/pages/timetravel/tool.cpp b/src/pages/timetravel/tool.cpp
+new file mode 100644
+index 0000000..8cd6132
+--- /dev/null
++++ b/src/pages/timetravel/tool.cpp
+@@ -0,0 +1,81 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "pages/timetravel/tool.h"
++
++#include <cstdlib>
++#include <utility>
++
++#include <unistd.h>
++
++#include "base/i18n.h"
++
++using namespace cutefish;
++using cutefish::i18n::tr;
++
++namespace settings::timetravel {
++
++// pkexec's own exit codes: not allowed, and the question for it dismissed.
++static constexpr int kNotAuthorized = 127;
++static constexpr int kDismissed = 126;
++
++// For tests, called without pkexec
++static const char* direct()
++{
++    return std::getenv("KINTSUGIOS_TIME_TRAVEL");
++}
++
++static std::string path()
++{
++    return direct() ? direct() : "/usr/libexec/kintsugios-time-travel";
++}
++
++bool Tool::isInstalled()
++{
++    return access(path().c_str(), X_OK) == 0;
++}
++
++void Tool::run(std::vector<std::string> arguments, std::function<void(const Answer&)> done, const std::string& input)
++{
++    m_process.onFinished = [this, done = std::move(done)](int exitCode, bool crashed) {
++        // A copy: done may run the next command, which replaces this function
++        const auto finish = done;
++        Answer answer;
++        answer.done = !crashed && exitCode == 0;
++        answer.dismissed = !crashed && (exitCode == kDismissed || exitCode == kNotAuthorized);
++        if (answer.done)
++            answer.value = base::json::Value::parse(m_process.standardOutput()).value_or(base::json::Value());
++        else if (!answer.dismissed)
++            answer.error = base::json::Value::parse(m_process.standardError())
++                                   .value_or(base::json::Value())["error"].toString("failed");
++        finish(answer);
++    };
++    m_process.setStandardInput(input);
++    std::string program = path();
++    if (!direct() && arguments.front() != "find") {
++        arguments.insert(arguments.begin(), program);
++        program = "pkexec";
++    }
++    if (!m_process.start(program, arguments))
++        m_process.onFinished(-1, true);
++}
++
++std::string errorText(const std::string& code)
++{
++    if (code == "unreachable")
++        return tr("The backup disk cannot be reached.");
++    if (code == "bad-login")
++        return tr("The user name or password is not correct.");
++    if (code == "full")
++        return tr("There is not enough space on the backup disk.");
++    if (code == "no-backup")
++        return tr("The backup is no longer on the backup disk.");
++    if (code == "bad-recovery-key")
++        return tr("The recovery key does not belong to this backup.");
++    if (code == "read-only")
++        return tr("The backup disk cannot be written to.");
++    if (code == "busy")
++        return tr("A backup is running. Try again when it is finished.");
++    return tr("Something went wrong. Try again later.");
++}
++
++} // namespace settings::timetravel
+diff --git a/src/pages/timetravel/tool.h b/src/pages/timetravel/tool.h
+new file mode 100644
+index 0000000..7f6f135
+--- /dev/null
++++ b/src/pages/timetravel/tool.h
+@@ -0,0 +1,40 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <functional>
++#include <string>
++#include <vector>
++
++#include "base/json.h"
++#include "base/process.h"
++
++namespace settings::timetravel {
++
++// The package kintsugios-time-travel. One command at a time.
++class Tool
++{
++public:
++    struct Answer
++    {
++        bool done = false;
++        // The question for the password was dismissed: no error to show.
++        bool dismissed = false;
++        cutefish::base::json::Value value;
++        // The error's code, for errorText()
++        std::string error;
++    };
++
++    static bool isInstalled();
++
++    // As root, but "find".
++    void run(std::vector<std::string> arguments, std::function<void(const Answer&)> done, const std::string& input = {});
++    bool isRunning() const { return m_process.isRunning(); }
++
++private:
++    cutefish::base::Process m_process;
++};
++
++std::string errorText(const std::string& code);
++
++} // namespace settings::timetravel
+diff --git a/src/window/pagelist.cpp b/src/window/pagelist.cpp
+index f21183b..abf3f92 100644
+--- a/src/window/pagelist.cpp
++++ b/src/window/pagelist.cpp
+@@ -122,6 +122,11 @@ static std::vector<PageInfo> makePages()
+          .iconColor = Color::rgb(0x999999),
+          .keywords = trNoop("RescueOS, recovery, repair, reinstall, restart, boot"),
+          .parentId = "general", .initiallyAvailable = false});
++    // With the package kintsugios-time-travel
++    add({.id = "timetravel", .name = "timetravel", .title = trNoop("Time Travel"), .icon = "timetravel.svg",
++         .iconColor = Color::rgb(0x2EBC6B),
++         .keywords = trNoop("backup, Time Machine, snapshots, restore, NAS, external disk, recovery key"),
++         .parentId = "general", .initiallyAvailable = false});
+     add({.id = "vpn", .name = "vpn", .title = trNoop("VPN"), .icon = "network-vpn",
+          .iconColor = Color::rgb(0x48484C), .keywords = trNoop("VPN, WireGuard, OpenVPN, tunnel, network"),
+          .parentId = "network"});
+diff --git a/tests/scenarios/timetravel_test.cpp b/tests/scenarios/timetravel_test.cpp
+new file mode 100644
+index 0000000..6cd4762
+--- /dev/null
++++ b/tests/scenarios/timetravel_test.cpp
+@@ -0,0 +1,224 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <gtest/gtest.h>
++
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++#include <iterator>
++#include <string>
++
++#include "base/i18n.h"
++#include "scenario.h"
++#include "ui/button.h"
++#include "ui/switch.h"
++
++using namespace cutefish::ui;
++
++namespace {
++
++constexpr const char* kNothing = R"json({"target": null, "automatic": true, "on_battery": false, "quota": 0, "running": false,
++ "progress": null, "has_battery": true, "can_snapshot": true, "snapshots": ["a", "b"]})json";
++constexpr const char* kTarget = R"json({"target": {"kind": "smb", "host": "nas.local", "share": "Backups"}, "automatic": true,
++ "on_battery": false, "quota": 500000000000, "running": false, "progress": null, "has_battery": true, "can_snapshot": true,
++ "snapshots": ["a", "b"], "last_backup": 1798835297.5, "used": 123400000000, "error": null,
++ "backups": [{"id": "1", "created": 1798700000}, {"id": "2", "created": 1798835297}]})json";
++constexpr const char* kRunning = R"json({"target": {"kind": "smb", "host": "nas.local", "share": "Backups"}, "automatic": true,
++ "quota": 0, "running": true, "progress": {"step": "backup", "percent": 42}, "has_battery": false, "can_snapshot": true,
++ "snapshots": [], "backups": []})json";
++constexpr const char* kFailed = R"json({"target": {"kind": "disk", "uuid": "U", "name": "Elements"}, "automatic": true, "quota": 0, "running": false,
++ "progress": null, "can_snapshot": false, "snapshots": [], "backups": [], "error": {"code": "unreachable", "text": "x"}})json";
++
++// Stands in for kintsugios-time-travel: answers from files, and writes down what it was asked to do.
++struct TimeTravelTest : ::testing::Test
++{
++    void SetUp() override
++    {
++        // In the language of whoever looks at them
++        if (std::getenv("TIME_TRAVEL_SHOTS"))
++            cutefish::i18n::setDomain("cutefish-settings");
++        std::filesystem::remove_all(directory);
++        std::filesystem::create_directories(directory);
++        std::ofstream(tool) << "#!/bin/sh\ncd \"" << directory << "\"\ncase $1 in status|find) cat $1; exit ;; esac\n"
++                               "echo \"$@\" >>asked\n"
++                               "case \"$*\" in\n"
++                               "*--folders) cat >secret; if [ -e deny ]; then echo '{\"error\": \"bad-login\"}' >&2; exit 1; fi; cat folders ;;\n"
++                               "set-target*--adopt*) cat >secret; echo '{\"recovery_key\": null}'; cp after status ;;\n"
++                               "set-target*) cat >secret; echo '{\"recovery_key\": \"ABCD-EFGH\"}'; cp after status ;;\n"
++                               "recovery) echo '{\"recovery_key\": \"NEWK-EYEY\"}' ;;\n"
++                               "set*) [ ! -e dismiss ] || exit 126 ;;\nesac\n";
++        std::filesystem::permissions(tool, std::filesystem::perms::owner_all);
++        write("find", R"json({"network": [{"name": "nas", "host": "nas.local", "address": "192.0.2.5", "share": "Backups"}],
++                              "disks": [{"uuid": "U-1", "name": "Elements", "size": 2000000000000}]})json");
++        write("folders", R"json({"folders": []})json");
++        write("after", kTarget);
++        setenv("KINTSUGIOS_TIME_TRAVEL", tool.c_str(), 1);
++    }
++
++    void TearDown() override
++    {
++        unsetenv("KINTSUGIOS_TIME_TRAVEL");
++        std::filesystem::remove_all(directory);
++    }
++
++    void write(const std::string& name, const std::string& text) { std::ofstream(directory + "/" + name) << text; }
++    std::string read(const std::string& name) const
++    {
++        std::ifstream file(directory + "/" + name);
++        return {std::istreambuf_iterator<char>(file), {}};
++    }
++    bool asked(const std::string& command) const { return read("asked").find(command + "\n") != std::string::npos; }
++
++    static void shot(Window& window, const char* name)
++    {
++        if (const char* shots = std::getenv("TIME_TRAVEL_SHOTS"))
++            window.grab().savePng(std::string(shots) + "/" + name + ".png");
++    }
++
++    const std::string directory = ::testing::TempDir() + "timetravel";
++    const std::string tool = directory + "/tool";
++};
++
++template<typename F>
++bool soon(Scenario& scenario, F condition)
++{
++    return TestDriver::waitFor([&] { scenario.driver.layout(); return condition(); });
++}
++
++} // namespace
++
++TEST_F(TimeTravelTest, ConnectsAShareAndShowsTheRecoveryKey)
++{
++    write("status", kNothing);
++    Scenario scenario("general");
++    TestDriver& driver = scenario.driver;
++    ASSERT_TRUE(soon(scenario, [&] { return driver.shows("general:timetravel"); }));
++    driver.click("general:timetravel");
++    const auto* action = driver.find<Button>("timetravel:action");
++    ASSERT_TRUE(soon(scenario, [&] { return action->isEnabled(); }));
++    EXPECT_FALSE(driver.shows("timetravel:remove"));
++    shot(scenario.settingsWindow().window(), "none");
++
++    driver.click("timetravel:action");
++    auto pick = scenario.dialog();
++    ASSERT_TRUE(TestDriver::waitFor([&] { pick->layout(); return pick->shows("pick:U-1"); }));
++    EXPECT_TRUE(pick->shows("pick:other"));
++    shot(*driver.dialog(), "pick");
++    pick->click("pick:nas.local/Backups");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return driver.dialog() && scenario.dialog()->shows("connect:user"); }));
++
++    auto login = scenario.dialog();
++    const auto* next = login->find<View>("connect:next");
++    EXPECT_FALSE(next->isEnabled());
++    login->click("connect:user");
++    login->typeText("ada");
++    login->click("connect:password");
++    login->typeText("wrong");
++    write("deny", "");
++    login->click("connect:next");
++    ASSERT_TRUE(TestDriver::waitFor([&] { login->layout(); return login->shows("connect:error"); }));
++    shot(*driver.dialog(), "login");
++    std::filesystem::remove(directory + "/deny");
++    login->click("connect:next");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return driver.dialog() && scenario.dialog()->shows("timetravel:key"); }));
++    EXPECT_TRUE(scenario.dialog()->showsText("ABCD-EFGH"));
++    shot(*driver.dialog(), "key");
++    EXPECT_TRUE(asked("set-target --smb nas.local Backups ada --address=192.0.2.5"));
++    EXPECT_NE(read("secret").find("\"wrong\""), std::string::npos);
++    EXPECT_EQ(read("asked").find("wrong"), std::string::npos);
++
++    EXPECT_FALSE(asked("start"));
++    scenario.dialog()->click("timetravel:key-done");
++    EXPECT_TRUE(TestDriver::waitFor([&] { return asked("start"); }));
++    EXPECT_TRUE(soon(scenario, [&] { return driver.shows("timetravel:remove"); }));
++}
++
++TEST_F(TimeTravelTest, ContinuesABackupThatIsThere)
++{
++    write("status", kNothing);
++    write("folders", R"json({"folders": [{"folder": "old-mac-1a2b", "changed": 1}]})json");
++    Scenario scenario("timetravel");
++    TestDriver& driver = scenario.driver;
++    const auto* action = driver.find<Button>("timetravel:action");
++    ASSERT_TRUE(soon(scenario, [&] { return action->isEnabled(); }));
++    driver.click("timetravel:action");
++    auto pick = scenario.dialog();
++    ASSERT_TRUE(TestDriver::waitFor([&] { pick->layout(); return pick->shows("pick:U-1"); }));
++    pick->click("pick:U-1");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return driver.dialog() && scenario.dialog()->shows("connect:next"); }));
++    auto dialog = scenario.dialog();
++    dialog->click("connect:next");
++    ASSERT_TRUE(TestDriver::waitFor([&] { dialog->layout(); return dialog->shows("connect:choice"); }));
++    EXPECT_FALSE(dialog->shows("connect:key"));
++    dialog->click("connect:choice");
++    dialog->typeKey(key::Down);
++    dialog->typeKey(key::Down);
++    dialog->typeKey(key::Return);
++    ASSERT_TRUE(TestDriver::waitFor([&] { dialog->layout(); return dialog->shows("connect:key"); }));
++    EXPECT_FALSE(dialog->find<View>("connect:next")->isEnabled());
++    dialog->click("connect:key");
++    dialog->typeText("ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456");
++    shot(*driver.dialog(), "continue");
++    dialog->click("connect:next");
++    EXPECT_TRUE(TestDriver::waitFor([&] { return asked("set-target --disk=U-1 --name=Elements --adopt=old-mac-1a2b") && asked("start"); }));
++    EXPECT_NE(read("secret").find("ABCD-EFGH"), std::string::npos);
++}
++
++TEST_F(TimeTravelTest, ChangesSettingsAndGoesBackWhenDismissed)
++{
++    write("status", kTarget);
++    Scenario scenario("timetravel");
++    TestDriver& driver = scenario.driver;
++    ASSERT_TRUE(soon(scenario, [&] { return driver.shows("timetravel:remove"); }));
++    shot(scenario.settingsWindow().window(), "target");
++    const auto* automatic = driver.find<Switch>("timetravel:automatic");
++    EXPECT_TRUE(automatic->isChecked());
++    write("dismiss", "");
++    driver.click("timetravel:automatic");
++    ASSERT_TRUE(soon(scenario, [&] { return asked("set --automatic off") && automatic->isEnabled(); }));
++    EXPECT_TRUE(automatic->isChecked());
++    EXPECT_FALSE(driver.shows("timetravel:problem"));
++
++    driver.click("timetravel:recovery");
++    ASSERT_TRUE(driver.dialog());
++    EXPECT_FALSE(asked("recovery"));
++    scenario.dialog()->typeKey(key::Return);
++    ASSERT_TRUE(TestDriver::waitFor([&] { return driver.dialog() && scenario.dialog()->shows("timetravel:key"); }));
++    EXPECT_TRUE(scenario.dialog()->showsText("NEWK-EYEY"));
++    scenario.dialog()->click("timetravel:key-done");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return !driver.dialog(); }));
++
++    driver.click("timetravel:remove");
++    ASSERT_TRUE(driver.dialog());
++    EXPECT_FALSE(asked("remove-target"));
++    shot(*driver.dialog(), "remove");
++    scenario.dialog()->typeKey(key::Return);
++    EXPECT_TRUE(TestDriver::waitFor([&] { return asked("remove-target"); }));
++}
++
++TEST_F(TimeTravelTest, ShowsTheProgressAndStops)
++{
++    write("status", kRunning);
++    Scenario scenario("timetravel");
++    TestDriver& driver = scenario.driver;
++    ASSERT_TRUE(soon(scenario, [&] { return driver.shows("timetravel:bar"); }));
++    shot(scenario.settingsWindow().window(), "running");
++    EXPECT_FALSE(driver.find<Switch>("timetravel:automatic")->isEnabled());
++    driver.click("timetravel:action");
++    EXPECT_TRUE(TestDriver::waitFor([&] { return asked("stop"); }));
++}
++
++TEST_F(TimeTravelTest, SaysWhyTheLastBackupFailed)
++{
++    write("status", kFailed);
++    Scenario scenario("timetravel");
++    EXPECT_TRUE(soon(scenario, [&] { return scenario.driver.shows("timetravel:problem"); }));
++    shot(scenario.settingsWindow().window(), "failed");
++}
++
++TEST_F(TimeTravelTest, NotThereWithoutThePackage)
++{
++    setenv("KINTSUGIOS_TIME_TRAVEL", "/nowhere", 1);
++    Scenario scenario("general");
++    EXPECT_FALSE(TestDriver::waitFor([&] { return scenario.driver.shows("general:timetravel"); }));
++}
