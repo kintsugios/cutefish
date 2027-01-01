@@ -1,11 +1,11 @@
 diff --git a/po/de.po b/po/de.po
-index 920fa12..8055484 100644
+index 13f7f18..8028678 100644
 --- a/po/de.po
 +++ b/po/de.po
-@@ -3217,3 +3217,33 @@ msgstr "Zum vorherigen Fenster der Anwendung wechseln"
- #: src/pages/shortcuts/shortcutsmodel.cpp
- msgid "Force quit applications"
- msgstr "Programme sofort beenden"
+@@ -3628,3 +3628,36 @@ msgstr "Gib einen Namen für den Drucker ein."
+ #: src/pages/printers/printertexts.cpp
+ msgid "The job is printing already. It can only be cancelled."
+ msgstr "Der Auftrag wird schon gedruckt. Er kann nur noch abgebrochen werden."
 +
 +msgid "Disk encryption"
 +msgstr "Laufwerksverschlüsselung"
@@ -36,6 +36,9 @@ index 920fa12..8055484 100644
 +
 +msgid "Write it down and keep it in a safe place, not on this computer. If you forget your password, it is the only way to your files. Earlier recovery keys are no longer valid."
 +msgstr "Schreiben Sie ihn auf und bewahren Sie ihn an einem sicheren Ort auf, nicht auf diesem Computer. Wenn Sie Ihr Passwort vergessen, kommen Sie nur damit an Ihre Dateien. Frühere Wiederherstellungsschlüssel gelten nicht mehr."
++
++msgid "computer control, agents, allowed apps, permissions, device access, camera, microphone, disk encryption, FileVault, recovery key"
++msgstr "computersteuerung, agenten, erlaubte apps, berechtigungen, gerätezugriff, kamera, mikrofon, laufwerksverschlüsselung, festplattenverschlüsselung, FileVault, wiederherstellungsschlüssel"
 diff --git a/src/pages/accounts/accountspage.cpp b/src/pages/accounts/accountspage.cpp
 index b98872f..3a40aa4 100644
 --- a/src/pages/accounts/accountspage.cpp
@@ -339,7 +342,7 @@ index 76b17b4..731cae8 100644
          Section* section = content()->addChild<Section>(tr("Computer control"));
          m_unavailable = section->addChild<NoteCard>(
 diff --git a/src/window/pagelist.cpp b/src/window/pagelist.cpp
-index a51e242..c44c229 100644
+index 2870c4d..e7565ec 100644
 --- a/src/window/pagelist.cpp
 +++ b/src/window/pagelist.cpp
 @@ -67,7 +67,8 @@ static std::vector<PageInfo> makePages()

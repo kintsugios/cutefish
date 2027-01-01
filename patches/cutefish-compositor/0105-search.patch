@@ -1580,7 +1580,7 @@ index 0000000..343618c
 +        {"notifications", "Notifications", "do not disturb, banners, alerts"},
 +        {"sound", "Sound", "audio, volume, speakers, headphones, microphone, input, output"},
 +        {"privacy", "Privacy",
-+         "computer control, agents, allowed apps, permissions, device access, camera, microphone"},
++         "computer control, agents, allowed apps, permissions, device access, camera, microphone, disk encryption, FileVault, recovery key"},
 +        {"power", "Power", "energy, performance, power saving, sleep, turn off display"},
 +        {"accounts", "Users", "accounts, password, login, administrator, avatar"},
 +        {"keyboard", "Keyboard", "input method, key repeat, keyboard style"},
