@@ -174,6 +174,8 @@ request or pull request for any of it, so it is only used in KintsugiOS for now.
   is connected.
 - Window: every window by its name, Bring All to Front, Move Tab to New Window, Merge
   All Windows.
+  The desktop has its own connection to the compositor, so it asks for the activation
+  tokens itself and hands them to the windows.
 
 The new keys work only with the Command shortcuts. A copy is called "name (1)", as when
 pasting, not "name copy" as in the Finder. What Cutefish has a request for is left

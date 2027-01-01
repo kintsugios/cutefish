@@ -129,7 +129,7 @@ index ec89742..f532daa 100644
      // The paths and URLs of a command line or a D-Bus call as URLs: ~ and relative paths resolved.
      static std::vector<std::string> toUrls(const std::vector<std::string>& inputs);
 diff --git a/src/desktop/desktopwindow.cpp b/src/desktop/desktopwindow.cpp
-index d2286c2..26a3e3c 100644
+index d2286c2..406361c 100644
 --- a/src/desktop/desktopwindow.cpp
 +++ b/src/desktop/desktopwindow.cpp
 @@ -5,10 +5,13 @@
@@ -321,7 +321,7 @@ index d2286c2..26a3e3c 100644
 +        // Neither works on the desktop itself.
 +        windows->setItemEnabled(windows->addItem(tr("Minimize"), {}), false);
 +        windows->setItemEnabled(windows->addItem(tr("Zoom"), {}), false);
-+        addWindowRows(*windows, m_host, nullptr);
++        addWindowRows(*windows, m_host, nullptr, m_window.get());
 +    };
 +
 +    const auto update = [target, rows, file, view, go, properties, quickLook, trash, hidden, back, forward, enclosing,
@@ -1112,7 +1112,7 @@ index c3b13da..db9d93e 100644
      // an open rename stay.
      void retranslate();
 diff --git a/src/views/folderwindow.cpp b/src/views/folderwindow.cpp
-index 15b943a..404b096 100644
+index 15b943a..216d9a6 100644
 --- a/src/views/folderwindow.cpp
 +++ b/src/views/folderwindow.cpp
 @@ -11,6 +11,7 @@
@@ -1131,7 +1131,12 @@ index 15b943a..404b096 100644
  
  namespace fm {
  
-@@ -643,6 +645,8 @@ FolderWindow::FolderWindow(FileManagerHost* host, const FolderPage::Start& start
+@@ -640,9 +642,13 @@ FolderWindow::FolderWindow(FileManagerHost* host, const FolderPage::Start& start
+     m_window->onActiveChanged = [this] {
+         updateBackground();
+         if (m_window->isActive()) {
++            static uint64_t uses = 0;
++            m_lastUsed = ++uses;
              applyFittedSize();
              if (FolderPage* page = currentPage())
                  page->activatePreview();
@@ -1140,7 +1145,7 @@ index 15b943a..404b096 100644
          }
      };
      m_window->onStatesChanged = [this] { updateBackground(); };
-@@ -749,6 +753,22 @@ void FolderWindow::addShortcuts()
+@@ -749,6 +755,22 @@ void FolderWindow::addShortcuts()
              && page->model().action("newFolder").enabled)
              page->model().newFolder();
      });
@@ -1163,7 +1168,7 @@ index 15b943a..404b096 100644
      // As in the Finder, whose Command+4 is its gallery.
      window.addShortcut(ui::ControlModifier, '1', [this] { chooseView(Preferences::Grid); });
      window.addShortcut(ui::ControlModifier, '2', [this] { chooseView(Preferences::List); });
-@@ -1203,7 +1223,10 @@ void FolderWindow::showContextMenu(ui::PointF position)
+@@ -1203,7 +1225,10 @@ void FolderWindow::showContextMenu(ui::PointF position)
      FolderPage* page = currentPage();
      if (!page)
          return;
@@ -1175,7 +1180,7 @@ index 15b943a..404b096 100644
      m_menu->popup(m_window.get(), position);
  }
  
-@@ -1240,42 +1263,12 @@ void FolderWindow::buildMainMenu()
+@@ -1240,42 +1265,12 @@ void FolderWindow::buildMainMenu()
                  action(*page);
          };
      };
@@ -1223,7 +1228,7 @@ index 15b943a..404b096 100644
  
      ui::Menu* application = m_mainMenu->addSubmenu(tr("Files"));
      application->setRole(ui::MenuRole::Application);
-@@ -1305,6 +1298,12 @@ void FolderWindow::buildMainMenu()
+@@ -1305,6 +1300,12 @@ void FolderWindow::buildMainMenu()
      const size_t rename = addAction(file, "rename");
      file->setItemKeyEquivalent(rename, "F2", 0);
      addAction(file, "compress");
@@ -1236,7 +1241,7 @@ index 15b943a..404b096 100644
      file->addSeparator();
      const size_t trash = addAction(file, "trash");
      addAction(file, "restore");
-@@ -1320,8 +1319,17 @@ void FolderWindow::buildMainMenu()
+@@ -1320,8 +1321,17 @@ void FolderWindow::buildMainMenu()
      const size_t closeRow = browser ? file->addItem(tr("Close Tab"), [this] { closeTab(m_currentTab); })
                                      : file->addItem(tr("Close Window"), [this] { close(); });
      file->setItemKeyEquivalent(closeRow, "w", control);
@@ -1255,7 +1260,7 @@ index 15b943a..404b096 100644
          // The folder's keys differ between the two shortcut conventions.
          if (ui::commandKeys()) {
              file->setItemKeyEquivalent(properties, "i", ui::ControlModifier);
-@@ -1342,6 +1350,7 @@ void FolderWindow::buildMainMenu()
+@@ -1342,6 +1352,7 @@ void FolderWindow::buildMainMenu()
      edit->setItemKeyEquivalent(cut, "x", control);
      const size_t copy = addAction(edit, "copy");
      edit->setItemKeyEquivalent(copy, "c", control);
@@ -1263,7 +1268,7 @@ index 15b943a..404b096 100644
      const size_t paste = addAction(edit, "paste");
      edit->setItemKeyEquivalent(paste, "v", control);
      const size_t selectAll = edit->addItem(tr("Select All"), onPage([](FolderPage& page) { page.model().selectAll(); }));
-@@ -1413,13 +1422,16 @@ void FolderWindow::buildMainMenu()
+@@ -1413,13 +1424,16 @@ void FolderWindow::buildMainMenu()
      const size_t forward = go->addItem(tr("Forward"), onPage([](FolderPage& page) { page.goForward(); }));
      const size_t enclosing = go->addItem(tr("Enclosing Folder"), onPage([](FolderPage& page) { page.model().up(); }));
      go->addSeparator();
@@ -1281,7 +1286,7 @@ index 15b943a..404b096 100644
          FolderPage* page = currentPage();
          go->setItemEnabled(back, page && page->model().canGoBack());
          go->setItemEnabled(forward, page && page->model().canGoForward());
-@@ -1431,30 +1443,134 @@ void FolderWindow::buildMainMenu()
+@@ -1431,30 +1445,134 @@ void FolderWindow::buildMainMenu()
  
      ui::Menu* windowMenu = m_mainMenu->addSubmenu(tr("Window"));
      windowMenu->setRole(ui::MenuRole::Windows);
@@ -1434,7 +1439,7 @@ index 15b943a..404b096 100644
  
  void FolderWindow::openFolders(const std::vector<std::string>& paths)
 diff --git a/src/views/folderwindow.h b/src/views/folderwindow.h
-index 5f02b0e..5034e2a 100644
+index 5f02b0e..c878e3b 100644
 --- a/src/views/folderwindow.h
 +++ b/src/views/folderwindow.h
 @@ -49,6 +49,8 @@ public:
@@ -1446,16 +1451,18 @@ index 5f02b0e..5034e2a 100644
  };
  
  // The browser window. The sidebar, the header with back, forward,
-@@ -72,6 +74,8 @@ public:
+@@ -72,6 +74,10 @@ public:
  
      ui::Window& window() const { return *m_window; }
      Kind kind() const { return m_kind; }
++    // Higher the later the window was the active one; 0 before it ever was.
++    uint64_t lastUsed() const { return m_lastUsed; }
 +    // Closed, and gone with the next loop turn.
 +    bool isClosed() const { return m_closed; }
      FolderPage* currentPage() const;
      int tabCount() const { return int(m_tabs.size()); }
      int currentTab() const { return m_currentTab; }
-@@ -81,6 +85,13 @@ public:
+@@ -81,6 +87,13 @@ public:
      void closeTab(int index);
      void setCurrentTab(int index);
      void moveTab(int from, int to);
@@ -1469,7 +1476,7 @@ index 5f02b0e..5034e2a 100644
      void show();
      void close();
  
-@@ -93,6 +104,7 @@ public:
+@@ -93,6 +106,7 @@ public:
      void confirmLaunch(const std::string& path) override;
      void notify(const std::string& message) override;
      void openDiskImageWindow(const std::string& path) override;
@@ -1477,7 +1484,7 @@ index 5f02b0e..5034e2a 100644
  
      // The header's height: buttons 32 with 4 above and below.
      static constexpr double kHeaderInset = 40;
-@@ -129,6 +141,13 @@ private:
+@@ -129,6 +143,13 @@ private:
      // The menus the menu bar shows while the window is active.
      void buildMainMenu();
      void showAbout();
@@ -1491,7 +1498,15 @@ index 5f02b0e..5034e2a 100644
      double headerHeight() const;
      void addShortcuts();
      // The View menu's and the keys' choice of a Preferences::ViewMethod.
-@@ -157,6 +176,7 @@ private:
+@@ -137,6 +158,7 @@ private:
+ 
+     FileManagerHost* m_host;
+     const Kind m_kind;
++    uint64_t m_lastUsed = 0;
+     // The window shows it until the window goes, so it outlives the window.
+     std::unique_ptr<ui::Menu> m_mainMenu;
+     std::unique_ptr<ui::Window> m_window;
+@@ -157,6 +179,7 @@ private:
      bool m_detaching = false;
      bool m_incoming = false;
      bool m_closed = false;
@@ -1501,10 +1516,10 @@ index 5f02b0e..5034e2a 100644
      ui::SizeF m_fittedSize;
 diff --git a/src/views/mainmenu.cpp b/src/views/mainmenu.cpp
 new file mode 100644
-index 0000000..d136212
+index 0000000..22ad808
 --- /dev/null
 +++ b/src/views/mainmenu.cpp
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,213 @@
 +// SPDX-FileCopyrightText: 2026 KintsugiOS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -1524,6 +1539,7 @@ index 0000000..d136212
 +#include "ui/window.h"
 +
 +#include <algorithm>
++#include <memory>
 +#include <set>
 +
 +using cutefish::i18n::tr;
@@ -1657,33 +1673,60 @@ index 0000000..d136212
 +    });
 +}
 +
-+void addWindowRows(ui::Menu& menu, FileManagerHost& host, const FolderWindow* current)
++std::vector<FolderWindow*> raisingOrder(std::vector<FolderWindow*> windows)
++{
++    std::stable_sort(windows.begin(), windows.end(),
++                     [](const FolderWindow* a, const FolderWindow* b) { return a->lastUsed() < b->lastUsed(); });
++    return windows;
++}
++
++static void activateWindows(FileManagerHost& host, const std::vector<FolderWindow*>& windows, ui::Window* from)
++{
++    if (!from) {
++        for (FolderWindow* window : windows)
++            window->window().activate();
++        return;
++    }
++    // Every token first: activating a window takes the focus from `from`,
++    // which then gets no more.
++    struct Pending {
++        std::vector<FolderWindow*> windows;
++        std::vector<std::string> tokens;
++    };
++    const auto pending = std::make_shared<Pending>();
++    pending->windows = windows;
++    for (size_t i = 0; i < windows.size(); ++i) {
++        from->requestActivationToken([&host, pending](const std::string& token) {
++            pending->tokens.push_back(token);
++            if (pending->tokens.size() < pending->windows.size())
++                return;
++            // Some may have gone since.
++            const std::vector<FolderWindow*> open = host.folderWindows();
++            for (size_t i = 0; i < pending->windows.size(); ++i) {
++                FolderWindow* window = pending->windows[i];
++                if (std::find(open.begin(), open.end(), window) != open.end())
++                    window->window().activate(pending->tokens[i]);
++            }
++        });
++    }
++}
++
++void addWindowRows(ui::Menu& menu, FileManagerHost& host, const FolderWindow* current, ui::Window* from)
 +{
 +    const std::vector<FolderWindow*> windows = host.folderWindows();
 +    menu.addSeparator();
-+    const size_t front = menu.addItem(tr("Bring All to Front"), [&host, current] {
-+        FolderWindow* last = nullptr;
-+        for (FolderWindow* window : host.folderWindows()) {
-+            if (window == current)
-+                last = window;
-+            else
-+                window->window().activate();
-+        }
-+        // The one that was in front stays there.
-+        if (last)
-+            last->window().activate();
-+    });
++    const size_t front = menu.addItem(tr("Bring All to Front"), [&host, from] { activateWindows(host, raisingOrder(host.folderWindows()), from); });
 +    menu.setItemEnabled(front, !windows.empty());
 +    if (windows.empty())
 +        return;
 +    menu.addSeparator();
 +    for (FolderWindow* window : windows) {
 +        const FolderPage* page = window->currentPage();
-+        const size_t row = menu.addItem(page ? page->tabTitle() : std::string(), [&host, window] {
++        const size_t row = menu.addItem(page ? page->tabTitle() : std::string(), [&host, window, from] {
 +            // It may have gone while the menu was open.
 +            const std::vector<FolderWindow*> open = host.folderWindows();
 +            if (std::find(open.begin(), open.end(), window) != open.end())
-+                window->window().activate();
++                activateWindows(host, {window}, from);
 +        });
 +        menu.setItemChecked(row, window == current);
 +    }
@@ -1692,10 +1735,10 @@ index 0000000..d136212
 +} // namespace fm
 diff --git a/src/views/mainmenu.h b/src/views/mainmenu.h
 new file mode 100644
-index 0000000..f34886f
+index 0000000..9f3cca2
 --- /dev/null
 +++ b/src/views/mainmenu.h
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,91 @@
 +// SPDX-FileCopyrightText: 2026 KintsugiOS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -1775,9 +1818,16 @@ index 0000000..f34886f
 +// Command alone.
 +bool isMenuShortcut(const cutefish::ui::KeyEvent& event);
 +
++// The order to bring windows to the front in: the one used last comes last, so
++// they keep their order among themselves.
++std::vector<FolderWindow*> raisingOrder(std::vector<FolderWindow*> windows);
++
 +// The end of the Window menu: every browser window by its title, the one the
-+// menu is of checked. Null for the desktop.
-+void addWindowRows(cutefish::ui::Menu& menu, FileManagerHost& host, const FolderWindow* current);
++// menu is of checked. `from` is the window with the menu when that is none of
++// them: the desktop, which has a connection to the compositor of its own, so
++// only it can spend the choice on activating a window.
++void addWindowRows(cutefish::ui::Menu& menu, FileManagerHost& host, const FolderWindow* current,
++                   cutefish::ui::Window* from = nullptr);
 +
 +} // namespace fm
 diff --git a/src/views/sidebar.cpp b/src/views/sidebar.cpp
@@ -2055,10 +2105,10 @@ index 6d4aae5..af535a1 100644
      file::TemporaryDirectory directory(paths::runtimeDirectory(), "conflict");
 diff --git a/tests/mainmenu_test.cpp b/tests/mainmenu_test.cpp
 new file mode 100644
-index 0000000..133814b
+index 0000000..1dfce9b
 --- /dev/null
 +++ b/tests/mainmenu_test.cpp
-@@ -0,0 +1,548 @@
+@@ -0,0 +1,576 @@
 +// SPDX-FileCopyrightText: 2026 KintsugiOS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -2467,6 +2517,34 @@ index 0000000..133814b
 +    ui::Application::instance()->languageChanged.emit();
 +    fmtest::runFor(s_app->loop(), 50);
 +    open();
++}
++
++// Bring All to Front raises the one used last at the end, so it stays in front.
++TEST(MainMenuTest, WindowsComeToTheFrontInTheOrderTheyWereUsed)
++{
++    fmtest::TemporaryDir directory;
++    ASSERT_TRUE(directory.isValid());
++    OwningHost host;
++    for (int i = 0; i < 3; ++i)
++        host.openFolderWindow(startAt(directory.path()), nullptr);
++    fmtest::runFor(s_app->loop(), 50);
++
++    const auto setActive = [](fm::FolderWindow* window, bool active) {
++        ui::WindowStates states = window->window().states();
++        states.activated = active;
++        const ui::SizeF size = window->window().size();
++        ui::TestInput::configure(window->window(), int(size.width), int(size.height), states);
++        fmtest::runFor(s_app->loop(), 50);
++    };
++    const std::vector<fm::FolderWindow*> windows = host.folderWindows();
++    ASSERT_EQ(windows.size(), 3u);
++    for (fm::FolderWindow* window : windows)
++        setActive(window, false);
++    for (int i : {2, 0, 1}) {
++        setActive(windows[i], true);
++        setActive(windows[i], false);
++    }
++    EXPECT_EQ(fm::raisingOrder(windows), (std::vector<fm::FolderWindow*> {windows[2], windows[0], windows[1]}));
 +}
 +
 +TEST(MainMenuTest, TheDesktopConnectsToAServerWithoutAWindow)
