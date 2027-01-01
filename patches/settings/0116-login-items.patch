@@ -1,0 +1,1607 @@
+Login Items: what opens at login and what may start in the background
+
+A page under General, as in System Settings on a Mac. The list holds the user's own
+autostart entries, with a plus and a minus; the switches below it belong to the entries
+that packages bring along. Parts of the system are left out.
+
+KintsugiOS only: there is no request or pull request for it at Cutefish.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index e1ae89d..ce88794 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -53,6 +53,7 @@ set(SETTINGS_CORE_PAGE_SOURCES
+     keyboard/keylabels.cpp
+     language/language.cpp
+     language/region.cpp
++    loginitems/loginitems.cpp
+     network/common/networklist.cpp
+     network/common/textchecks.cpp
+     network/proxy/proxysettings.cpp
+@@ -85,6 +86,7 @@ add_library(settings-ui OBJECT
+     src/widgets/formdialog.cpp
+     src/widgets/iconbutton.cpp
+     src/widgets/imageselectionitem.cpp
++    src/widgets/listbutton.cpp
+     src/widgets/listrow.cpp
+     src/widgets/metrics.cpp
+     src/widgets/picture.cpp
+diff --git a/po/cutefish-settings.pot b/po/cutefish-settings.pot
+index 513651d..c93c068 100644
+--- a/po/cutefish-settings.pot
++++ b/po/cutefish-settings.pot
+@@ -3016,3 +3016,43 @@ msgstr ""
+ #: src/window/pagelist.cpp
+ msgid "Touch Bar, F1, F2"
+ msgstr ""
++
++#: src/window/pagelist.cpp src/pages/loginitems/loginitemspage.cpp
++msgid "Login Items"
++msgstr ""
++
++#: src/window/pagelist.cpp
++msgid "autostart, startup applications, open at login, background"
++msgstr ""
++
++#: src/pages/loginitems/loginitemspage.cpp
++msgid "Open at Login"
++msgstr ""
++
++#: src/pages/loginitems/loginitemspage.cpp
++msgid "No Items"
++msgstr ""
++
++#: src/pages/loginitems/loginitemspage.cpp
++msgid "These applications open automatically when you log in."
++msgstr ""
++
++#: src/pages/loginitems/loginitemspage.cpp
++msgid "Allow in the Background"
++msgstr ""
++
++#: src/pages/loginitems/loginitemspage.cpp
++msgid "These applications add items that start in the background when you log in. Changes take effect the next time you log in."
++msgstr ""
++
++#: src/pages/loginitems/addloginitemdialog.cpp
++msgid "Add Login Item"
++msgstr ""
++
++#: src/pages/loginitems/addloginitemdialog.cpp
++msgid "Search applications"
++msgstr ""
++
++#: src/pages/loginitems/addloginitemdialog.cpp
++msgid "No applications found"
++msgstr ""
+diff --git a/po/de.po b/po/de.po
+index 98e4904..81c1a59 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -3999,3 +3999,43 @@ msgstr "Verbinden"
+ 
+ msgid "Key"
+ msgstr "Schlüssel"
++
++#: src/window/pagelist.cpp src/pages/loginitems/loginitemspage.cpp
++msgid "Login Items"
++msgstr "Anmeldeobjekte"
++
++#: src/window/pagelist.cpp
++msgid "autostart, startup applications, open at login, background"
++msgstr "Autostart, Startprogramme, bei der Anmeldung öffnen, Hintergrund"
++
++#: src/pages/loginitems/loginitemspage.cpp
++msgid "Open at Login"
++msgstr "Bei der Anmeldung öffnen"
++
++#: src/pages/loginitems/loginitemspage.cpp
++msgid "No Items"
++msgstr "Keine Objekte"
++
++#: src/pages/loginitems/loginitemspage.cpp
++msgid "These applications open automatically when you log in."
++msgstr "Diese Programme werden automatisch geöffnet, wenn Sie sich anmelden."
++
++#: src/pages/loginitems/loginitemspage.cpp
++msgid "Allow in the Background"
++msgstr "Im Hintergrund erlauben"
++
++#: src/pages/loginitems/loginitemspage.cpp
++msgid "These applications add items that start in the background when you log in. Changes take effect the next time you log in."
++msgstr "Diese Programme haben Objekte hinzugefügt, die bei der Anmeldung im Hintergrund starten. Änderungen gelten ab der nächsten Anmeldung."
++
++#: src/pages/loginitems/addloginitemdialog.cpp
++msgid "Add Login Item"
++msgstr "Anmeldeobjekt hinzufügen"
++
++#: src/pages/loginitems/addloginitemdialog.cpp
++msgid "Search applications"
++msgstr "Programme suchen"
++
++#: src/pages/loginitems/addloginitemdialog.cpp
++msgid "No applications found"
++msgstr "Keine Programme gefunden"
+diff --git a/src/images/sidebar/dark/loginitems.svg b/src/images/sidebar/dark/loginitems.svg
+new file mode 100644
+index 0000000..03c1c3d
+--- /dev/null
++++ b/src/images/sidebar/dark/loginitems.svg
+@@ -0,0 +1,3 @@
++<svg width="16" height="16" version="1.1" viewBox="0 0 28 28" xmlns="http://www.w3.org/2000/svg">
++ <path d="M3 5.5H7V9.5H3ZM10 6.5H25V8.5H10ZM3 12H7V16H3ZM10 13H25V15H10ZM3 18.5H7V22.5H3ZM10 19.5H25V21.5H10Z" fill="#fff" fill-rule="evenodd"/>
++</svg>
+diff --git a/src/pages/general/generalpage.cpp b/src/pages/general/generalpage.cpp
+index c09fe46..ad128a9 100644
+--- a/src/pages/general/generalpage.cpp
++++ b/src/pages/general/generalpage.cpp
+@@ -34,7 +34,7 @@ public:
+         const std::vector<std::vector<std::string>> groups = {
+             {"about", "softwareupdate"},
+             {"datetime", "language"},
+-            {"defaultapps"},
++            {"defaultapps", "loginitems"},
+             {"timetravel", "startup"},
+         };
+         for (const std::vector<std::string>& group : groups) {
+diff --git a/src/pages/keyboard/inputsourcespage.cpp b/src/pages/keyboard/inputsourcespage.cpp
+index 0e6c9a4..8d2acfd 100644
+--- a/src/pages/keyboard/inputsourcespage.cpp
++++ b/src/pages/keyboard/inputsourcespage.cpp
+@@ -11,12 +11,9 @@
+ #include "pages/keyboard/keyboard.h"
+ #include "ui/cell_layout.h"
+ #include "ui/color_provider.h"
+-#include "ui/keys.h"
+-#include "ui/painter.h"
+ #include "ui/switch.h"
+-#include "ui/theme.h"
+ #include "widgets/card.h"
+-#include "widgets/colors.h"
++#include "widgets/listbutton.h"
+ #include "widgets/listrow.h"
+ #include "widgets/metrics.h"
+ #include "widgets/sections.h"
+@@ -32,70 +29,6 @@ namespace settings {
+ 
+ namespace {
+ 
+-// The plus or minus under a list, which adds to it or removes what is selected.
+-class ListButton : public View
+-{
+-public:
+-    explicit ListButton(bool plus)
+-        : m_plus(plus)
+-    {
+-    }
+-
+-    SizeF sizeHint() const override { return {32, 28}; }
+-    bool acceptsPointer() const override { return true; }
+-    bool acceptsFocus() const override { return true; }
+-
+-    std::function<void()> onClicked;
+-
+-protected:
+-    void enabledChanged() override { requestPaint(); }
+-
+-    void paint(Painter& painter) override
+-    {
+-        const Theme& theme = Theme::current();
+-        if (m_pressed || hasVisibleFocus())
+-            painter.drawRoundedRect(localRect(), {theme.smallRadius, 0, themeCorners()},
+-                                    color(SettingsColor::RowHighlight));
+-        const Color ink = isEnabled() ? theme.text : theme.disabledText;
+-        const double x = geometry().width / 2;
+-        const double y = geometry().height / 2;
+-        painter.drawLine({x - 5, y}, {x + 5, y}, ink, 1.5);
+-        if (m_plus)
+-            painter.drawLine({x, y - 5}, {x, y + 5}, ink, 1.5);
+-    }
+-
+-    void pointerPress(const PointerEvent& event) override
+-    {
+-        if (event.button != MouseButton::Left)
+-            return;
+-        m_pressed = true;
+-        requestPaint();
+-    }
+-
+-    void pointerRelease(const PointerEvent& event) override
+-    {
+-        if (event.button != MouseButton::Left || !m_pressed)
+-            return;
+-        m_pressed = false;
+-        requestPaint();
+-        if (localRect().contains(event.position) && onClicked)
+-            onClicked();
+-    }
+-
+-    bool keyPress(const KeyEvent& event) override
+-    {
+-        if (event.modifiers != NoModifier || (event.key != key::Space && event.key != key::Return))
+-            return false;
+-        if (onClicked)
+-            onClicked();
+-        return true;
+-    }
+-
+-private:
+-    const bool m_plus;
+-    bool m_pressed = false;
+-};
+-
+ class InputSourcesPage : public Page
+ {
+ public:
+diff --git a/src/pages/keyboard/layoutpage.cpp b/src/pages/keyboard/layoutpage.cpp
+index 4c0c0ad..9e77bd9 100644
+--- a/src/pages/keyboard/layoutpage.cpp
++++ b/src/pages/keyboard/layoutpage.cpp
+@@ -6,8 +6,6 @@
+ #include <string>
+ #include <vector>
+ 
+-#include <unicode/ucasemap.h>
+-
+ #include "base/i18n.h"
+ #include "base/strings.h"
+ #include "pages/keyboard/keyboard.h"
+@@ -21,6 +19,7 @@
+ #include "widgets/card.h"
+ #include "widgets/emptylistoverlay.h"
+ #include "widgets/listrow.h"
++#include "widgets/lowercase.h"
+ #include "widgets/metrics.h"
+ #include "widgets/searchfield.h"
+ #include "window/page.h"
+@@ -33,28 +32,6 @@ using cutefish::i18n::tr;
+ 
+ namespace settings {
+ 
+-// Unicode's default lower case, as JavaScript's toLowerCase() gives it.
+-static std::string lowerCase(std::string_view text)
+-{
+-    UErrorCode status = U_ZERO_ERROR;
+-    std::unique_ptr<UCaseMap, decltype(&ucasemap_close)> map(ucasemap_open("", 0, &status), ucasemap_close);
+-    if (U_FAILURE(status))
+-        return std::string(text);
+-    std::string result(text.size() + 16, '\0');
+-    int32_t length = ucasemap_utf8ToLower(map.get(), result.data(), int32_t(result.size()), text.data(),
+-                                          int32_t(text.size()), &status);
+-    if (status == U_BUFFER_OVERFLOW_ERROR) {
+-        status = U_ZERO_ERROR;
+-        result.resize(size_t(length));
+-        length = ucasemap_utf8ToLower(map.get(), result.data(), int32_t(result.size()), text.data(),
+-                                      int32_t(text.size()), &status);
+-    }
+-    if (U_FAILURE(status))
+-        return std::string(text);
+-    result.resize(size_t(length));
+-    return result;
+-}
+-
+ namespace {
+ 
+ // A row of a list where one row is selected.
+diff --git a/src/pages/loginitems/addloginitemdialog.cpp b/src/pages/loginitems/addloginitemdialog.cpp
+new file mode 100644
+index 0000000..3094bc1
+--- /dev/null
++++ b/src/pages/loginitems/addloginitemdialog.cpp
+@@ -0,0 +1,103 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "pages/loginitems/addloginitemdialog.h"
++
++#include "base/application_registry.h"
++#include "base/i18n.h"
++#include "base/strings.h"
++#include "pages/loginitems/applicationrow.h"
++#include "pages/loginitems/loginitems.h"
++#include "ui/cell_layout.h"
++#include "ui/dialog_window.h"
++#include "ui/list_view.h"
++#include "ui/theme.h"
++#include "widgets/card.h"
++#include "widgets/emptylistoverlay.h"
++#include "widgets/lowercase.h"
++#include "widgets/metrics.h"
++#include "widgets/searchfield.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using cutefish::i18n::tr;
++
++namespace settings {
++
++AddLoginItemDialog::AddLoginItemDialog(SettingsWindow& parent, LoginItems& items)
++    : FormDialog(parent, tr("Add Login Item"), 420)
++    , m_items(items)
++{
++    setFixedHeight(520);
++
++    m_search = content()->addChild<SearchField>();
++    m_search->setName("loginitems:search");
++    m_search->setPlaceholder(tr("Search applications"));
++    m_search->onTextChanged = [this] { filter(); };
++
++    Card* card = content()->addChild<Card>(Card::Style::List);
++    card->setLayoutHints({.fillWidth = true, .fillHeight = true});
++    StackView* stack = card->addChild<StackView>();
++    stack->setLayoutHints({.fillWidth = true, .fillHeight = true});
++    m_list = stack->addChild<ListView>();
++    m_list->setName("loginitems:applications");
++    m_list->setCornerRadius(Theme::current().bigRadius);
++    m_list->setElastic(false);
++    m_list->setRowHeight(metrics::rowHeight);
++    m_list->createItem = [] { return std::make_unique<ApplicationRow>(); };
++    m_list->bindItem = [this](View* item, size_t index) {
++        auto* row = static_cast<ApplicationRow*>(item);
++        const Application& application = m_shown[index];
++        row->setViewIndex(m_list, int(index));
++        row->setText(application->name);
++        row->setIcon(application->icon);
++        row->setName("application:" + application->id);
++        row->setSelected(application == m_selected);
++        row->onClicked = [this, application] { select(application); };
++    };
++    m_empty = stack->addChild<EmptyListOverlay>();
++    m_empty->label()->setText(tr("No applications found"));
++
++    RowLayout* buttons = addButtonRow();
++    buttons->addChild<DialogButton>(tr("Cancel"))->onClicked = [this] { requestClose(); };
++    m_add = buttons->addChild<DialogButton>(tr("Add"), true);
++    m_add->setName("loginitems:confirm");
++    m_add->onClicked = [this] { add(); };
++
++    onShown = [this] { m_search->setFocus(); };
++    m_registry = base::ApplicationRegistry::instance().changed.connect([this] { filter(); });
++    filter();
++}
++
++void AddLoginItemDialog::filter()
++{
++    m_shown.clear();
++    const std::string query = lowerCase(base::strings::trimmed(m_search->text()));
++    bool selectedShown = false;
++    for (const Application& application : base::ApplicationRegistry::instance().applications()) {
++        if (!m_items.canAdd(*application) || lowerCase(application->name).find(query) == std::string::npos)
++            continue;
++        m_shown.push_back(application);
++        selectedShown = selectedShown || application == m_selected;
++    }
++    if (!selectedShown)
++        m_selected.reset();
++    m_list->setRowCount(m_shown.size());
++    m_list->reload();
++    m_empty->setVisible(m_shown.empty());
++    m_add->setEnabled(bool(m_selected));
++}
++
++void AddLoginItemDialog::select(const Application& application)
++{
++    m_selected = application;
++    m_list->reload();
++    m_add->setEnabled(true);
++}
++
++void AddLoginItemDialog::add()
++{
++    if (m_selected && m_items.add(*m_selected))
++        requestClose();
++}
++
++} // namespace settings
+diff --git a/src/pages/loginitems/addloginitemdialog.h b/src/pages/loginitems/addloginitemdialog.h
+new file mode 100644
+index 0000000..d5fb7ff
+--- /dev/null
++++ b/src/pages/loginitems/addloginitemdialog.h
+@@ -0,0 +1,47 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "base/desktop_entry.h"
++#include "base/signal.h"
++#include "widgets/formdialog.h"
++
++namespace cutefish::ui {
++class DialogButton;
++class ListView;
++}
++
++namespace settings {
++
++class EmptyListOverlay;
++class LoginItems;
++class SearchField;
++
++// Chooses an application to open at login.
++class AddLoginItemDialog : public FormDialog
++{
++public:
++    AddLoginItemDialog(SettingsWindow& parent, LoginItems& items);
++
++private:
++    using Application = std::shared_ptr<const cutefish::base::DesktopEntry>;
++
++    void filter();
++    void select(const Application& application);
++    void add();
++
++    LoginItems& m_items;
++    std::vector<Application> m_shown;
++    Application m_selected;
++    SearchField* m_search;
++    cutefish::ui::ListView* m_list;
++    EmptyListOverlay* m_empty;
++    cutefish::ui::DialogButton* m_add;
++    cutefish::base::Subscription m_registry;
++};
++
++} // namespace settings
+diff --git a/src/pages/loginitems/applicationrow.h b/src/pages/loginitems/applicationrow.h
+new file mode 100644
+index 0000000..78c89a5
+--- /dev/null
++++ b/src/pages/loginitems/applicationrow.h
+@@ -0,0 +1,80 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <string>
++#include <utility>
++
++#include "ui/icon_image.h"
++#include "ui/label.h"
++#include "ui/painter.h"
++#include "ui/theme.h"
++#include "widgets/listrow.h"
++#include "widgets/metrics.h"
++
++namespace settings {
++
++// An application's picture in front of a row.
++class ApplicationIcon : public cutefish::ui::View
++{
++public:
++    explicit ApplicationIcon(std::string icon = {})
++    {
++        m_image = addChild<cutefish::ui::IconImage>(std::move(icon), 48);
++        m_image->setFallbackName("application-x-executable");
++    }
++
++    void setIcon(std::string icon) { m_image->setName(std::move(icon)); }
++    cutefish::ui::SizeF sizeHint() const override { return {24, 24}; }
++
++protected:
++    void layout() override { m_image->setGeometry(localRect()); }
++
++private:
++    cutefish::ui::IconImage* m_image;
++};
++
++// An application in a list where one is selected.
++class ApplicationRow : public ListRow
++{
++public:
++    ApplicationRow()
++    {
++        setSeparatorVisible(false);
++        m_icon = setLeading<ApplicationIcon>();
++    }
++
++    void setIcon(std::string icon) { m_icon->setIcon(std::move(icon)); }
++    void setSelected(bool selected)
++    {
++        m_selected = selected;
++        requestLayout();
++        requestPaint();
++    }
++
++protected:
++    void layout() override
++    {
++        // The row colours its label itself.
++        ListRow::layout();
++        if (m_selected && isEnabled())
++            label()->setColor(cutefish::ui::Theme::current().highlightedText);
++    }
++
++    void paint(cutefish::ui::Painter& painter) override
++    {
++        const cutefish::ui::Theme& theme = cutefish::ui::Theme::current();
++        if (m_selected)
++            painter.drawRoundedRect({metrics::xs, metrics::xxs, geometry().width - 2 * metrics::xs,
++                                     geometry().height - 2 * metrics::xxs},
++                                    {theme.smallRadius, 0, cutefish::ui::themeCorners()}, theme.highlight);
++        else
++            ListRow::paint(painter);
++    }
++
++private:
++    ApplicationIcon* m_icon;
++    bool m_selected = false;
++};
++
++} // namespace settings
+diff --git a/src/pages/loginitems/loginitems.cpp b/src/pages/loginitems/loginitems.cpp
+new file mode 100644
+index 0000000..7c0104e
+--- /dev/null
++++ b/src/pages/loginitems/loginitems.cpp
+@@ -0,0 +1,352 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "pages/loginitems/loginitems.h"
++
++#include <algorithm>
++#include <chrono>
++#include <filesystem>
++#include <optional>
++#include <set>
++#include <sstream>
++#include <string_view>
++#include <utility>
++
++#include "base/application_registry.h"
++#include "base/collator.h"
++#include "base/file.h"
++#include "base/paths.h"
++#include "base/strings.h"
++
++namespace fs = std::filesystem;
++using namespace cutefish::base;
++
++namespace settings {
++
++// The session starts these itself and skips them as autostart entries.
++static constexpr const char* kSessionPrograms[] = {
++    "cutefish-services", "cutefish-appruntime", "cutefish-filemanager", "cutefish-compositor",
++    "cutefish-polkit-agent", "xdg-user-dirs-update", "mintupdate-launcher",
++};
++
++// Parts of the system rather than applications: without them passwords for
++// networks, input methods, assistive tools or menu bar items stop working.
++static constexpr const char* kSystemParts[] = {
++    "at-spi-dbus-bus", "im-launch", "nm-applet", "spice-vdagent", "user-dirs-update-gtk", "xapp-sn-watcher",
++    "xdg-user-dirs",
++};
++static constexpr const char* kSystemPrefixes[] = {"cutefish-", "gnome-keyring-", "kintsugi", "polkit-"};
++
++static constexpr const char* kFallbackIcon = "application-x-executable";
++
++static bool contains(const std::vector<std::string>& list, const std::string& value)
++{
++    return std::find(list.begin(), list.end(), value) != list.end();
++}
++
++static bool overlap(const std::vector<std::string>& first, const std::vector<std::string>& second)
++{
++    return std::any_of(first.begin(), first.end(), [&](const std::string& value) { return contains(second, value); });
++}
++
++static std::string stem(const std::string& id)
++{
++    return id.substr(0, id.size() - std::string_view(".desktop").size());
++}
++
++static bool isSystemPart(const DesktopEntry& entry, const std::string& id)
++{
++    // Made for this desktop alone, such as the alarms of its clock.
++    if (!entry.onlyShowIn.empty() && entry.onlyShowIn.size() == 1 && entry.onlyShowIn.front() == "Cutefish")
++        return true;
++    const std::string name = stem(id);
++    return std::find(std::begin(kSystemParts), std::end(kSystemParts), name) != std::end(kSystemParts)
++        || std::any_of(std::begin(kSystemPrefixes), std::end(kSystemPrefixes),
++                       [&name](const char* prefix) { return name.starts_with(prefix); });
++}
++
++static bool isStartedBySession(const DesktopEntry& entry)
++{
++    const std::vector<std::string> command = entry.command();
++    if (command.empty())
++        return false;
++    const std::string program = fs::path(command.front()).filename().string();
++    return std::find(std::begin(kSessionPrograms), std::end(kSessionPrograms), program) != std::end(kSessionPrograms);
++}
++
++static bool isInstalled(const DesktopEntry& entry)
++{
++    const std::vector<std::string> command = entry.command();
++    return !command.empty() && !paths::findExecutable(command.front()).empty()
++        && (entry.tryExec.empty() || !paths::findExecutable(entry.tryExec).empty());
++}
++
++// The key of a line in the [Desktop Entry] group; empty for any other line.
++template<typename Line>
++static void forEachLine(const std::string& contents, const Line& visit)
++{
++    std::istringstream stream(contents);
++    std::string line;
++    bool desktopGroup = false;
++    while (std::getline(stream, line)) {
++        const std::string text(strings::trimmed(line));
++        const size_t equals = text.find('=');
++        std::string key;
++        if (text.starts_with('['))
++            desktopGroup = text == "[Desktop Entry]";
++        else if (desktopGroup && !text.starts_with('#') && equals != std::string::npos)
++            key = std::string(strings::trimmed(text.substr(0, equals)));
++        visit(line, key, key.empty() ? std::string() : std::string(strings::trimmed(text.substr(equals + 1))));
++    }
++}
++
++// Settings tools of other desktops switch an entry off with the second key.
++static bool isSwitch(const std::string& key)
++{
++    return key == "Hidden" || key == "X-GNOME-Autostart-enabled";
++}
++
++static bool isSwitchedOff(const std::string& contents)
++{
++    bool off = false;
++    forEachLine(contents, [&off](const std::string&, const std::string& key, const std::string& value) {
++        off = off || (key == "Hidden" && value == "true") || (key == "X-GNOME-Autostart-enabled" && value == "false");
++    });
++    return off;
++}
++
++// Without the lines that switch it, and with one that does when `hidden`.
++static std::string switched(const std::string& contents, bool hidden)
++{
++    std::string result;
++    forEachLine(contents, [&](const std::string& line, const std::string& key, const std::string&) {
++        if (isSwitch(key))
++            return;
++        result += line + '\n';
++        if (hidden && strings::trimmed(line) == "[Desktop Entry]")
++            result += "Hidden=true\n";
++    });
++    return result;
++}
++
++// The entry without the lines that switch it, which would leave it no name to show.
++static std::optional<DesktopEntry> parse(const std::string& id, const std::string& path, const std::string& contents)
++{
++    std::optional<DesktopEntry> entry = DesktopEntry::parse(id, path, switched(contents, false));
++    if (entry && (entry->name.empty() || entry->exec.empty()))
++        entry.reset();
++    return entry;
++}
++
++static std::vector<std::string> desktopFiles(const std::string& directory)
++{
++    std::vector<std::string> names;
++    std::error_code error;
++    for (const auto& item : fs::directory_iterator(directory, error)) {
++        const std::string name = item.path().filename().string();
++        std::error_code typeError;
++        if (name.ends_with(".desktop") && fs::is_regular_file(item.path(), typeError))
++            names.push_back(name);
++    }
++    return names;
++}
++
++// Entries for login often have no picture of their own; the application has.
++static std::string iconOf(const DesktopEntry& entry, const std::string& id)
++{
++    if (!entry.icon.empty())
++        return entry.icon;
++    const auto application = ApplicationRegistry::instance().byId(stem(id));
++    return application && !application->icon.empty() ? application->icon : kFallbackIcon;
++}
++
++static LoginItems::Directories sessionDirectories()
++{
++    LoginItems::Directories directories;
++    directories.user = paths::configHome() + "/autostart";
++    for (const std::string& directory : paths::configDirectories()) {
++        const std::string path = directory + "/autostart";
++        if (path != directories.user && !contains(directories.system, path))
++            directories.system.push_back(path);
++    }
++    return directories;
++}
++
++static LoginItems::Directories& testDirectories()
++{
++    static LoginItems::Directories directories;
++    return directories;
++}
++
++void LoginItems::setDirectories(Directories directories)
++{
++    testDirectories() = std::move(directories);
++}
++
++LoginItems::LoginItems()
++    : LoginItems(testDirectories().user.empty() ? sessionDirectories() : testDirectories())
++{
++}
++
++LoginItems::LoginItems(Directories directories)
++    : m_directories(std::move(directories))
++    , m_desktops(DesktopEntry::currentDesktops())
++{
++    if (m_desktops.empty())
++        m_desktops.push_back("Cutefish");
++    m_reload.setSingleShot(true);
++    m_reload.onTimeout = [this] {
++        watch();
++        load();
++    };
++    m_registry = ApplicationRegistry::instance().changed.connect([this] { load(); });
++    watch();
++    load();
++}
++
++// Applications add and remove themselves, too. Until the user's directory is
++// there, the one above it sees it come.
++void LoginItems::watch()
++{
++    m_watches.clear();
++    std::error_code error;
++    const std::string directory = fs::is_directory(m_directories.user, error)
++        ? m_directories.user
++        : fs::path(m_directories.user).parent_path().string();
++    if (fs::is_directory(directory, error))
++        m_watches.push_back(FileWatch::directory(
++            directory, [this](const std::string&) { m_reload.start(std::chrono::milliseconds(100)); }));
++}
++
++std::string LoginItems::systemPath(const std::string& id) const
++{
++    for (const std::string& directory : m_directories.system) {
++        std::error_code error;
++        if (fs::is_regular_file(directory + '/' + id, error))
++            return directory + '/' + id;
++    }
++    return {};
++}
++
++void LoginItems::load()
++{
++    m_opened.clear();
++    m_background.clear();
++
++    for (const std::string& id : desktopFiles(m_directories.user)) {
++        if (!systemPath(id).empty())
++            continue;
++        const auto contents = file::read(userPath(id));
++        if (!contents || isSwitchedOff(*contents))
++            continue;
++        if (const auto entry = parse(id, userPath(id), *contents))
++            m_opened.push_back({id, entry->name, iconOf(*entry, id), true});
++    }
++
++    std::set<std::string> seen;
++    for (const std::string& directory : m_directories.system) {
++        for (const std::string& id : desktopFiles(directory)) {
++            if (!seen.insert(id).second)
++                continue;
++            const std::string path = directory + '/' + id;
++            const auto contents = file::read(path);
++            // Switched off by the package itself, it is not the user's to allow.
++            if (!contents || isSwitchedOff(*contents))
++                continue;
++            const auto entry = parse(id, path, *contents);
++            if (!entry || (!entry->onlyShowIn.empty() && !overlap(entry->onlyShowIn, m_desktops))
++                || overlap(entry->notShowIn, m_desktops) || isSystemPart(*entry, id) || isStartedBySession(*entry)
++                || !isInstalled(*entry))
++                continue;
++            const auto own = file::read(userPath(id));
++            m_background.push_back({id, entry->name, iconOf(*entry, id), !own || !isSwitchedOff(*own)});
++        }
++    }
++
++    const Collator collator;
++    const auto byName = [&collator](const Item& first, const Item& second) {
++        const int order = collator.compare(first.name, second.name);
++        return order != 0 ? order < 0 : first.id < second.id;
++    };
++    std::sort(m_opened.begin(), m_opened.end(), byName);
++    std::sort(m_background.begin(), m_background.end(), byName);
++    changed.emit();
++}
++
++static std::string fileName(const DesktopEntry& application)
++{
++    const std::string name = fs::path(application.path).filename().string();
++    return application.bundle ? name + ".desktop" : name;
++}
++
++bool LoginItems::canAdd(const DesktopEntry& application) const
++{
++    // The session starts an entry's program directly, without a terminal.
++    if (application.terminal || application.exec.empty() || isStartedBySession(application))
++        return false;
++    const std::string id = fileName(application);
++    return id.ends_with(".desktop") && systemPath(id).empty()
++        && std::none_of(m_opened.begin(), m_opened.end(), [&id](const Item& item) { return item.id == id; });
++}
++
++bool LoginItems::add(const DesktopEntry& application)
++{
++    if (!canAdd(application))
++        return false;
++    std::error_code error;
++    fs::create_directories(m_directories.user, error);
++    const std::string path = userPath(fileName(application));
++    // Written through a link, a file would change what the link is to.
++    fs::remove(path, error);
++    bool added = false;
++    if (application.bundle) {
++        std::string command;
++        for (const std::string& argument : application.command())
++            command += (command.empty() ? "\"" : " \"") + argument + '"';
++        added = file::writeAtomically(path, "[Desktop Entry]\nType=Application\nName=" + application.name + "\nIcon="
++                                                + application.icon + "\nExec=" + command + "\n");
++    } else {
++        // A link, so that it follows the application's updates and ends with it.
++        fs::create_symlink(application.path, path, error);
++        added = !error;
++    }
++    watch();
++    load();
++    return added;
++}
++
++bool LoginItems::remove(const std::string& id)
++{
++    if (std::none_of(m_opened.begin(), m_opened.end(), [&id](const Item& item) { return item.id == id; }))
++        return false;
++    std::error_code error;
++    const bool removed = fs::remove(userPath(id), error);
++    load();
++    return removed;
++}
++
++bool LoginItems::setAllowed(const std::string& id, bool allowed)
++{
++    const std::string path = systemPath(id);
++    const auto contents = path.empty() ? std::nullopt : file::read(path);
++    if (!contents)
++        return false;
++    // The user's file of the same name goes before the system's.
++    const auto own = file::read(userPath(id));
++    const std::string wanted = switched(own ? *own : *contents, !allowed);
++    std::error_code error;
++    bool saved = false;
++    if (allowed && wanted == switched(*contents, false)) {
++        fs::remove(userPath(id), error);
++        saved = !error;
++    } else {
++        fs::create_directories(m_directories.user, error);
++        if (fs::is_symlink(userPath(id), error))
++            fs::remove(userPath(id), error);
++        saved = file::writeAtomically(userPath(id), wanted);
++    }
++    watch();
++    load();
++    return saved;
++}
++
++} // namespace settings
+diff --git a/src/pages/loginitems/loginitems.h b/src/pages/loginitems/loginitems.h
+new file mode 100644
+index 0000000..e2c7b7c
+--- /dev/null
++++ b/src/pages/loginitems/loginitems.h
+@@ -0,0 +1,67 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <string>
++#include <vector>
++
++#include "base/desktop_entry.h"
++#include "base/file_watcher.h"
++#include "base/signal.h"
++#include "base/timer.h"
++
++namespace settings {
++
++// What starts at login: the XDG autostart entries the session reads. The
++// user's own are the applications opened at login; the ones packages bring
++// along may start in the background, or not.
++class LoginItems
++{
++public:
++    struct Item
++    {
++        // The file's name, the same in every directory.
++        std::string id;
++        std::string name;
++        std::string icon;
++        bool allowed = true;
++    };
++    struct Directories
++    {
++        std::string user;
++        // From highest to lowest precedence.
++        std::vector<std::string> system;
++    };
++
++    LoginItems();
++    // For tests: where LoginItems() looks instead of the session's directories.
++    static void setDirectories(Directories directories);
++    explicit LoginItems(Directories directories);
++
++    const std::vector<Item>& opened() const { return m_opened; }
++    const std::vector<Item>& background() const { return m_background; }
++
++    // Whether the application can be opened at login and is not yet.
++    bool canAdd(const cutefish::base::DesktopEntry& application) const;
++    bool add(const cutefish::base::DesktopEntry& application);
++    bool remove(const std::string& id);
++    bool setAllowed(const std::string& id, bool allowed);
++
++    cutefish::base::Signal<> changed;
++
++private:
++    void load();
++    void watch();
++    std::string systemPath(const std::string& id) const;
++    std::string userPath(const std::string& id) const { return m_directories.user + '/' + id; }
++
++    Directories m_directories;
++    std::vector<std::string> m_desktops;
++    std::vector<Item> m_opened;
++    std::vector<Item> m_background;
++    std::vector<cutefish::base::FileWatch> m_watches;
++    cutefish::base::Timer m_reload;
++    cutefish::base::Subscription m_registry;
++};
++
++} // namespace settings
+diff --git a/src/pages/loginitems/loginitemspage.cpp b/src/pages/loginitems/loginitemspage.cpp
+new file mode 100644
+index 0000000..99f77e9
+--- /dev/null
++++ b/src/pages/loginitems/loginitemspage.cpp
+@@ -0,0 +1,150 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <algorithm>
++#include <memory>
++#include <string>
++
++#include "base/i18n.h"
++#include "pages/loginitems/addloginitemdialog.h"
++#include "pages/loginitems/applicationrow.h"
++#include "pages/loginitems/loginitems.h"
++#include "ui/cell_layout.h"
++#include "ui/keys.h"
++#include "ui/switch.h"
++#include "widgets/card.h"
++#include "widgets/emptylistoverlay.h"
++#include "widgets/listbutton.h"
++#include "widgets/listrow.h"
++#include "widgets/metrics.h"
++#include "widgets/sections.h"
++#include "window/page.h"
++#include "window/pagelist.h"
++#include "window/settingswindow.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using cutefish::i18n::tr;
++
++namespace settings {
++
++namespace {
++
++// As on a Mac: the applications opened at login, and below them what may
++// start in the background.
++class LoginItemsPage : public Page
++{
++public:
++    explicit LoginItemsPage(SettingsWindow& window)
++        : Page(window, tr("Login Items"))
++    {
++        Section* opened = content()->addChild<Section>(tr("Open at Login"));
++        Card* card = opened->addChild<Card>(Card::Style::List);
++        m_opened = card->addChild<ColumnLayout>();
++        m_opened->setSpacing(0);
++        m_opened->setLayoutHints({.fillWidth = true});
++        m_none = card->addChild<ListRow>(tr("No Items"));
++        m_none->setName("loginitems:none");
++        m_none->setInteractive(false);
++        m_none->setSeparatorVisible(false);
++        m_none->setEnabled(false);
++        RowLayout* buttons = card->addChild<RowLayout>();
++        buttons->setSpacing(0);
++        buttons->setPadding({metrics::xs, metrics::xs, metrics::xs, metrics::xs});
++        buttons->setLayoutHints({.fillWidth = true});
++        ListButton* add = buttons->addChild<ListButton>(true);
++        add->setName("loginitems:add");
++        add->onClicked = [this] {
++            m_dialog = std::make_unique<AddLoginItemDialog>(settingsWindow(), m_items);
++            m_dialog->onClosed = [this] { disposeDialog(m_dialog); };
++            m_dialog->show();
++        };
++        m_remove = buttons->addChild<ListButton>(false);
++        m_remove->setName("loginitems:remove");
++        m_remove->onClicked = [this] { m_items.remove(m_selected); };
++        buttons->addChild<View>()->setLayoutHints({.fillWidth = true});
++        opened->addChild<Footnote>(tr("These applications open automatically when you log in."));
++
++        m_backgroundSection = content()->addChild<Section>(tr("Allow in the Background"));
++        m_background = m_backgroundSection->addChild<Card>(Card::Style::List);
++        m_backgroundSection->addChild<Footnote>(
++            tr("These applications add items that start in the background when you log in. Changes take effect the "
++               "next time you log in."));
++
++        m_changed = m_items.changed.connect([this] { update(); });
++        update();
++    }
++
++private:
++    static void clear(View* view)
++    {
++        while (!view->children().empty())
++            view->takeChild(view->children().front().get());
++    }
++
++    void update()
++    {
++        const auto& opened = m_items.opened();
++        if (std::none_of(opened.begin(), opened.end(),
++                         [this](const LoginItems::Item& item) { return item.id == m_selected; }))
++            m_selected.clear();
++        clear(m_opened);
++        for (const LoginItems::Item& item : opened) {
++            ApplicationRow* row = m_opened->addChild<ApplicationRow>();
++            row->setText(item.name);
++            row->setIcon(item.icon);
++            row->setName("loginitem:" + item.id);
++            row->onClicked = [this, id = item.id] { select(id); };
++        }
++        m_opened->setVisible(!opened.empty());
++        m_none->setVisible(opened.empty());
++        select(m_selected);
++
++        // The switch the user has just flipped stays the one that was flipped.
++        const auto& background = m_items.background();
++        const auto& rows = m_background->children();
++        const bool same = rows.size() == background.size()
++            && std::equal(background.begin(), background.end(), rows.begin(), [](const auto& item, const auto& row) {
++                   return row->name() == "background:" + item.id;
++               });
++        if (!same) {
++            clear(m_background);
++            for (const LoginItems::Item& item : background) {
++                SwitchRow* row = m_background->addChild<SwitchRow>(item.name);
++                row->setName("background:" + item.id);
++                row->setLeading<ApplicationIcon>(item.icon);
++                row->control()->setName("allow:" + item.id);
++                row->onToggled = [this, id = item.id](bool checked) { m_items.setAllowed(id, checked); };
++            }
++        }
++        for (size_t i = 0; i < background.size(); ++i)
++            static_cast<SwitchRow*>(m_background->children()[i].get())->setChecked(background[i].allowed);
++        m_backgroundSection->setVisible(!background.empty());
++    }
++
++    void select(const std::string& id)
++    {
++        m_selected = id;
++        const auto& opened = m_items.opened();
++        for (size_t i = 0; i < opened.size(); ++i)
++            static_cast<ApplicationRow*>(m_opened->children()[i].get())->setSelected(opened[i].id == id);
++        m_remove->setEnabled(!id.empty());
++    }
++
++    LoginItems m_items;
++    base::Subscription m_changed;
++    std::unique_ptr<AddLoginItemDialog> m_dialog;
++    std::string m_selected;
++    ColumnLayout* m_opened;
++    ListRow* m_none;
++    ListButton* m_remove;
++    Section* m_backgroundSection;
++    Card* m_background;
++};
++
++} // namespace
++
++static const PageRegistration registration("loginitems", [](SettingsWindow& window) -> std::unique_ptr<Page> {
++    return std::make_unique<LoginItemsPage>(window);
++});
++
++} // namespace settings
+diff --git a/src/pages/loginitems/page.cmake b/src/pages/loginitems/page.cmake
+new file mode 100644
+index 0000000..c892b64
+--- /dev/null
++++ b/src/pages/loginitems/page.cmake
+@@ -0,0 +1,3 @@
++find_package(PkgConfig REQUIRED)
++pkg_check_modules(SettingsLoginItemsIcu REQUIRED IMPORTED_TARGET icu-uc)
++target_link_libraries(settings-core PUBLIC PkgConfig::SettingsLoginItemsIcu)
+diff --git a/src/widgets/listbutton.cpp b/src/widgets/listbutton.cpp
+new file mode 100644
+index 0000000..e9d299a
+--- /dev/null
++++ b/src/widgets/listbutton.cpp
+@@ -0,0 +1,60 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "widgets/listbutton.h"
++
++#include "ui/keys.h"
++#include "ui/painter.h"
++#include "ui/theme.h"
++#include "widgets/colors.h"
++
++using namespace cutefish::ui;
++
++namespace settings {
++
++ListButton::ListButton(bool plus)
++    : m_plus(plus)
++{
++}
++
++void ListButton::paint(Painter& painter)
++{
++    const Theme& theme = Theme::current();
++    if (m_pressed || hasVisibleFocus())
++        painter.drawRoundedRect(localRect(), {theme.smallRadius, 0, themeCorners()},
++                                color(SettingsColor::RowHighlight));
++    const Color ink = isEnabled() ? theme.text : theme.disabledText;
++    const double x = geometry().width / 2;
++    const double y = geometry().height / 2;
++    painter.drawLine({x - 5, y}, {x + 5, y}, ink, 1.5);
++    if (m_plus)
++        painter.drawLine({x, y - 5}, {x, y + 5}, ink, 1.5);
++}
++
++void ListButton::pointerPress(const PointerEvent& event)
++{
++    if (event.button != MouseButton::Left)
++        return;
++    m_pressed = true;
++    requestPaint();
++}
++
++void ListButton::pointerRelease(const PointerEvent& event)
++{
++    if (event.button != MouseButton::Left || !m_pressed)
++        return;
++    m_pressed = false;
++    requestPaint();
++    if (localRect().contains(event.position) && onClicked)
++        onClicked();
++}
++
++bool ListButton::keyPress(const KeyEvent& event)
++{
++    if (event.modifiers != NoModifier || (event.key != key::Space && event.key != key::Return))
++        return false;
++    if (onClicked)
++        onClicked();
++    return true;
++}
++
++} // namespace settings
+diff --git a/src/widgets/listbutton.h b/src/widgets/listbutton.h
+new file mode 100644
+index 0000000..cc4e3fa
+--- /dev/null
++++ b/src/widgets/listbutton.h
+@@ -0,0 +1,35 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <functional>
++
++#include "ui/view.h"
++
++namespace settings {
++
++// The plus or minus under a list, which adds to it or removes what is selected.
++class ListButton : public cutefish::ui::View
++{
++public:
++    explicit ListButton(bool plus);
++
++    cutefish::ui::SizeF sizeHint() const override { return {32, 28}; }
++    bool acceptsPointer() const override { return true; }
++    bool acceptsFocus() const override { return true; }
++
++    std::function<void()> onClicked;
++
++protected:
++    void enabledChanged() override { requestPaint(); }
++    void paint(cutefish::ui::Painter& painter) override;
++    void pointerPress(const cutefish::ui::PointerEvent& event) override;
++    void pointerRelease(const cutefish::ui::PointerEvent& event) override;
++    bool keyPress(const cutefish::ui::KeyEvent& event) override;
++
++private:
++    const bool m_plus;
++    bool m_pressed = false;
++};
++
++} // namespace settings
+diff --git a/src/widgets/lowercase.h b/src/widgets/lowercase.h
+new file mode 100644
+index 0000000..d6fd559
+--- /dev/null
++++ b/src/widgets/lowercase.h
+@@ -0,0 +1,36 @@
++// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <memory>
++#include <string>
++#include <string_view>
++
++#include <unicode/ucasemap.h>
++
++namespace settings {
++
++// Unicode's default lower case, as JavaScript's toLowerCase() gives it.
++inline std::string lowerCase(std::string_view text)
++{
++    UErrorCode status = U_ZERO_ERROR;
++    std::unique_ptr<UCaseMap, decltype(&ucasemap_close)> map(ucasemap_open("", 0, &status), ucasemap_close);
++    if (U_FAILURE(status))
++        return std::string(text);
++    std::string result(text.size() + 16, '\0');
++    int32_t length = ucasemap_utf8ToLower(map.get(), result.data(), int32_t(result.size()), text.data(),
++                                          int32_t(text.size()), &status);
++    if (status == U_BUFFER_OVERFLOW_ERROR) {
++        status = U_ZERO_ERROR;
++        result.resize(size_t(length));
++        length = ucasemap_utf8ToLower(map.get(), result.data(), int32_t(result.size()), text.data(),
++                                      int32_t(text.size()), &status);
++    }
++    if (U_FAILURE(status))
++        return std::string(text);
++    result.resize(size_t(length));
++    return result;
++}
++
++} // namespace settings
+diff --git a/src/window/pagelist.cpp b/src/window/pagelist.cpp
+index abf3f92..8c66070 100644
+--- a/src/window/pagelist.cpp
++++ b/src/window/pagelist.cpp
+@@ -117,6 +117,9 @@ static std::vector<PageInfo> makePages()
+          .icon = "softwareupdate.svg", .iconColor = Color::rgb(0x999999),
+          .keywords = trNoop("updates, upgrade, packages, security, install, restart"),
+          .parentId = "general"});
++    add({.id = "loginitems", .name = "loginitems", .title = trNoop("Login Items"), .icon = "loginitems.svg",
++         .iconColor = Color::rgb(0x999999),
++         .keywords = trNoop("autostart, startup applications, open at login, background"), .parentId = "general"});
+     // Once the computer has RescueOS
+     add({.id = "startup", .name = "startup", .title = trNoop("Startup Disk"), .icon = "startup.svg",
+          .iconColor = Color::rgb(0x999999),
+diff --git a/tests/logic/loginitems_test.cpp b/tests/logic/loginitems_test.cpp
+new file mode 100644
+index 0000000..8b2bc61
+--- /dev/null
++++ b/tests/logic/loginitems_test.cpp
+@@ -0,0 +1,158 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <gtest/gtest.h>
++
++#include <filesystem>
++#include <fstream>
++#include <unistd.h>
++
++#include "base/application_registry.h"
++#include "base/event_loop.h"
++#include "base/file.h"
++#include "pages/loginitems/loginitems.h"
++
++namespace fs = std::filesystem;
++using namespace cutefish::base;
++using namespace settings;
++
++namespace {
++
++class LoginItemsTest : public testing::Test
++{
++protected:
++    void SetUp() override
++    {
++        m_directory = fs::temp_directory_path() / ("settings-loginitems-" + std::to_string(getpid()));
++        for (const char* name : {"applications", "bundles", "system", "vendor"})
++            fs::create_directories(m_directory / name);
++        EventLoop& loop = *EventLoop::current();
++        ApplicationRegistry::setInstance(
++            loop, ApplicationRegistry::create(loop, {path("applications")}, {path("bundles")}));
++    }
++    void TearDown() override { fs::remove_all(m_directory); }
++
++    std::string path(const std::string& name) const { return (m_directory / name).string(); }
++    void write(const std::string& name, const std::string& keys) const
++    {
++        fs::create_directories(fs::path(path(name)).parent_path());
++        std::ofstream(path(name)) << "[Desktop Entry]\nType=Application\n" << keys;
++    }
++    LoginItems items() const { return LoginItems({path("user"), {path("system"), path("vendor")}}); }
++    DesktopEntry application(const std::string& id) const
++    {
++        const std::string file = path("applications/" + id);
++        return *DesktopEntry::parse(id, file, *file::read(file));
++    }
++    static std::string names(const std::vector<LoginItems::Item>& list)
++    {
++        std::string result;
++        for (const LoginItems::Item& item : list)
++            result += item.name + (item.allowed ? ";" : " (off);");
++        return result;
++    }
++
++    fs::path m_directory;
++};
++
++} // namespace
++
++TEST_F(LoginItemsTest, KeepsTheUsersApplicationsApartFromWhatPackagesBring)
++{
++    write("user/notes.desktop", "Name=Notes\nExec=sh\n");
++    write("user/broken.desktop", "Name=Broken\n");
++    write("user/off.desktop", "Name=Off\nExec=sh\nHidden=true\n");
++    write("user/share.desktop", "Name=Share\nExec=sh\nX-GNOME-Autostart-enabled=false\n");
++    write("system/share.desktop", "Name=Share\nExec=sh\nNoDisplay=true\n");
++    write("system/agent.desktop", "Name=Agent\nExec=sh\n");
++    write("vendor/agent.desktop", "Name=Masked\nExec=sh\n");
++    auto items = this->items();
++    EXPECT_EQ(names(items.opened()), "Notes;");
++    EXPECT_EQ(names(items.background()), "Agent;Share (off);");
++}
++
++TEST_F(LoginItemsTest, LeavesOutWhatIsNotTheUsersToSwitch)
++{
++    write("system/other.desktop", "Name=Other desktop\nExec=sh\nOnlyShowIn=GNOME;\n");
++    write("system/not.desktop", "Name=Not here\nExec=sh\nNotShowIn=Cutefish;\n");
++    write("system/alarms.desktop", "Name=Alarms\nExec=sh\nOnlyShowIn=Cutefish;\n");
++    write("system/nm-applet.desktop", "Name=Network\nExec=sh\n");
++    write("system/mintupdate.desktop", "Name=Updates\nExec=mintupdate-launcher\n");
++    write("system/gone.desktop", "Name=Gone\nExec=no-such-program-here\n");
++    write("system/try.desktop", "Name=Try\nExec=sh\nTryExec=no-such-program-here\n");
++    write("system/disabled.desktop", "Name=Disabled\nExec=sh\nX-GNOME-Autostart-enabled=false\n");
++    EXPECT_EQ(names(items().background()), "");
++}
++
++TEST_F(LoginItemsTest, AnAddedApplicationFollowsItsOwnFile)
++{
++    write("applications/player.desktop", "Name=Player\nIcon=player\nExec=sh %U\n");
++    write("applications/top.desktop", "Name=Top\nExec=sh\nTerminal=true\n");
++    write("applications/files.desktop", "Name=Files\nExec=cutefish-filemanager\n");
++    auto items = this->items();
++    EXPECT_FALSE(items.canAdd(application("top.desktop")));
++    EXPECT_FALSE(items.canAdd(application("files.desktop")));
++    ASSERT_TRUE(items.add(application("player.desktop")));
++    EXPECT_EQ(names(items.opened()), "Player;");
++    EXPECT_EQ(items.opened().front().icon, "player");
++    EXPECT_FALSE(items.canAdd(application("player.desktop")));
++    EXPECT_EQ(fs::read_symlink(path("user/player.desktop")), path("applications/player.desktop"));
++
++    // Gone with the application
++    fs::rename(path("applications/player.desktop"), path("applications/kept"));
++    EXPECT_EQ(names(this->items().opened()), "");
++    fs::rename(path("applications/kept"), path("applications/player.desktop"));
++
++    EXPECT_FALSE(items.remove("missing.desktop"));
++    EXPECT_TRUE(items.remove("player.desktop"));
++    EXPECT_EQ(names(items.opened()), "");
++    EXPECT_TRUE(fs::exists(path("applications/player.desktop")));
++}
++
++TEST_F(LoginItemsTest, AddsWhatWasSwitchedOffBefore)
++{
++    write("applications/player.desktop", "Name=Player\nExec=sh\n");
++    write("user/player.desktop", "Name=Player\nExec=sh\nHidden=true\n");
++    auto items = this->items();
++    ASSERT_TRUE(items.add(application("player.desktop")));
++    EXPECT_EQ(names(items.opened()), "Player;");
++}
++
++TEST_F(LoginItemsTest, AddsABundle)
++{
++    DesktopEntry bundle;
++    bundle.id = bundle.path = path("bundles/My App.app");
++    bundle.name = "My App";
++    bundle.exec = "sh \"" + bundle.path + "\"";
++    bundle.bundle = true;
++    auto items = this->items();
++    ASSERT_TRUE(items.add(bundle));
++    EXPECT_EQ(names(items.opened()), "My App;");
++    const auto saved = file::read(path("user/My App.app.desktop"));
++    ASSERT_TRUE(saved);
++    EXPECT_NE(saved->find("Exec=\"sh\" \"" + bundle.path + "\"\n"), std::string::npos) << *saved;
++}
++
++TEST_F(LoginItemsTest, SwitchingBackOnLeavesNothingBehind)
++{
++    write("system/share.desktop", "Name=Share\nName[de]=Teilen\nExec=sh\n\n[Desktop Action new]\nName=New\nExec=sh\n");
++    const auto original = file::read(path("system/share.desktop"));
++    auto items = this->items();
++    ASSERT_TRUE(items.setAllowed("share.desktop", false));
++    EXPECT_FALSE(items.background().front().allowed);
++    EXPECT_NE(file::read(path("user/share.desktop"))->find("[Desktop Entry]\nHidden=true\n"), std::string::npos);
++    ASSERT_TRUE(items.setAllowed("share.desktop", true));
++    EXPECT_TRUE(items.background().front().allowed);
++    EXPECT_FALSE(fs::exists(path("user/share.desktop")));
++    EXPECT_EQ(file::read(path("system/share.desktop")), original);
++}
++
++TEST_F(LoginItemsTest, SwitchingKeepsTheUsersOwnChanges)
++{
++    write("system/share.desktop", "Name=Share\nExec=sh\n");
++    write("user/share.desktop", "Name=Share\nExec=sh -c true\nX-GNOME-Autostart-enabled=false\n");
++    auto items = this->items();
++    EXPECT_FALSE(items.background().front().allowed);
++    ASSERT_TRUE(items.setAllowed("share.desktop", true));
++    EXPECT_TRUE(items.background().front().allowed);
++    EXPECT_EQ(file::read(path("user/share.desktop")), "[Desktop Entry]\nType=Application\nName=Share\nExec=sh -c true\n");
++}
+diff --git a/tests/scenarios/loginitems_test.cpp b/tests/scenarios/loginitems_test.cpp
+new file mode 100644
+index 0000000..e298769
+--- /dev/null
++++ b/tests/scenarios/loginitems_test.cpp
+@@ -0,0 +1,145 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <gtest/gtest.h>
++
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++
++#include "base/application_registry.h"
++#include "base/event_loop.h"
++#include "base/file.h"
++#include "pages/loginitems/loginitems.h"
++#include "scenario.h"
++#include "widgets/listrow.h"
++
++namespace fs = std::filesystem;
++using namespace cutefish::ui;
++namespace base = cutefish::base;
++
++namespace {
++
++struct LoginItemsPage : ::testing::Test
++{
++    void SetUp() override
++    {
++        ASSERT_TRUE(directory.isValid());
++        settings::LoginItems::setDirectories({directory.path() + "/home/autostart", {directory.path() + "/etc/autostart"}});
++        fs::create_directories(directory.path() + "/home");
++        for (const std::string name : {"Calendar", "Mail", "Music", "Notes"})
++            write("applications/" + name + ".desktop", name);
++        write("etc/autostart/warpinator.desktop", "Warpinator");
++        write("etc/autostart/sticky.desktop", "Sticky Notes");
++        fs::create_directories(directory.path() + "/bundles");
++        auto& loop = *base::EventLoop::current();
++        base::ApplicationRegistry::setInstance(
++            loop, base::ApplicationRegistry::create(loop, {directory.path() + "/applications"},
++                                                    {directory.path() + "/bundles"}));
++        ASSERT_TRUE(TestDriver::waitFor([] { return !base::ApplicationRegistry::instance().isLoading(); }));
++    }
++
++    void TearDown() override
++    {
++        settings::LoginItems::setDirectories({});
++        auto& loop = *base::EventLoop::current();
++        base::ApplicationRegistry::setInstance(
++            loop, base::ApplicationRegistry::create(loop, base::ApplicationRegistry::desktopPaths()));
++    }
++
++    void write(const std::string& name, const std::string& title) const
++    {
++        const std::string path = directory.path() + '/' + name;
++        fs::create_directories(fs::path(path).parent_path());
++        std::ofstream(path) << "[Desktop Entry]\nType=Application\nName=" << title << "\nExec=sh\n";
++    }
++    bool exists(const std::string& name) const { return fs::is_symlink(own(name)) || fs::exists(own(name)); }
++    std::string own(const std::string& name) const { return directory.path() + "/home/autostart/" + name; }
++    void picture(Window& window, const char* name) const
++    {
++        if (const char* shots = std::getenv("SHOTS"))
++            window.grab().savePng(std::string(shots) + "/" + name + ".png");
++    }
++
++    base::file::TemporaryDirectory directory{"/tmp", "loginitems"};
++};
++
++} // namespace
++
++TEST_F(LoginItemsPage, AddsAndRemovesAnApplication)
++{
++    Scenario scenario("general");
++    TestDriver& driver = scenario.driver;
++    driver.click("general:loginitems");
++    ASSERT_TRUE(driver.shows("page:loginitems"));
++    EXPECT_TRUE(driver.shows("loginitems:none"));
++    EXPECT_FALSE(driver.find("loginitems:remove")->isEnabled());
++
++    driver.click("loginitems:add");
++    ASSERT_TRUE(driver.dialog());
++    {
++        auto dialog = scenario.dialog();
++        EXPECT_FALSE(dialog->find("loginitems:confirm")->isEnabled());
++        dialog->typeText("MU");
++        dialog->layout();
++        EXPECT_FALSE(dialog->shows("application:Mail"));
++        dialog->click("application:Music");
++        picture(dialog->window(), "add");
++        dialog->click("loginitems:confirm");
++    }
++    ASSERT_TRUE(TestDriver::waitFor([&] { return !driver.dialog(); }));
++    driver.layout();
++    EXPECT_TRUE(driver.shows("loginitem:Music.desktop"));
++    EXPECT_FALSE(driver.shows("loginitems:none"));
++    EXPECT_TRUE(exists("Music.desktop"));
++
++    // What is opened already is not offered again.
++    driver.click("loginitems:add");
++    EXPECT_FALSE(scenario.dialog()->shows("application:Music"));
++    scenario.dialog()->typeKey(key::Escape);
++    ASSERT_TRUE(TestDriver::waitFor([&] { return !driver.dialog(); }));
++
++    driver.click("loginitem:Music.desktop");
++    EXPECT_TRUE(driver.find("loginitems:remove")->isEnabled());
++    picture(scenario.settingsWindow().window(), "page");
++    driver.click("loginitems:remove");
++    EXPECT_FALSE(exists("Music.desktop"));
++    EXPECT_TRUE(driver.shows("loginitems:none"));
++    EXPECT_FALSE(driver.find("loginitems:remove")->isEnabled());
++}
++
++TEST_F(LoginItemsPage, SwitchesWhatStartsInTheBackground)
++{
++    Scenario scenario("loginitems");
++    TestDriver& driver = scenario.driver;
++    const auto* row = driver.find<settings::SwitchRow>("background:warpinator.desktop");
++    ASSERT_TRUE(row);
++    EXPECT_TRUE(row->isChecked());
++    driver.click("allow:warpinator.desktop");
++    EXPECT_TRUE(exists("warpinator.desktop"));
++    EXPECT_FALSE(row->isChecked());
++    driver.click("allow:warpinator.desktop");
++    EXPECT_FALSE(exists("warpinator.desktop"));
++    EXPECT_TRUE(row->isChecked());
++}
++
++TEST_F(LoginItemsPage, SeesAnApplicationAddItself)
++{
++    Scenario scenario("loginitems");
++    TestDriver& driver = scenario.driver;
++    EXPECT_TRUE(driver.shows("loginitems:none"));
++    write("home/autostart/chat.desktop", "Chat");
++    EXPECT_TRUE(TestDriver::waitFor([&] {
++        driver.layout();
++        return driver.shows("loginitem:chat.desktop");
++    }));
++}
++
++TEST_F(LoginItemsPage, SearchFindsItUnderItsOtherNames)
++{
++    Scenario scenario;
++    TestDriver& driver = scenario.driver;
++    driver.setKeyboardFocus(true);
++    driver.typeKey(key::letter('f'), ControlModifier);
++    driver.typeText("autostart");
++    EXPECT_TRUE(driver.shows("result:loginitems"));
++}

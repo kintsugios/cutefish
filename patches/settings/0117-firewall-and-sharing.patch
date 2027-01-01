@@ -1,0 +1,900 @@
+Firewall under Network, Sharing under General
+
+As in System Settings on a Mac: a switch for the firewall, with the options to block all
+incoming connections and the stealth mode, and Remote Login with the name of the computer
+in the local network. The package kintsugios-sharing does the work; without it neither
+page is there.
+
+KintsugiOS only: there is no request or pull request for it at Cutefish.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ce88794..41415bf 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -62,6 +62,7 @@ set(SETTINGS_CORE_PAGE_SOURCES
+     printers/paper.cpp
+     printers/printers.cpp
+     printers/printertexts.cpp
++    sharing/sharingtool.cpp
+     shortcuts/shortcutsmodel.cpp
+     softwareupdate/softwareupdate.cpp
+     wallpaper/wallpapers.cpp
+diff --git a/po/cutefish-settings.pot b/po/cutefish-settings.pot
+index c93c068..ce32b41 100644
+--- a/po/cutefish-settings.pot
++++ b/po/cutefish-settings.pot
+@@ -3056,3 +3056,96 @@ msgstr ""
+ #: src/pages/loginitems/addloginitemdialog.cpp
+ msgid "No applications found"
+ msgstr ""
++
++#: src/window/pagelist.cpp src/pages/sharing/sharingpage.cpp
++msgid "Sharing"
++msgstr ""
++
++#: src/window/pagelist.cpp
++msgid "remote login, SSH, SFTP, hostname, Bonjour"
++msgstr ""
++
++#: src/window/pagelist.cpp src/pages/sharing/firewallpage.cpp
++msgid "Firewall"
++msgstr ""
++
++#: src/window/pagelist.cpp
++msgid "incoming connections, block, stealth mode, ports, security"
++msgstr ""
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "Firewall Options"
++msgstr ""
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "Block all incoming connections"
++msgstr ""
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "Blocks all incoming connections except those required for basic internet services, such as DHCP and Bonjour. Remote login and other sharing services do not work then."
++msgstr ""
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "Enable stealth mode"
++msgstr ""
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "This computer does not answer attempts to find it in the network, such as a ping, or connections to closed ports."
++msgstr ""
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "OK"
++msgstr ""
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "The firewall could not be changed."
++msgstr ""
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "Options…"
++msgstr ""
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "The firewall is turned off. All incoming connections to this computer are allowed."
++msgstr ""
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "The firewall is turned on and blocks all incoming connections to this computer."
++msgstr ""
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "The firewall is turned on. Only services that are turned on in Sharing accept incoming connections."
++msgstr ""
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Advanced"
++msgstr ""
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Remote Login"
++msgstr ""
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Sharing could not be changed."
++msgstr ""
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Local hostname"
++msgstr ""
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Computers on your local network can access this computer at this address."
++msgstr ""
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Lets users of other computers access this computer over SSH and SFTP."
++msgstr ""
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Remote Login is on, but the firewall blocks all incoming connections."
++msgstr ""
++
++#: src/pages/sharing/sharingpage.cpp
++#, python-brace-format
++msgid "To log in to this computer from another one, type: {command}"
++msgstr ""
+diff --git a/po/de.po b/po/de.po
+index 81c1a59..f6c4c06 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -4039,3 +4039,96 @@ msgstr "Programme suchen"
+ #: src/pages/loginitems/addloginitemdialog.cpp
+ msgid "No applications found"
+ msgstr "Keine Programme gefunden"
++
++#: src/window/pagelist.cpp src/pages/sharing/sharingpage.cpp
++msgid "Sharing"
++msgstr "Teilen"
++
++#: src/window/pagelist.cpp
++msgid "remote login, SSH, SFTP, hostname, Bonjour"
++msgstr "entfernte Anmeldung, SSH, SFTP, Hostname, Bonjour, Freigaben"
++
++#: src/window/pagelist.cpp src/pages/sharing/firewallpage.cpp
++msgid "Firewall"
++msgstr "Firewall"
++
++#: src/window/pagelist.cpp
++msgid "incoming connections, block, stealth mode, ports, security"
++msgstr "eingehende Verbindungen, blockieren, Tarnmodus, Ports, Sicherheit"
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "Firewall Options"
++msgstr "Firewall-Optionen"
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "Block all incoming connections"
++msgstr "Alle eingehenden Verbindungen blockieren"
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "Blocks all incoming connections except those required for basic internet services, such as DHCP and Bonjour. Remote login and other sharing services do not work then."
++msgstr "Blockiert alle eingehenden Verbindungen mit Ausnahme derer, die für grundlegende Internetdienste erforderlich sind, z. B. DHCP und Bonjour. Die entfernte Anmeldung und andere Freigaben funktionieren dann nicht."
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "Enable stealth mode"
++msgstr "Tarnmodus aktivieren"
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "This computer does not answer attempts to find it in the network, such as a ping, or connections to closed ports."
++msgstr "Dieser Computer antwortet nicht auf Versuche, ihn im Netzwerk zu finden, etwa mit einem Ping, und nicht auf Verbindungen zu geschlossenen Ports."
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "OK"
++msgstr "OK"
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "The firewall could not be changed."
++msgstr "Die Firewall konnte nicht geändert werden."
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "Options…"
++msgstr "Optionen …"
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "The firewall is turned off. All incoming connections to this computer are allowed."
++msgstr "Die Firewall ist deaktiviert. Alle eingehenden Verbindungen zu diesem Computer sind erlaubt."
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "The firewall is turned on and blocks all incoming connections to this computer."
++msgstr "Die Firewall ist aktiviert und blockiert alle eingehenden Verbindungen zu diesem Computer."
++
++#: src/pages/sharing/firewallpage.cpp
++msgid "The firewall is turned on. Only services that are turned on in Sharing accept incoming connections."
++msgstr "Die Firewall ist aktiviert. Nur Dienste, die unter „Teilen“ eingeschaltet sind, nehmen eingehende Verbindungen an."
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Advanced"
++msgstr "Erweitert"
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Remote Login"
++msgstr "Entfernte Anmeldung"
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Sharing could not be changed."
++msgstr "Die Freigabe konnte nicht geändert werden."
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Local hostname"
++msgstr "Lokaler Hostname"
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Computers on your local network can access this computer at this address."
++msgstr "Computer in Ihrem lokalen Netzwerk erreichen diesen Computer unter dieser Adresse."
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Lets users of other computers access this computer over SSH and SFTP."
++msgstr "Erlaubt Benutzern anderer Computer, über SSH und SFTP auf diesen Computer zuzugreifen."
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Remote Login is on, but the firewall blocks all incoming connections."
++msgstr "Die entfernte Anmeldung ist eingeschaltet, aber die Firewall blockiert alle eingehenden Verbindungen."
++
++#: src/pages/sharing/sharingpage.cpp
++#, python-brace-format
++msgid "To log in to this computer from another one, type: {command}"
++msgstr "Geben Sie auf einem anderen Computer Folgendes ein, um sich bei diesem Computer anzumelden: {command}"
+diff --git a/src/images/sidebar/dark/firewall.svg b/src/images/sidebar/dark/firewall.svg
+new file mode 100644
+index 0000000..73d7dab
+--- /dev/null
++++ b/src/images/sidebar/dark/firewall.svg
+@@ -0,0 +1,3 @@
++<svg width="16" height="16" version="1.1" viewBox="0 0 28 28" xmlns="http://www.w3.org/2000/svg">
++ <path d="M3 5H13V10.5H3ZM15 5H25V10.5H15ZM3 12.3H7V17.7H3ZM9 12.3H19V17.7H9ZM21 12.3H25V17.7H21ZM3 19.5H13V25H3ZM15 19.5H25V25H15Z" fill="#fff"/>
++</svg>
+diff --git a/src/pages/general/generalpage.cpp b/src/pages/general/generalpage.cpp
+index ad128a9..4eeb24c 100644
+--- a/src/pages/general/generalpage.cpp
++++ b/src/pages/general/generalpage.cpp
+@@ -34,7 +34,7 @@ public:
+         const std::vector<std::vector<std::string>> groups = {
+             {"about", "softwareupdate"},
+             {"datetime", "language"},
+-            {"defaultapps", "loginitems"},
++            {"defaultapps", "loginitems", "sharing"},
+             {"timetravel", "startup"},
+         };
+         for (const std::vector<std::string>& group : groups) {
+diff --git a/src/pages/network/networkpage.cpp b/src/pages/network/networkpage.cpp
+index 15e543d..a562ec5 100644
+--- a/src/pages/network/networkpage.cpp
++++ b/src/pages/network/networkpage.cpp
+@@ -4,6 +4,7 @@
+ #include "base/i18n.h"
+ #include "cutefish/networkmanager/connections.h"
+ #include "cutefish/networkmanager/handler.h"
++#include "pages/sharing/sharingtool.h"
+ #include "ui/cell_layout.h"
+ #include "widgets/card.h"
+ #include "widgets/listrow.h"
+@@ -43,6 +44,12 @@ public:
+         m_hotspot->setLeading<RowIcon>("network-wireless-hotspot", Color::rgb(0x2EBC6B));
+         m_hotspot->onClicked = [this] { settingsWindow().pushPage("hotspot"); };
+ 
++        NavigationItem* firewall = card->addChild<NavigationItem>(tr("Firewall"));
++        firewall->setName("network:firewall");
++        firewall->setLeading<RowIcon>("firewall.svg", Color::rgb(0xFE8433));
++        firewall->onClicked = [this] { settingsWindow().pushPage("firewall"); };
++        firewall->setVisible(SharingTool::isInstalled());
++
+         m_subscriptions.push_back(m_enabled.changed.connect([this] { update(); }));
+         m_subscriptions.push_back(m_handler.hotspotSupportedChanged.connect([this] { update(); }));
+         update();
+diff --git a/src/pages/sharing/firewallpage.cpp b/src/pages/sharing/firewallpage.cpp
+new file mode 100644
+index 0000000..a8040b8
+--- /dev/null
++++ b/src/pages/sharing/firewallpage.cpp
+@@ -0,0 +1,140 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <memory>
++#include <string>
++
++#include "base/i18n.h"
++#include "pages/sharing/sharingtool.h"
++#include "pages/sharing/sharingwatch.h"
++#include "ui/button.h"
++#include "ui/cell_layout.h"
++#include "ui/color_provider.h"
++#include "ui/dialog_window.h"
++#include "ui/switch.h"
++#include "widgets/card.h"
++#include "widgets/formdialog.h"
++#include "widgets/listrow.h"
++#include "widgets/sections.h"
++#include "window/page.h"
++#include "window/pagelist.h"
++#include "window/settingswindow.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using cutefish::i18n::tr;
++
++namespace settings {
++
++namespace {
++
++// What the button "Options…" opens; nothing changes before OK.
++class FirewallOptionsDialog : public FormDialog
++{
++public:
++    FirewallOptionsDialog(SettingsWindow& parent, SharingTool& tool)
++        : FormDialog(parent, tr("Firewall Options"), 480)
++    {
++        SwitchRow* blockAll = addOption(
++            tr("Block all incoming connections"),
++            tr("Blocks all incoming connections except those required for basic internet services, such as DHCP and "
++               "Bonjour. Remote login and other sharing services do not work then."));
++        blockAll->control()->setName("firewall:blockAll");
++        blockAll->setChecked(tool.state().blockAll);
++        SwitchRow* stealth = addOption(
++            tr("Enable stealth mode"),
++            tr("This computer does not answer attempts to find it in the network, such as a ping, or connections to "
++               "closed ports."));
++        stealth->control()->setName("firewall:stealth");
++        stealth->setChecked(tool.state().stealth);
++
++        RowLayout* buttons = addButtonRow();
++        buttons->addChild<DialogButton>(tr("Cancel"))->onClicked = [this] { requestClose(); };
++        DialogButton* confirm = buttons->addChild<DialogButton>(tr("OK"), true);
++        confirm->setName("firewall:confirm");
++        confirm->onClicked = [this, &tool, blockAll, stealth] {
++            const SharingTool::State state = tool.state();
++            if (blockAll->isChecked() != state.blockAll)
++                tool.set("block-all", blockAll->isChecked());
++            if (stealth->isChecked() != state.stealth)
++                tool.set("stealth", stealth->isChecked());
++            requestClose();
++        };
++    }
++
++private:
++    SwitchRow* addOption(const char* title, const char* explanation)
++    {
++        Section* section = content()->addChild<Section>();
++        section->title()->setVisible(false);
++        SwitchRow* row = section->addChild<Card>(Card::Style::List)->addChild<SwitchRow>(title);
++        section->addChild<Footnote>(explanation);
++        return row;
++    }
++};
++
++class FirewallPage : public Page
++{
++public:
++    explicit FirewallPage(SettingsWindow& window)
++        : Page(window, tr("Firewall"))
++    {
++        Card* card = content()->addChild<Card>(Card::Style::List);
++        m_switch = card->addChild<SwitchRow>(tr("Firewall"));
++        m_switch->control()->setName("firewall:switch");
++        m_switch->onToggled = [this](bool on) { m_tool.set("firewall", on); };
++        m_note = content()->addChild<Footnote>();
++        m_problem = content()->addChild<Footnote>(tr("The firewall could not be changed."));
++        m_problem->setName("firewall:problem");
++        m_problem->setColor(accent::red);
++        RowLayout* buttons = content()->addChild<RowLayout>();
++        buttons->setLayoutHints({.fillWidth = true});
++        buttons->addChild<View>()->setLayoutHints({.fillWidth = true});
++        m_options = buttons->addChild<Button>(tr("Options…"));
++        m_options->setName("firewall:options");
++        m_options->onClicked = [this] {
++            m_dialog = std::make_unique<FirewallOptionsDialog>(settingsWindow(), m_tool);
++            m_dialog->onClosed = [this] { disposeDialog(m_dialog); };
++            m_dialog->show();
++        };
++        m_changed = m_tool.changed.connect([this] { update(); });
++        update();
++        m_tool.reload();
++    }
++
++private:
++    void update()
++    {
++        const SharingTool::State& state = m_tool.state();
++        // While a change is made, the switch stays as the user has put it
++        if (!m_tool.isBusy())
++            m_switch->setChecked(state.firewall);
++        m_switch->control()->setEnabled(!m_tool.isBusy());
++        m_options->setEnabled(!m_tool.isBusy() && state.firewall);
++        m_note->setText(!state.firewall
++                            ? tr("The firewall is turned off. All incoming connections to this computer are allowed.")
++                        : state.blockAll
++                            ? tr("The firewall is turned on and blocks all incoming connections to this computer.")
++                            : tr("The firewall is turned on. Only services that are turned on in Sharing accept "
++                                 "incoming connections."));
++        m_problem->setVisible(m_tool.hasFailed());
++    }
++
++    SharingTool m_tool;
++    base::Subscription m_changed;
++    std::unique_ptr<FirewallOptionsDialog> m_dialog;
++    SwitchRow* m_switch;
++    Button* m_options;
++    Footnote* m_note;
++    Footnote* m_problem;
++};
++
++} // namespace
++
++static const PageRegistration registration(
++    "firewall",
++    [](SettingsWindow& window) -> std::unique_ptr<Page> { return std::make_unique<FirewallPage>(window); },
++    [](SettingsWindow&, AvailabilityCallback callback) -> std::unique_ptr<AvailabilityWatch> {
++        return std::make_unique<SharingWatch>(std::move(callback));
++    });
++
++} // namespace settings
+diff --git a/src/pages/sharing/sharingpage.cpp b/src/pages/sharing/sharingpage.cpp
+new file mode 100644
+index 0000000..7dab9e5
+--- /dev/null
++++ b/src/pages/sharing/sharingpage.cpp
+@@ -0,0 +1,104 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <memory>
++#include <string>
++#include <utility>
++
++#include <pwd.h>
++#include <unistd.h>
++
++#include "base/i18n.h"
++#include "pages/sharing/sharingtool.h"
++#include "pages/sharing/sharingwatch.h"
++#include "ui/cell_layout.h"
++#include "ui/color_provider.h"
++#include "ui/switch.h"
++#include "widgets/card.h"
++#include "widgets/listrow.h"
++#include "widgets/rowicon.h"
++#include "widgets/sections.h"
++#include "window/page.h"
++#include "window/pagelist.h"
++#include "window/settingswindow.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using cutefish::i18n::tr;
++
++namespace settings {
++
++namespace {
++
++// Under this name Bonjour finds the computer in the local network.
++std::string localHostName()
++{
++    char name[256] = {};
++    gethostname(name, sizeof name - 1);
++    const std::string host(name);
++    return host.substr(0, host.find('.')) + ".local";
++}
++
++std::string userName()
++{
++    const passwd* user = getpwuid(getuid());
++    return user ? user->pw_name : std::string();
++}
++
++class SharingPage : public Page
++{
++public:
++    explicit SharingPage(SettingsWindow& window)
++        : Page(window, tr("Sharing"))
++    {
++        Section* section = content()->addChild<Section>(tr("Advanced"));
++        Card* card = section->addChild<Card>(Card::Style::List);
++        m_remoteLogin = card->addChild<SwitchRow>(tr("Remote Login"));
++        m_remoteLogin->control()->setName("sharing:remoteLogin");
++        m_remoteLogin->setLeading<RowIcon>("network.svg", Color::rgb(0x999999));
++        m_remoteLogin->onToggled = [this](bool on) { m_tool.set("remote-login", on); };
++        m_note = section->addChild<Footnote>();
++        m_note->setName("sharing:note");
++        m_problem = section->addChild<Footnote>(tr("Sharing could not be changed."));
++        m_problem->setName("sharing:problem");
++        m_problem->setColor(accent::red);
++        m_hostName = content()->addChild<Card>(Card::Style::List)->addChild<InfoRow>(tr("Local hostname"), localHostName());
++        content()->addChild<Footnote>(tr("Computers on your local network can access this computer at this address."));
++        m_changed = m_tool.changed.connect([this] { update(); });
++        update();
++        m_tool.reload();
++    }
++
++private:
++    void update()
++    {
++        const SharingTool::State& state = m_tool.state();
++        if (!m_tool.isBusy())
++            m_remoteLogin->setChecked(state.remoteLogin);
++        m_remoteLogin->control()->setEnabled(!m_tool.isBusy() && state.remoteLoginAvailable);
++        m_note->setText(!state.remoteLogin
++                            ? tr("Lets users of other computers access this computer over SSH and SFTP.")
++                        : state.firewall && state.blockAll
++                            ? tr("Remote Login is on, but the firewall blocks all incoming connections.")
++                            : i18n::format(tr("To log in to this computer from another one, type: {command}"),
++                                           {{"command", "ssh " + userName() + "@" + localHostName()}}));
++        m_problem->setVisible(m_tool.hasFailed());
++    }
++
++    SharingTool m_tool;
++    base::Subscription m_changed;
++    SwitchRow* m_remoteLogin;
++    InfoRow* m_hostName;
++    Footnote* m_note;
++    Footnote* m_problem;
++};
++
++} // namespace
++
++static const PageRegistration registration(
++    "sharing",
++    [](SettingsWindow& window) -> std::unique_ptr<Page> { return std::make_unique<SharingPage>(window); },
++    [](SettingsWindow&, AvailabilityCallback callback) -> std::unique_ptr<AvailabilityWatch> {
++        return std::make_unique<SharingWatch>(std::move(callback));
++    });
++
++} // namespace settings
+diff --git a/src/pages/sharing/sharingtool.cpp b/src/pages/sharing/sharingtool.cpp
+new file mode 100644
+index 0000000..9074d2f
+--- /dev/null
++++ b/src/pages/sharing/sharingtool.cpp
+@@ -0,0 +1,104 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "pages/sharing/sharingtool.h"
++
++#include <chrono>
++#include <cstdlib>
++#include <optional>
++
++#include <unistd.h>
++
++#include "base/json.h"
++
++using namespace cutefish;
++
++namespace settings {
++
++// pkexec's own exit codes: not allowed, and the question for it dismissed.
++static constexpr int kNotAuthorized = 127;
++static constexpr int kDismissed = 126;
++
++// For tests, called without pkexec
++static const char* testTool()
++{
++    return std::getenv("KINTSUGIOS_SHARING");
++}
++
++static const char* tool()
++{
++    return testTool() ? testTool() : "/usr/sbin/kintsugios-sharing";
++}
++
++SharingTool::SharingTool()
++{
++    m_after.setSingleShot(true);
++}
++
++bool SharingTool::isInstalled()
++{
++    return access(tool(), X_OK) == 0;
++}
++
++void SharingTool::read(const std::string& output)
++{
++    const std::optional<base::json::Value> value = base::json::Value::parse(output);
++    if (!value)
++        return;
++    m_state.firewall = (*value)["firewall"].toBool();
++    m_state.blockAll = (*value)["block-all"].toBool();
++    m_state.stealth = (*value)["stealth"].toBool();
++    m_state.remoteLogin = (*value)["remote-login"].toBool();
++    m_state.remoteLoginAvailable = (*value)["remote-login-available"].toBool();
++}
++
++void SharingTool::reload()
++{
++    if (m_process.isRunning())
++        return;
++    m_settled = false;
++    m_process.onFinished = [this](int exitCode, bool crashed) {
++        if (exitCode == 0 && !crashed)
++            read(m_process.standardOutput());
++        if (!m_waiting.empty()) {
++            m_after.onTimeout = [this] { next(); };
++            m_after.start(std::chrono::milliseconds(0));
++        }
++        m_settled = m_waiting.empty();
++        changed.emit();
++    };
++    if (!m_process.start(tool(), {"status"}))
++        m_process.onFinished(-1, true);
++}
++
++void SharingTool::set(const std::string& option, bool on)
++{
++    m_failed = false;
++    m_settled = false;
++    m_waiting.emplace_back(option, on);
++    if (!m_process.isRunning() && !m_after.isActive())
++        next();
++    changed.emit();
++}
++
++void SharingTool::next()
++{
++    if (m_waiting.empty() || m_process.isRunning())
++        return;
++    const auto [option, on] = m_waiting.front();
++    m_waiting.pop_front();
++    m_process.onFinished = [this](int exitCode, bool crashed) {
++        const bool dismissed = exitCode == kDismissed || exitCode == kNotAuthorized;
++        m_failed = crashed || (exitCode != 0 && !dismissed);
++        // Without permission for one, no further questions
++        if (exitCode != 0 || crashed)
++            m_waiting.clear();
++        // What is true now, whether it worked or not
++        m_after.onTimeout = [this] { m_waiting.empty() ? reload() : next(); };
++        m_after.start(std::chrono::milliseconds(0));
++    };
++    const char* state = on ? "on" : "off";
++    if (!(testTool() ? m_process.start(tool(), {option, state}) : m_process.start("pkexec", {tool(), option, state})))
++        m_process.onFinished(-1, true);
++}
++
++} // namespace settings
+diff --git a/src/pages/sharing/sharingtool.h b/src/pages/sharing/sharingtool.h
+new file mode 100644
+index 0000000..6ceeee3
+--- /dev/null
++++ b/src/pages/sharing/sharingtool.h
+@@ -0,0 +1,58 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <deque>
++#include <string>
++#include <utility>
++
++#include "base/process.h"
++#include "base/signal.h"
++#include "base/timer.h"
++
++namespace settings {
++
++// The package kintsugios-sharing: the firewall and the sharing services.
++// Everybody may read the state, changes ask for an administrator.
++class SharingTool
++{
++public:
++    struct State
++    {
++        bool firewall = false;
++        bool blockAll = false;
++        bool stealth = false;
++        bool remoteLogin = false;
++        bool remoteLoginAvailable = false;
++    };
++
++    SharingTool();
++
++    static bool isInstalled();
++
++    const State& state() const { return m_state; }
++    // Until the first answer, and while a change is made.
++    bool isBusy() const { return !m_settled; }
++    // The last change did not work, other than by being dismissed.
++    bool hasFailed() const { return m_failed; }
++
++    void reload();
++    // One after the other, in the order they were asked for.
++    void set(const std::string& option, bool on);
++
++    cutefish::base::Signal<> changed;
++
++private:
++    void next();
++    void read(const std::string& output);
++
++    State m_state;
++    bool m_settled = false;
++    bool m_failed = false;
++    std::deque<std::pair<std::string, bool>> m_waiting;
++    cutefish::base::Process m_process;
++    // A process can be started again only once its end has been handled.
++    cutefish::base::Timer m_after;
++};
++
++} // namespace settings
+diff --git a/src/pages/sharing/sharingwatch.h b/src/pages/sharing/sharingwatch.h
+new file mode 100644
+index 0000000..939e564
+--- /dev/null
++++ b/src/pages/sharing/sharingwatch.h
+@@ -0,0 +1,29 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <chrono>
++#include <utility>
++
++#include "base/timer.h"
++#include "pages/sharing/sharingtool.h"
++#include "window/pagelist.h"
++
++namespace settings {
++
++// The pages are there once the package is.
++class SharingWatch : public AvailabilityWatch
++{
++public:
++    explicit SharingWatch(AvailabilityCallback callback)
++    {
++        m_answer.setSingleShot(true);
++        m_answer.onTimeout = [callback = std::move(callback)] { callback(SharingTool::isInstalled()); };
++        m_answer.start(std::chrono::milliseconds(0));
++    }
++
++private:
++    cutefish::base::Timer m_answer;
++};
++
++} // namespace settings
+diff --git a/src/window/pagelist.cpp b/src/window/pagelist.cpp
+index 8c66070..995936d 100644
+--- a/src/window/pagelist.cpp
++++ b/src/window/pagelist.cpp
+@@ -120,6 +120,15 @@ static std::vector<PageInfo> makePages()
+     add({.id = "loginitems", .name = "loginitems", .title = trNoop("Login Items"), .icon = "loginitems.svg",
+          .iconColor = Color::rgb(0x999999),
+          .keywords = trNoop("autostart, startup applications, open at login, background"), .parentId = "general"});
++    // Both once the package kintsugios-sharing is installed
++    add({.id = "sharing", .name = "sharing", .title = trNoop("Sharing"), .icon = "network.svg",
++         .iconColor = Color::rgb(0x999999),
++         .keywords = trNoop("remote login, SSH, SFTP, hostname, Bonjour"), .parentId = "general",
++         .initiallyAvailable = false});
++    add({.id = "firewall", .name = "firewall", .title = trNoop("Firewall"), .icon = "firewall.svg",
++         .iconColor = Color::rgb(0xFE8433),
++         .keywords = trNoop("incoming connections, block, stealth mode, ports, security"), .parentId = "network",
++         .initiallyAvailable = false});
+     // Once the computer has RescueOS
+     add({.id = "startup", .name = "startup", .title = trNoop("Startup Disk"), .icon = "startup.svg",
+          .iconColor = Color::rgb(0x999999),
+diff --git a/tests/scenarios/sharing_test.cpp b/tests/scenarios/sharing_test.cpp
+new file mode 100644
+index 0000000..a40004f
+--- /dev/null
++++ b/tests/scenarios/sharing_test.cpp
+@@ -0,0 +1,139 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <gtest/gtest.h>
++
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++
++#include "base/file.h"
++#include "scenario.h"
++#include "ui/switch.h"
++
++using namespace cutefish::ui;
++namespace base = cutefish::base;
++
++namespace {
++
++// Stands in for kintsugios-sharing: a file for each option that is on, and a list of what was asked.
++struct SharingTest : ::testing::Test
++{
++    void SetUp() override
++    {
++        std::ofstream(tool()) << "#!/bin/sh\ncd '" << directory.path() << R"('
++has() { [ -e "on-$1" ] && printf true || printf false; }
++if [ "$1" = status ]; then
++  echo "{\"firewall\": $(has firewall), \"block-all\": $(has block-all), \"stealth\": $(has stealth), \"remote-login\": $(has remote-login), \"remote-login-available\": true}"
++  exit
++fi
++echo "$1 $2" >>asked
++[ -e fail ] && exit $(cat fail)
++if [ "$2" = on ]; then touch "on-$1"; else rm "on-$1"; fi
++)";
++        std::filesystem::permissions(tool(), std::filesystem::perms::owner_all);
++        setenv("KINTSUGIOS_SHARING", tool().c_str(), 1);
++    }
++    void TearDown() override { unsetenv("KINTSUGIOS_SHARING"); }
++
++    std::string tool() const { return directory.path() + "/tool"; }
++    std::string asked() const { return base::file::read(directory.path() + "/asked").value_or(""); }
++    void put(const char* name, const char* text = "") const { std::ofstream(directory.path() + '/' + name) << text; }
++    static bool ready(TestDriver& driver, const char* name)
++    {
++        return TestDriver::waitFor([&] { return driver.find(name)->isEnabled(); });
++    }
++    static bool isOn(TestDriver& driver, const char* name) { return driver.find<Switch>(name)->isChecked(); }
++    static void picture(Window& window, const char* name)
++    {
++        if (const char* shots = std::getenv("SHOTS"))
++            window.grab().savePng(std::string(shots) + "/" + name + ".png");
++    }
++
++    base::file::TemporaryDirectory directory{"/tmp", "sharing"};
++};
++
++} // namespace
++
++TEST_F(SharingTest, TheFirewallIsSwitchedAndSetUp)
++{
++    Scenario scenario("network");
++    TestDriver& driver = scenario.driver;
++    driver.click("network:firewall");
++    ASSERT_TRUE(driver.shows("page:firewall"));
++    ASSERT_TRUE(ready(driver, "firewall:switch"));
++    EXPECT_FALSE(isOn(driver, "firewall:switch"));
++    EXPECT_FALSE(driver.find("firewall:options")->isEnabled());
++
++    driver.click("firewall:switch");
++    ASSERT_TRUE(ready(driver, "firewall:options"));
++    EXPECT_TRUE(isOn(driver, "firewall:switch"));
++    driver.layout();
++    picture(scenario.settingsWindow().window(), "firewall");
++
++    driver.click("firewall:options");
++    ASSERT_TRUE(driver.dialog());
++    {
++        auto dialog = scenario.dialog();
++        dialog->click("firewall:blockAll");
++        dialog->click("firewall:stealth");
++        picture(dialog->window(), "options");
++        EXPECT_EQ(asked(), "firewall on\n");
++        dialog->click("firewall:confirm");
++    }
++    EXPECT_TRUE(TestDriver::waitFor([&] { return asked() == "firewall on\nblock-all on\nstealth on\n"; })) << asked();
++    ASSERT_TRUE(TestDriver::waitFor([&] { return !driver.dialog(); }));
++    ASSERT_TRUE(ready(driver, "firewall:options"));
++
++    // Unchanged, nothing is asked for.
++    driver.click("firewall:options");
++    EXPECT_TRUE(isOn(*scenario.dialog(), "firewall:stealth"));
++    scenario.dialog()->click("firewall:confirm");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return !driver.dialog(); }));
++    EXPECT_EQ(asked(), "firewall on\nblock-all on\nstealth on\n");
++}
++
++TEST_F(SharingTest, ADismissedQuestionPutsTheSwitchBack)
++{
++    put("fail", "126");
++    Scenario scenario("firewall");
++    TestDriver& driver = scenario.driver;
++    ASSERT_TRUE(ready(driver, "firewall:switch"));
++    driver.click("firewall:switch");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return !asked().empty(); }));
++    ASSERT_TRUE(ready(driver, "firewall:switch"));
++    EXPECT_FALSE(isOn(driver, "firewall:switch"));
++    EXPECT_FALSE(driver.shows("firewall:problem"));
++
++    put("fail", "1");
++    driver.click("firewall:switch");
++    EXPECT_TRUE(TestDriver::waitFor([&] { return driver.shows("firewall:problem"); }));
++    ASSERT_TRUE(ready(driver, "firewall:switch"));
++    EXPECT_FALSE(isOn(driver, "firewall:switch"));
++}
++
++TEST_F(SharingTest, RemoteLoginIsSwitched)
++{
++    Scenario scenario("general");
++    TestDriver& driver = scenario.driver;
++    ASSERT_TRUE(TestDriver::waitFor([&] { return driver.shows("general:sharing"); }));
++    picture(scenario.settingsWindow().window(), "general");
++    driver.click("general:sharing");
++    ASSERT_TRUE(driver.shows("page:sharing"));
++    ASSERT_TRUE(ready(driver, "sharing:remoteLogin"));
++    driver.click("sharing:remoteLogin");
++    EXPECT_TRUE(TestDriver::waitFor([&] { return asked() == "remote-login on\n"; }));
++    ASSERT_TRUE(ready(driver, "sharing:remoteLogin"));
++    EXPECT_TRUE(isOn(driver, "sharing:remoteLogin"));
++    driver.layout();
++    picture(scenario.settingsWindow().window(), "sharing");
++}
++
++TEST_F(SharingTest, NotThereWithoutThePackage)
++{
++    setenv("KINTSUGIOS_SHARING", "/nonexistent/tool", 1);
++    Scenario scenario("network");
++    EXPECT_FALSE(scenario.driver.shows("network:firewall"));
++    Scenario general("general");
++    EXPECT_FALSE(TestDriver::waitFor([&] { return general.driver.shows("general:sharing"); },
++                                     std::chrono::milliseconds(300)));
++}
