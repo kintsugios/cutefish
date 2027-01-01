@@ -257,6 +257,10 @@ the session bus, as `org.kintsugios.ActiveMenu1`. The
 returns them, `Activate` chooses one, and only one that is shown and enabled; `Prepare` has the
 application bring a submenu up to date. `app_menus_test` covers it.
 
+`settings/0112` adds **Keyboard > Touch Bar Settings** and **Keyboard Shortcuts > Function Keys**, as macOS has
+them: what the bar shows, the Control Strip, what holding fn shows, and the applications that always get the
+function keys. The pages are only there on a computer with a Touch Bar and its program running.
+
 ## The network in the file manager
 
 `patches/filemanager/0112` shows the computers of the network like the Finder: "Network"

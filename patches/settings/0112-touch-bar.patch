@@ -1,0 +1,902 @@
+Touch Bar settings, under Keyboard as in macOS
+
+What the Touch Bar shows, whether the Control Strip is there, what holding the
+fn key shows, and the way to customizing the Control Strip. Under Keyboard
+Shortcuts the applications that always get the function keys.
+
+The pages are only there on a computer with a Touch Bar: they talk to
+org.kintsugios.TouchBar1 of https://github.com/kintsugios/touchbar. The names
+are those of macOS, in German too.
+
+diff --git a/po/cutefish-settings.pot b/po/cutefish-settings.pot
+index ac208f0..513651d 100644
+--- a/po/cutefish-settings.pot
++++ b/po/cutefish-settings.pot
+@@ -2936,3 +2936,83 @@ msgstr ""
+ #: src/window/sidebar.cpp
+ msgid "No results"
+ msgstr ""
++
++#: src/pages/keyboard/keyboardpage.cpp src/window/pagelist.cpp src/pages/touchbar/touchbarpage.cpp
++msgid "Touch Bar Settings"
++msgstr ""
++
++#: src/pages/shortcuts/shortcutspage.cpp src/window/pagelist.cpp src/pages/touchbar/functionkeyspage.cpp
++msgid "Function Keys"
++msgstr ""
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "This computer has no Touch Bar, or it is not running."
++msgstr ""
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "App Controls"
++msgstr ""
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Expanded Control Strip"
++msgstr ""
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "F1, F2, etc. Keys"
++msgstr ""
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Spaces"
++msgstr ""
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Touch Bar shows"
++msgstr ""
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Show Control Strip"
++msgstr ""
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Press and hold fn key to"
++msgstr ""
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Customize Control Strip…"
++msgstr ""
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Show App Controls"
++msgstr ""
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Expand Control Strip"
++msgstr ""
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Show F1, F2, etc. Keys"
++msgstr ""
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Show Spaces"
++msgstr ""
++
++#: src/pages/touchbar/functionkeyspage.cpp
++msgid "Always show F1, F2, etc. keys in the Touch Bar for these apps:"
++msgstr ""
++
++#: src/pages/touchbar/functionkeyspage.cpp
++msgid "Add Application"
++msgstr ""
++
++#: src/pages/touchbar/functionkeyspage.cpp
++msgid "Add Application…"
++msgstr ""
++
++#: src/window/pagelist.cpp
++msgid "control strip, fn key, function keys"
++msgstr ""
++
++#: src/window/pagelist.cpp
++msgid "Touch Bar, F1, F2"
++msgstr ""
+diff --git a/po/de.po b/po/de.po
+index 8028678..fd2cb40 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -3661,3 +3661,83 @@ msgstr "Schreiben Sie ihn auf und bewahren Sie ihn an einem sicheren Ort auf, ni
+ 
+ msgid "computer control, agents, allowed apps, permissions, device access, camera, microphone, disk encryption, FileVault, recovery key"
+ msgstr "computersteuerung, agenten, erlaubte apps, berechtigungen, gerätezugriff, kamera, mikrofon, laufwerksverschlüsselung, festplattenverschlüsselung, FileVault, wiederherstellungsschlüssel"
++
++#: src/pages/keyboard/keyboardpage.cpp src/window/pagelist.cpp src/pages/touchbar/touchbarpage.cpp
++msgid "Touch Bar Settings"
++msgstr "Touch Bar-Einstellungen"
++
++#: src/pages/shortcuts/shortcutspage.cpp src/window/pagelist.cpp src/pages/touchbar/functionkeyspage.cpp
++msgid "Function Keys"
++msgstr "Funktionstasten"
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "This computer has no Touch Bar, or it is not running."
++msgstr "Dieser Computer hat keine Touch Bar oder sie läuft nicht."
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "App Controls"
++msgstr "App-Steuerungen"
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Expanded Control Strip"
++msgstr "Erweiterter Control Strip"
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "F1, F2, etc. Keys"
++msgstr "Tasten F1, F2 usw."
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Spaces"
++msgstr "Spaces"
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Touch Bar shows"
++msgstr "Touch Bar zeigt"
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Show Control Strip"
++msgstr "Control Strip einblenden"
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Press and hold fn key to"
++msgstr "fn-Taste gedrückt halten für"
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Customize Control Strip…"
++msgstr "Control Strip anpassen …"
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Show App Controls"
++msgstr "App-Steuerungen einblenden"
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Expand Control Strip"
++msgstr "Control Strip erweitern"
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Show F1, F2, etc. Keys"
++msgstr "Tasten F1, F2 usw. einblenden"
++
++#: src/pages/touchbar/touchbarpage.cpp
++msgid "Show Spaces"
++msgstr "Spaces einblenden"
++
++#: src/pages/touchbar/functionkeyspage.cpp
++msgid "Always show F1, F2, etc. keys in the Touch Bar for these apps:"
++msgstr "Tasten F1, F2 usw. in der Touch Bar immer anzeigen für:"
++
++#: src/pages/touchbar/functionkeyspage.cpp
++msgid "Add Application"
++msgstr "Programm hinzufügen"
++
++#: src/pages/touchbar/functionkeyspage.cpp
++msgid "Add Application…"
++msgstr "Programm hinzufügen …"
++
++#: src/window/pagelist.cpp
++msgid "control strip, fn key, function keys"
++msgstr "Control Strip, fn-Taste, Funktionstasten"
++
++#: src/window/pagelist.cpp
++msgid "Touch Bar, F1, F2"
++msgstr "Touch Bar, F1, F2"
+diff --git a/src/pages/keyboard/keyboardpage.cpp b/src/pages/keyboard/keyboardpage.cpp
+index 66e5bef..9dbed17 100644
+--- a/src/pages/keyboard/keyboardpage.cpp
++++ b/src/pages/keyboard/keyboardpage.cpp
+@@ -168,6 +168,10 @@ public:
+         NavigationItem* shortcuts = navigation->addChild<NavigationItem>(tr("Keyboard Shortcuts"));
+         shortcuts->onClicked = [&window] { window.pushPage("shortcuts"); };
+ 
++        m_touchBarRow = navigation->addChild<NavigationItem>(tr("Touch Bar Settings"));
++        m_touchBarRow->setName("keyboard:touchBar");
++        m_touchBarRow->onClicked = [&window] { window.pushPage("touchbar"); };
++
+         m_repeatCard = content()->addChild<Card>(Card::Style::List);
+         m_repeatCard->setName("keyboard:repeat");
+         m_repeat = m_repeatCard->addChild<SwitchRow>(tr("Key repeat"));
+@@ -190,11 +194,15 @@ public:
+ 
+         m_inputMethodChanged = m_inputMethod.changed().connect([this] { updateInputMethods(); });
+         m_keyboardChanged = m_keyboard.changed().connect([this] { updateKeyboard(); });
++        m_touchBarChanged = m_touchBar.changed.connect([this] { updateTouchBar(); });
+         updateInputMethods();
+         updateKeyboard();
++        updateTouchBar();
+     }
+ 
+ private:
++    void updateTouchBar() { m_touchBarRow->setVisible(m_touchBar.boolValue("available", false)); }
++
+     void updateInputMethods()
+     {
+         const bool available = m_inputMethod.isAvailable();
+@@ -259,6 +267,9 @@ private:
+     Keyboard m_keyboard;
+     base::Subscription m_inputMethodChanged;
+     base::Subscription m_keyboardChanged;
++    CompositorService m_touchBar{"org.kintsugios.TouchBar1"};
++    base::Subscription m_touchBarChanged;
++    NavigationItem* m_touchBarRow;
+     NoteCard* m_noInputMethods;
+     Card* m_inputMethodCard;
+     Footnote* m_notRunning;
+diff --git a/src/pages/shortcuts/shortcutspage.cpp b/src/pages/shortcuts/shortcutspage.cpp
+index 74d59de..9368f06 100644
+--- a/src/pages/shortcuts/shortcutspage.cpp
++++ b/src/pages/shortcuts/shortcutspage.cpp
+@@ -7,6 +7,7 @@
+ 
+ #include "base/event_loop.h"
+ #include "base/i18n.h"
++#include "pages/input/compositorservice.h"
+ #include "pages/shortcuts/customcommanddialog.h"
+ #include "pages/shortcuts/shortcuteditdialog.h"
+ #include "pages/shortcuts/shortcutkeys.h"
+@@ -64,6 +65,10 @@ public:
+     {
+         m_unavailable = content()->addChild<NoteCard>(
+                 tr("Keyboard shortcuts are managed by the Cutefish compositor, which is not running."));
++        m_functionKeys = content()->addChild<Card>(Card::Style::List);
++        NavigationItem* functionKeys = m_functionKeys->addChild<NavigationItem>(tr("Function Keys"));
++        functionKeys->setName("shortcuts:functionKeys");
++        functionKeys->onClicked = [&window] { window.pushPage("functionkeys"); };
+         m_intro = content()->addChild<Footnote>();
+         for (const std::string& category : ShortcutsModel::categories()) {
+             Section* section = content()->addChild<Section>(tr(category.c_str()));
+@@ -92,6 +97,7 @@ public:
+         m_restoreAll->onClicked = [this] { confirmRestoreAll(); };
+ 
+         m_changed = m_model.changed.connect([this] { update(); });
++        m_touchBarChanged = m_touchBar.changed.connect([this] { update(); });
+         update();
+     }
+ 
+@@ -100,6 +106,7 @@ private:
+     {
+         const bool available = m_model.isAvailable();
+         m_unavailable->setVisible(!available);
++        m_functionKeys->setVisible(m_touchBar.boolValue("available", false));
+         m_intro->setVisible(available);
+         m_intro->setText(m_model.commandKeys()
+                                  ? tr("Click a system shortcut to change it. Shortcuts with both Control and Command "
+@@ -165,6 +172,9 @@ private:
+ 
+     ShortcutsModel m_model;
+     base::Subscription m_changed;
++    CompositorService m_touchBar{"org.kintsugios.TouchBar1"};
++    base::Subscription m_touchBarChanged;
++    Card* m_functionKeys;
+     NoteCard* m_unavailable;
+     Footnote* m_intro;
+     std::vector<Section*> m_sections;
+diff --git a/src/pages/touchbar/functionkeyspage.cpp b/src/pages/touchbar/functionkeyspage.cpp
+new file mode 100644
+index 0000000..863cd8a
+--- /dev/null
++++ b/src/pages/touchbar/functionkeyspage.cpp
+@@ -0,0 +1,242 @@
++// SPDX-FileCopyrightText: Copyright 2027 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <algorithm>
++#include <functional>
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/application_registry.h"
++#include "base/i18n.h"
++#include "pages/touchbar/touchbar.h"
++#include "ui/cell_layout.h"
++#include "ui/dialog_window.h"
++#include "ui/icon.h"
++#include "ui/painter.h"
++#include "ui/scroll_view.h"
++#include "ui/theme.h"
++#include "widgets/card.h"
++#include "widgets/colors.h"
++#include "widgets/formdialog.h"
++#include "widgets/listrow.h"
++#include "widgets/metrics.h"
++#include "widgets/sections.h"
++#include "window/page.h"
++#include "window/pagelist.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using cutefish::i18n::tr;
++
++namespace settings {
++
++namespace {
++
++// What a window of the application calls itself: the name of its entry.
++std::string applicationId(const base::DesktopEntry& entry)
++{
++    std::string id = entry.path.substr(entry.path.rfind('/') + 1);
++    if (const size_t end = id.rfind(".desktop"); end != std::string::npos)
++        id.resize(end);
++    return id;
++}
++
++// An application in a list, one of which is selected.
++class ApplicationRow : public ListRow
++{
++public:
++    ApplicationRow(const std::string& name, const std::string& icon)
++        : ListRow(name)
++    {
++        setLeading<ThemeIcon>(icon.empty() ? "application-x-executable" : icon, 24);
++    }
++
++    void setSelected(bool selected)
++    {
++        m_selected = selected;
++        requestPaint();
++    }
++
++protected:
++    void paint(Painter& painter) override
++    {
++        if (m_selected)
++            painter.drawRoundedRect(localRect(), {Theme::current().smallRadius, 0, themeCorners()},
++                                    color(SettingsColor::RowHighlight));
++        ListRow::paint(painter);
++    }
++
++private:
++    bool m_selected = false;
++};
++
++// The installed applications that are not in the list yet.
++class AddApplicationDialog : public FormDialog
++{
++public:
++    AddApplicationDialog(SettingsWindow& parent, std::vector<std::string> present)
++        : FormDialog(parent, tr("Add Application"), 420)
++        , m_present(std::move(present))
++    {
++        setFixedHeight(520);
++        Card* card = content()->addChild<Card>(Card::Style::List);
++        card->setLayoutHints({.fillWidth = true, .fillHeight = true});
++        ScrollView* scroll = card->addChild<ScrollView>();
++        scroll->setLayoutHints({.fillWidth = true, .fillHeight = true});
++        scroll->setCornerRadius(Theme::current().bigRadius);
++        scroll->setElastic(false);
++        m_rows = scroll->setContent<ColumnLayout>();
++        m_rows->setSpacing(0);
++        RowLayout* buttons = addButtonRow();
++        buttons->addChild<DialogButton>(tr("Cancel"))->onClicked = [this] { requestClose(); };
++        m_add = buttons->addChild<DialogButton>(tr("Add"), true);
++        m_add->setName("functionkeys:confirm");
++        m_add->setEnabled(false);
++        m_add->onClicked = [this] {
++            onChosen(m_chosen);
++            close();
++        };
++        m_changed = base::ApplicationRegistry::instance().changed.connect([this] { update(); });
++        update();
++    }
++
++    std::function<void(const std::string& id)> onChosen;
++
++private:
++    void update()
++    {
++        while (!m_rows->children().empty())
++            m_rows->takeChild(m_rows->children().back().get());
++        m_items.clear();
++        for (const auto& entry : base::ApplicationRegistry::instance().applications()) {
++            const std::string id = applicationId(*entry);
++            if (std::find(m_present.begin(), m_present.end(), id) != m_present.end())
++                continue;
++            ApplicationRow* row = m_rows->addChild<ApplicationRow>(entry->name, entry->icon);
++            row->setName("functionkeys:choose:" + id);
++            row->onClicked = [this, id] { choose(id); };
++            m_items.emplace_back(id, row);
++        }
++        choose(m_chosen);
++    }
++
++    void choose(const std::string& id)
++    {
++        bool found = false;
++        for (const auto& [item, row] : m_items) {
++            row->setSelected(item == id);
++            found |= item == id;
++        }
++        m_chosen = found ? id : std::string();
++        m_add->setEnabled(found);
++    }
++
++    const std::vector<std::string> m_present;
++    std::vector<std::pair<std::string, ApplicationRow*>> m_items;
++    std::string m_chosen;
++    ColumnLayout* m_rows;
++    DialogButton* m_add;
++    base::Subscription m_changed;
++};
++
++// The applications the Touch Bar always shows the function keys for.
++class FunctionKeysPage : public Page
++{
++public:
++    explicit FunctionKeysPage(SettingsWindow& window)
++        : Page(window, tr("Function Keys"))
++        , m_touchBar(kTouchBarService)
++    {
++        m_unavailable = content()->addChild<NoteCard>(tr("This computer has no Touch Bar, or it is not running."));
++        m_section = content()->addChild<Section>(tr("Always show F1, F2, etc. keys in the Touch Bar for these apps:"));
++        m_card = m_section->addChild<Card>(Card::Style::List);
++        Card* actions = m_section->addChild<Card>(Card::Style::List);
++        m_add = actions->addChild<ListRow>(tr("Add Application…"));
++        m_add->setName("functionkeys:add");
++        m_add->onClicked = [this] { add(); };
++        m_remove = actions->addChild<ListRow>(tr("Remove"));
++        m_remove->setName("functionkeys:remove");
++        m_remove->onClicked = [this] { remove(); };
++
++        m_changed = m_touchBar.changed.connect([this] { update(); });
++        m_applications = base::ApplicationRegistry::instance().changed.connect([this] { update(); });
++        update();
++    }
++
++private:
++    void update()
++    {
++        const bool available = m_touchBar.boolValue("available", false);
++        m_unavailable->setVisible(!available);
++        m_section->setVisible(available);
++        m_ids = m_touchBar.stringListValue("functionKeyApplications");
++        while (!m_card->children().empty())
++            m_card->takeChild(m_card->children().back().get());
++        m_rows.clear();
++        for (const std::string& id : m_ids) {
++            const auto entry = base::ApplicationRegistry::instance().byId(id);
++            ApplicationRow* row = m_card->addChild<ApplicationRow>(entry ? entry->name : id,
++                                                                   entry ? entry->icon : std::string());
++            row->setName("functionkeys:app:" + id);
++            row->onClicked = [this, id] { select(id); };
++            m_rows.push_back(row);
++        }
++        m_card->setVisible(!m_ids.empty());
++        select(m_selected);
++    }
++
++    void select(const std::string& id)
++    {
++        m_selected.clear();
++        for (size_t i = 0; i < m_ids.size(); ++i) {
++            m_rows[i]->setSelected(m_ids[i] == id);
++            if (m_ids[i] == id)
++                m_selected = id;
++        }
++        m_remove->setVisible(!m_ids.empty());
++        m_remove->setEnabled(!m_selected.empty());
++    }
++
++    void add()
++    {
++        m_dialog = std::make_unique<AddApplicationDialog>(settingsWindow(), m_ids);
++        m_dialog->onChosen = [this](const std::string& id) {
++            std::vector<std::string> ids = m_ids;
++            ids.push_back(id);
++            m_touchBar.call("setFunctionKeyApplications", ids);
++        };
++        m_dialog->onClosed = [this] { disposeDialog(m_dialog); };
++        m_dialog->show();
++    }
++
++    void remove()
++    {
++        std::vector<std::string> ids = m_ids;
++        std::erase(ids, m_selected);
++        m_touchBar.call("setFunctionKeyApplications", ids);
++    }
++
++    CompositorService m_touchBar;
++    base::Subscription m_changed;
++    base::Subscription m_applications;
++    NoteCard* m_unavailable;
++    Section* m_section;
++    Card* m_card;
++    ListRow* m_add;
++    ListRow* m_remove;
++    std::vector<std::string> m_ids;
++    std::vector<ApplicationRow*> m_rows;
++    std::string m_selected;
++    std::unique_ptr<AddApplicationDialog> m_dialog;
++};
++
++} // namespace
++
++static const PageRegistration registration(
++        "functionkeys",
++        [](SettingsWindow& window) -> std::unique_ptr<Page> { return std::make_unique<FunctionKeysPage>(window); },
++        watchTouchBar);
++
++} // namespace settings
+diff --git a/src/pages/touchbar/touchbar.cpp b/src/pages/touchbar/touchbar.cpp
+new file mode 100644
+index 0000000..e916d68
+--- /dev/null
++++ b/src/pages/touchbar/touchbar.cpp
+@@ -0,0 +1,35 @@
++// SPDX-FileCopyrightText: Copyright 2027 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "pages/touchbar/touchbar.h"
++
++#include <utility>
++
++namespace settings {
++
++namespace {
++
++class TouchBarWatch : public AvailabilityWatch
++{
++public:
++    explicit TouchBarWatch(AvailabilityCallback callback)
++        : m_touchBar(kTouchBarService)
++    {
++        m_changed = m_touchBar.changed.connect(
++                [this, callback] { callback(m_touchBar.boolValue("available", false)); });
++        callback(m_touchBar.boolValue("available", false));
++    }
++
++private:
++    CompositorService m_touchBar;
++    cutefish::base::Subscription m_changed;
++};
++
++} // namespace
++
++std::unique_ptr<AvailabilityWatch> watchTouchBar(SettingsWindow&, AvailabilityCallback callback)
++{
++    return std::make_unique<TouchBarWatch>(std::move(callback));
++}
++
++} // namespace settings
+diff --git a/src/pages/touchbar/touchbar.h b/src/pages/touchbar/touchbar.h
+new file mode 100644
+index 0000000..1ffa654
+--- /dev/null
++++ b/src/pages/touchbar/touchbar.h
+@@ -0,0 +1,19 @@
++// SPDX-FileCopyrightText: Copyright 2027 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <memory>
++
++#include "pages/input/compositorservice.h"
++#include "window/pagelist.h"
++
++namespace settings {
++
++// Of kintsugios-touchbar, in the session of a computer with a Touch Bar.
++inline constexpr const char* kTouchBarService = "org.kintsugios.TouchBar1";
++
++// The pages are there with the bar.
++std::unique_ptr<AvailabilityWatch> watchTouchBar(SettingsWindow& window, AvailabilityCallback callback);
++
++} // namespace settings
+diff --git a/src/pages/touchbar/touchbarpage.cpp b/src/pages/touchbar/touchbarpage.cpp
+new file mode 100644
+index 0000000..4ffc3ba
+--- /dev/null
++++ b/src/pages/touchbar/touchbarpage.cpp
+@@ -0,0 +1,141 @@
++// SPDX-FileCopyrightText: Copyright 2027 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <algorithm>
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/i18n.h"
++#include "pages/touchbar/touchbar.h"
++#include "ui/switch.h"
++#include "widgets/card.h"
++#include "widgets/listrow.h"
++#include "widgets/rowcombobox.h"
++#include "widgets/sections.h"
++#include "widgets/standardbutton.h"
++#include "window/page.h"
++#include "window/pagelist.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using cutefish::i18n::tr;
++
++namespace settings {
++
++namespace {
++
++// As macOS names what the Touch Bar can show.
++std::string contentName(const std::string& content)
++{
++    if (content == "app")
++        return tr("App Controls");
++    if (content == "expanded")
++        return tr("Expanded Control Strip");
++    if (content == "keys")
++        return tr("F1, F2, etc. Keys");
++    if (content == "spaces")
++        return tr("Spaces");
++    return content;
++}
++
++class TouchBarPage : public Page
++{
++public:
++    explicit TouchBarPage(SettingsWindow& window)
++        : Page(window, tr("Touch Bar Settings"))
++        , m_touchBar(kTouchBarService)
++    {
++        m_unavailable = content()->addChild<NoteCard>(tr("This computer has no Touch Bar, or it is not running."));
++        m_card = content()->addChild<Card>(Card::Style::List);
++        m_shows.row = m_card->addChild<ComboRow>(tr("Touch Bar shows"));
++        m_shows.row->control()->setName("touchbar:shows");
++        m_shows.row->control()->onActivated = [this](int index) { choose(m_shows, "setShows", index); };
++        m_strip = m_card->addChild<SwitchRow>(tr("Show Control Strip"));
++        m_strip->control()->setName("touchbar:controlStrip");
++        m_strip->onToggled = [this](bool checked) { m_touchBar.call("setControlStrip", checked); };
++        m_holdFn.row = m_card->addChild<ComboRow>(tr("Press and hold fn key to"));
++        m_holdFn.row->control()->setName("touchbar:holdFn");
++        m_holdFn.row->control()->onActivated = [this](int index) { choose(m_holdFn, "setHoldFn", index); };
++
++        m_customize = content()->addChild<StandardButton>(tr("Customize Control Strip…"));
++        m_customize->setName("touchbar:customize");
++        m_customize->setLayoutHints({.fillWidth = true});
++        m_customize->onClicked = [this] { m_touchBar.call("customizeControlStrip"); };
++
++        m_changed = m_touchBar.changed.connect([this] { update(); });
++        update();
++    }
++
++private:
++    struct Choice
++    {
++        ComboRow* row = nullptr;
++        std::vector<std::string> contents;
++    };
++
++    void choose(const Choice& choice, const char* method, int index)
++    {
++        if (index >= 0 && index < int(choice.contents.size()))
++            m_touchBar.call(method, choice.contents[size_t(index)]);
++    }
++
++    // Holding the key "shows" something; what the bar shows has the name alone.
++    void fill(Choice& choice, std::vector<std::string> contents, const std::string& current, bool held)
++    {
++        if (contents != choice.contents) {
++            std::vector<std::string> names;
++            for (const std::string& content : contents) {
++                if (!held)
++                    names.push_back(contentName(content));
++                else if (content == "app")
++                    names.push_back(tr("Show App Controls"));
++                else if (content == "expanded")
++                    names.push_back(tr("Expand Control Strip"));
++                else if (content == "keys")
++                    names.push_back(tr("Show F1, F2, etc. Keys"));
++                else
++                    names.push_back(tr("Show Spaces"));
++            }
++            choice.row->control()->setItems(names);
++            choice.contents = std::move(contents);
++        }
++        const auto it = std::find(choice.contents.begin(), choice.contents.end(), current);
++        choice.row->control()->setCurrentIndex(it == choice.contents.end() ? -1 : int(it - choice.contents.begin()));
++    }
++
++    void update()
++    {
++        const bool available = m_touchBar.boolValue("available", false);
++        m_unavailable->setVisible(!available);
++        m_card->setVisible(available);
++        m_customize->setVisible(available);
++        if (!available)
++            return;
++        const std::string shows = m_touchBar.stringValue("shows");
++        fill(m_shows, m_touchBar.stringListValue("showsChoices"), shows, false);
++        fill(m_holdFn, m_touchBar.stringListValue("holdFnChoices"), m_touchBar.stringValue("holdFn"), true);
++        // With these there is no place for it.
++        m_strip->setEnabled(shows != "expanded" && shows != "keys");
++        m_strip->setChecked(m_touchBar.boolValue("controlStrip", true));
++    }
++
++    CompositorService m_touchBar;
++    base::Subscription m_changed;
++    NoteCard* m_unavailable;
++    Card* m_card;
++    Choice m_shows;
++    SwitchRow* m_strip;
++    Choice m_holdFn;
++    StandardButton* m_customize;
++};
++
++} // namespace
++
++static const PageRegistration registration(
++        "touchbar",
++        [](SettingsWindow& window) -> std::unique_ptr<Page> { return std::make_unique<TouchBarPage>(window); },
++        watchTouchBar);
++
++} // namespace settings
+diff --git a/src/window/pagelist.cpp b/src/window/pagelist.cpp
+index e7565ec..0abcfd7 100644
+--- a/src/window/pagelist.cpp
++++ b/src/window/pagelist.cpp
+@@ -142,6 +142,12 @@ static std::vector<PageInfo> makePages()
+          .parentId = "dock"});
+     add({.id = "shortcuts", .title = trNoop("Keyboard Shortcuts"), .icon = "keyboard.svg",
+          .iconColor = Color::rgb(0x5E6AD2), .keywords = trNoop("hotkeys, key bindings"), .parentId = "keyboard"});
++    add({.id = "touchbar", .name = "touchbar", .title = trNoop("Touch Bar Settings"), .icon = "keyboard.svg",
++         .iconColor = Color::rgb(0x5E6AD2), .keywords = trNoop("control strip, fn key, function keys"),
++         .parentId = "keyboard", .initiallyAvailable = false});
++    add({.id = "functionkeys", .name = "functionkeys", .title = trNoop("Function Keys"), .icon = "keyboard.svg",
++         .iconColor = Color::rgb(0x5E6AD2), .keywords = trNoop("Touch Bar, F1, F2"),
++         .parentId = "keyboard", .initiallyAvailable = false});
+     add({.id = "licenses", .name = "licenses", .title = trNoop("Open-Source Licenses"), .icon = "about.svg",
+          .iconColor = Color::rgb(0x24A7FD), .keywords = trNoop("license, copyright, source code, open source"),
+          .parentId = "general"});
+diff --git a/tests/scenarios/touchbar_test.cpp b/tests/scenarios/touchbar_test.cpp
+new file mode 100644
+index 0000000..e768a0b
+--- /dev/null
++++ b/tests/scenarios/touchbar_test.cpp
+@@ -0,0 +1,142 @@
++// SPDX-FileCopyrightText: Copyright 2027 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <atomic>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include <gtest/gtest.h>
++
++#include "scenario.h"
++#include "service_thread.h"
++#include "ui/switch.h"
++#include "widgets/rowcombobox.h"
++
++using namespace cutefish::ui;
++using namespace settings;
++
++namespace {
++
++// The service of kintsugios-touchbar. What it has is read on the test's
++// thread after a change was counted.
++struct FakeTouchBar
++{
++    std::atomic<int> changes = 0;
++    bool available = true;
++    std::string shows = "app";
++    std::string holdFn = "keys";
++    bool strip = true;
++    std::vector<std::string> applications{"org.example.Editor", "org.example.Game"};
++
++    settings::testing::ServiceThread service{"org.kintsugios.TouchBar1", [this](cutefish::base::dbus::Connection& bus) {
++        namespace dbus = cutefish::base::dbus;
++        auto object = std::make_shared<dbus::Object>(&bus, "/org/kintsugios/TouchBar1", "org.kintsugios.TouchBar1");
++        object->addProperty("available", [this] { return available; });
++        object->addProperty("shows", [this] { return shows; });
++        object->addProperty("showsChoices", [] { return std::vector<std::string>{"app", "expanded", "keys"}; });
++        object->addProperty("holdFn", [this] { return holdFn; });
++        object->addProperty("holdFnChoices", [this] {
++            std::vector<std::string> choices{"app", "expanded", "keys"};
++            std::erase(choices, shows);
++            return choices;
++        });
++        object->addProperty("controlStrip", [this] { return strip; });
++        object->addProperty("functionKeyApplications", [this] { return applications; });
++        object->addSignal("changed", "");
++        dbus::Object* server = object.get();
++        const auto changed = [this, server] {
++            server->emitSignal("changed");
++            ++changes;
++        };
++        object->addMethod("setShows", [this, changed](const std::string& content) {
++            shows = content;
++            if (holdFn == shows)
++                holdFn = "app";
++            changed();
++        });
++        object->addMethod("setHoldFn", [this, changed](const std::string& content) {
++            holdFn = content;
++            changed();
++        });
++        object->addMethod("setControlStrip", [this, changed](bool shown) {
++            strip = shown;
++            changed();
++        });
++        object->addMethod("setFunctionKeyApplications", [this, changed](const std::vector<std::string>& ids) {
++            applications = ids;
++            changed();
++        });
++        object->addMethod("customizeControlStrip", [changed] { changed(); });
++        object->publish();
++        return object;
++    }};
++
++    bool reached(int count)
++    {
++        return TestDriver::waitFor([&] { return changes.load() == count; });
++    }
++};
++
++int choice(TestDriver& driver, const std::string& name)
++{
++    return dynamic_cast<const RowComboBox*>(driver.find(name))->currentIndex();
++}
++
++} // namespace
++
++TEST(TouchBarPage, IsAWayFromTheKeyboardOnlyWithATouchBar)
++{
++    {
++        Scenario scenario("keyboard");
++        EXPECT_FALSE(scenario.driver.shows("keyboard:touchBar"));
++    }
++    FakeTouchBar bar;
++    ASSERT_TRUE(bar.service.start());
++    Scenario scenario("keyboard");
++    EXPECT_TRUE(scenario.driver.shows("keyboard:touchBar"));
++}
++
++TEST(TouchBarPage, ShowsAndChangesWhatTheServiceHas)
++{
++    FakeTouchBar bar;
++    ASSERT_TRUE(bar.service.start());
++    Scenario scenario("keyboard", "touchbar");
++    TestDriver& driver = scenario.driver;
++    EXPECT_EQ(choice(driver, "touchbar:shows"), 0);
++    EXPECT_EQ(choice(driver, "touchbar:holdFn"), 1);
++    const auto* strip = dynamic_cast<const Switch*>(driver.find("touchbar:controlStrip"));
++    ASSERT_NE(strip, nullptr);
++    EXPECT_TRUE(strip->isChecked());
++
++    driver.click("touchbar:controlStrip");
++    ASSERT_TRUE(bar.reached(1));
++    EXPECT_FALSE(bar.strip);
++    driver.click("touchbar:customize");
++    ASSERT_TRUE(bar.reached(2));
++
++    // The function keys leave no place for the Control Strip, and holding
++    // the key shows something else then.
++    dynamic_cast<const RowComboBox*>(driver.find("touchbar:shows"))->onActivated(2);
++    ASSERT_TRUE(bar.reached(3));
++    EXPECT_EQ(bar.shows, "keys");
++    EXPECT_TRUE(TestDriver::waitFor([&] { return choice(driver, "touchbar:shows") == 2; }));
++    EXPECT_FALSE(strip->isEnabled());
++    EXPECT_EQ(choice(driver, "touchbar:holdFn"), 0);
++}
++
++TEST(FunctionKeysPage, RemovesTheSelectedApplication)
++{
++    FakeTouchBar bar;
++    ASSERT_TRUE(bar.service.start());
++    Scenario scenario("keyboard", "functionkeys");
++    TestDriver& driver = scenario.driver;
++    EXPECT_FALSE(driver.find("functionkeys:remove")->isEnabled());
++    driver.click("functionkeys:app:org.example.Editor");
++    driver.click("functionkeys:remove");
++    ASSERT_TRUE(bar.reached(1));
++    EXPECT_EQ(bar.applications, std::vector<std::string>{"org.example.Game"});
++    EXPECT_TRUE(TestDriver::waitFor([&] { return !driver.shows("functionkeys:app:org.example.Editor"); }));
++    driver.click("functionkeys:add");
++    EXPECT_NE(scenario.dialog(), nullptr);
++}
