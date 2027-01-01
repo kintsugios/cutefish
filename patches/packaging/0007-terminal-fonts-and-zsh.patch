@@ -1,0 +1,16 @@
+diff --git a/debian/terminal/debian/control b/debian/terminal/debian/control
+index 4c2e5f4..437d8dd 100644
+--- a/debian/terminal/debian/control
++++ b/debian/terminal/debian/control
+@@ -15,8 +15,11 @@ Homepage: https://github.com/cutefishos/terminal
+ Package: cutefish-terminal
+ Architecture: any
+ Depends: cutefish-toolkit,
++         fonts-dejavu-mono,
+          ${misc:Depends},
+          ${shlibs:Depends}
++Recommends: fonts-jetbrains-mono,
++            zsh
+ Provides: x-terminal-emulator
+ Description: CutefishOS Terminal
+  Run interactive shells and command-line programs in a terminal window.

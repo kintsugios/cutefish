@@ -535,7 +535,14 @@ that changes the sign, and the number format of the region.
 `patches/packaging/0006` lets `cutefish-core` recommend the three, so systems that
 already run KintsugiOS get them with an update, and each can be removed.
 
-Not built: Cutefish's web browser, boot screen, terminal, text editor, calendar
+The terminal is built, too. `patches/terminal/0101` gives it the look of Terminal in
+macOS 26: the colours of its profiles Clear Dark and Clear Light, following the
+system, the title with the folder, the program and the size, and a login shell.
+Apple's font SF Mono may not be passed on, so new windows use DejaVu Sans Mono, a
+relative of Apple's Menlo. `patches/packaging/0007` brings JetBrains Mono as a
+second choice for the settings.
+
+Not built: Cutefish's web browser, boot screen, text editor, calendar
 and computer use, and the packages
 `cutefish-desktop` and `cutefish-release`. Those two would rename the system and
 add Cutefish's own package source for Debian.

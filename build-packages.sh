@@ -91,7 +91,14 @@ while read -r project url commit <&3; do
     info "  unchanged, from the store"
     apt-get install -y -q "${built}"/*.deb >/dev/null
   else
-    checkout "${project}" "${url}" "${commit}"
+    if [ "${url}" = upstream ]; then
+      # Zig is not in Ubuntu; the packaging pins it and checks its signature
+      apt-get install -y -q --no-install-recommends minisign >/dev/null
+      zig=$("${WORK}/packaging/debian/${project}/fetch-zig.sh" /opt)
+      export PATH="${zig}:${PATH}"
+    else
+      checkout "${project}" "${url}" "${commit}"
+    fi
     for fetch in "${WORK}/${project}"/scripts/fetch-*.sh; do
       [ ! -e "${fetch}" ] || { info "  $(basename "${fetch}")"; "${fetch}"; }
     done
@@ -102,17 +109,18 @@ while read -r project url commit <&3; do
     find "${out}" -maxdepth 1 -name '*.deb' ! -name '*-dbgsym_*' -exec cp -t "${built}.new-$(hostname)" {} +
     mv "${built}.new-$(hostname)" "${built}"
   fi
-  cp "${built}"/*.deb "${NEW}/"
+  # A static library for building, of no use on a computer
+  [ "${url}" = upstream ] || cp "${built}"/*.deb "${NEW}/"
 done 3<"${REPO}/versions"
 
 info "Checking the programs..."
-for program in filemanager disk-utility compositor dm session settings installer system-monitor preview calculator clock video-player; do
+for program in filemanager disk-utility compositor dm session settings installer system-monitor preview calculator clock video-player terminal; do
   path=$(command -v "cutefish-${program}") || { echo >&2 "cutefish-${program} is missing"; exit 1; }
   if ldd "${path}" | grep "not found"; then exit 1; fi
 done
 
 # Without msgfmt they would be built in English only
-for program in system-monitor preview calculator clock video-player; do
+for program in system-monitor preview calculator clock video-player terminal; do
   # Read from the package: the container's image installs no translations
   if ! dpkg-deb -c "${NEW}/cutefish-${program}"_*.deb | grep "/locale/de/LC_MESSAGES/cutefish-${program}.mo$" >/dev/null; then
     echo >&2 "cutefish-${program} has no German"; exit 1

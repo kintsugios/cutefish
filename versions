@@ -22,3 +22,7 @@ preview https://github.com/cutefishos/preview 80fbd6871b882c386d174c3f24b6f2b5a5
 calculator https://github.com/cutefishos/calculator 6d8bec4374de6ef94e70b2c11f0b54cc8e8560e4
 clock https://github.com/cutefishos/clock 1c19161b022875a6d1029b365e934e8fd3245286
 video-player https://github.com/cutefishos/video-player 90a5ba39994648c0d2f1c9c855c069bc3dedd512
+# "upstream": no checkout, the packaging pins the release tarballs and checks
+# their signatures. Only the terminal is built with it.
+cutefish-ghostty-vt upstream 1.0.1
+terminal https://github.com/cutefishos/terminal 263de86ac4e396c95d19fc889e7a41155e3ce242

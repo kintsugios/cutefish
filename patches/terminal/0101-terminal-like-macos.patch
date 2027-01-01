@@ -1,0 +1,812 @@
+Terminal as on a Mac
+
+The colours are those of the profiles Clear Dark and Clear Light of Terminal in
+macOS 26, and the first choice follows the system. The title bar is the system's,
+with the folder and "directory — program — 120×30", and a new window has 120
+columns and 30 lines. The cursor does not blink. The shell is a login shell, and
+the time of the last one is shown before it.
+
+KintsugiOS only: there is no request or pull request for it at Cutefish.
+
+diff --git a/lib/colorschemes.cpp b/lib/colorschemes.cpp
+index 4aeb454..c897144 100644
+--- a/lib/colorschemes.cpp
++++ b/lib/colorschemes.cpp
+@@ -7,6 +7,19 @@ namespace term {
+ 
+ // The published palettes of each theme; the README credits every source.
+ static constexpr ColorScheme kSchemes[] = {
++    // The colours of the two profiles of Terminal in macOS 26, the first following the system.
++    {kAutomaticScheme, "Clear", 0x212734, 0xe6e6e6,
++     {0x35424c, 0xb45648, 0x6caa71, 0xc4ac62, 0x6d96b4, 0xbd7bcd, 0x7ccbcd, 0xdee5eb,
++      0x465c6d, 0xdf6c5a, 0x79be7e, 0xe5c872, 0x67b5ed, 0xd389e5, 0x84dde0, 0xe5eff5},
++     0x9d9d9d},
++    {"Clear-Dark", "Clear Dark", 0x212734, 0xe6e6e6,
++     {0x35424c, 0xb45648, 0x6caa71, 0xc4ac62, 0x6d96b4, 0xbd7bcd, 0x7ccbcd, 0xdee5eb,
++      0x465c6d, 0xdf6c5a, 0x79be7e, 0xe5c872, 0x67b5ed, 0xd389e5, 0x84dde0, 0xe5eff5},
++     0x9d9d9d},
++    {"Clear-Light", "Clear Light", 0xffffff, 0x3a4851,
++     {0x2d3840, 0xb45648, 0x6caa71, 0xc4ac62, 0x5685a8, 0xad64be, 0x69c6c9, 0xc1c8cc,
++      0x506573, 0xdf6c5a, 0x79be7e, 0xe5c872, 0x49a2e1, 0xd389e5, 0x77e1e5, 0xd8e1e7},
++     0x919191},
+     // Catppuccin, MIT.
+     {"Catppuccin-Latte", "Catppuccin Latte", 0xeff1f5, 0x4c4f69,
+      {0x9ca0b0, 0xd20f39, 0x40a02b, 0xdf8e1d, 0x1e66f5, 0x8839ef, 0x04a5e5, 0x4c4f69,
+@@ -56,9 +69,16 @@ static constexpr ColorScheme kSchemes[] = {
+       0x4c4c4c, 0xcc6666, 0xb5bd68, 0xf0c674, 0x81a2be, 0xb294bb, 0x8abeb7, 0xffffff}},
+ };
+ 
+-static constexpr size_t kDefaultScheme = 10;
++static constexpr size_t kDefaultScheme = 13;
+ static_assert(kSchemes[kDefaultScheme].name == "TokyoNight");
+ 
++std::string_view resolvedScheme(std::string_view name, bool systemDark)
++{
++    if (name != kAutomaticScheme)
++        return name;
++    return systemDark ? "Clear-Dark" : "Clear-Light";
++}
++
+ std::span<const ColorScheme> colorSchemes()
+ {
+     return kSchemes;
+diff --git a/lib/colorschemes.h b/lib/colorschemes.h
+index a86a8a7..a1206ae 100644
+--- a/lib/colorschemes.h
++++ b/lib/colorschemes.h
+@@ -5,6 +5,7 @@
+ 
+ #include <array>
+ #include <cstdint>
++#include <optional>
+ #include <span>
+ #include <string_view>
+ 
+@@ -20,8 +21,15 @@ struct ColorScheme
+     uint32_t background;
+     uint32_t foreground;
+     std::array<uint32_t, 16> colors;
++    // The text cursor; unset is the colour of the text under it.
++    std::optional<uint32_t> cursor = std::nullopt;
+ };
+ 
++// The scheme that is Clear Dark or Clear Light, as the system is.
++inline constexpr std::string_view kAutomaticScheme = "Clear";
++// The name itself, or for the automatic scheme the one of the two it is now.
++std::string_view resolvedScheme(std::string_view name, bool systemDark);
++
+ // In the order the settings list them.
+ std::span<const ColorScheme> colorSchemes();
+ // Unknown names give the default, Tokyo Night.
+diff --git a/lib/pty.cpp b/lib/pty.cpp
+index 42cb73b..f034b29 100644
+--- a/lib/pty.cpp
++++ b/lib/pty.cpp
+@@ -164,6 +164,7 @@ bool Pty::start(const Options& options)
+ 
+     ::close(slave);
+     m_master = master;
++    m_deviceName = std::string_view(name).starts_with("/dev/") ? name + 5 : name;
+     m_pid = pid;
+     ::fcntl(m_master, F_SETFL, ::fcntl(m_master, F_GETFL) | O_NONBLOCK);
+     m_masterWatch = m_loop.watch(m_master, EPOLLIN, [this](uint32_t events) {
+diff --git a/lib/pty.h b/lib/pty.h
+index 89bf67a..2718740 100644
+--- a/lib/pty.h
++++ b/lib/pty.h
+@@ -57,6 +57,8 @@ public:
+     pid_t processId() const { return m_pid; }
+     // The process group in front on the terminal, or 0.
+     pid_t foregroundProcessGroup() const;
++    // The terminal's device, such as "pts/0".
++    const std::string& deviceName() const { return m_deviceName; }
+ 
+     void resize(int columns, int lines, int pixelWidth = 0, int pixelHeight = 0);
+     int columns() const { return m_columns; }
+@@ -82,6 +84,7 @@ private:
+ 
+     cutefish::base::EventLoop& m_loop;
+     int m_master = -1;
++    std::string m_deviceName;
+     int m_masterWatch = 0;
+     bool m_watchingWrites = false;
+     pid_t m_pid = 0;
+diff --git a/lib/session.cpp b/lib/session.cpp
+index 0485d82..9fb9ceb 100644
+--- a/lib/session.cpp
++++ b/lib/session.cpp
+@@ -3,7 +3,10 @@
+ 
+ #include "session.h"
+ 
++#include <algorithm>
+ #include <climits>
++#include <cstdio>
++#include <ctime>
+ #include <filesystem>
+ #include <optional>
+ #include <pwd.h>
+@@ -150,7 +153,9 @@ void Session::start()
+         program = passwdShell();
+         if (!isExecutable(program))
+             program = "/bin/sh";
+-        arguments = {program};
++        // As on a Mac, a login shell.
++        arguments = {"-" + program.substr(program.rfind('/') + 1)};
++        m_loginShell = true;
+     }
+ 
+     Pty::Options options;
+@@ -166,8 +171,41 @@ void Session::start()
+     options.environment["WINDOWID"] = "0";
+     options.defaults["LANGUAGE"] = "";
+     integrateShell(shellIntegrationDirectory(), options);
+-    if (m_pty.start(options))
+-        checkForegroundLater();
++    if (!m_pty.start(options))
++        return;
++    if (m_loginShell)
++        writeLastLogin();
++    checkForegroundLater();
++}
++
++// "Last login: Fri Jan  1 09:41:12 on pts/0", as login(1) writes it on a Mac;
++// a file ~/.hushlogin keeps it away. Before the shell's first output, which is
++// only read from the event loop.
++void Session::writeLastLogin()
++{
++    namespace base = cutefish::base;
++    std::error_code error;
++    if (std::filesystem::exists(base::paths::home() + "/.hushlogin", error))
++        return;
++    const std::string directory = base::paths::stateHome() + "/cutefish-terminal";
++    const std::string path = directory + "/last-login";
++    const std::optional<std::string> last = base::file::read(path);
++    // One short line of this terminal's own, whatever the file has now.
++    if (last && !last->empty() && last->size() < 100
++        && std::none_of(last->begin(), last->end(), [](char c) { return uint8_t(c) < 0x20 || uint8_t(c) > 0x7e; }))
++        m_terminal.write("Last login: " + *last + "\r\n");
++
++    const std::time_t now = std::time(nullptr);
++    std::tm local {};
++    ::localtime_r(&now, &local);
++    static constexpr const char* kDays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
++    static constexpr const char* kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
++                                              "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
++    char text[64];
++    std::snprintf(text, sizeof(text), "%s %s %2d %02d:%02d:%02d on ", kDays[local.tm_wday], kMonths[local.tm_mon],
++                  local.tm_mday, local.tm_hour, local.tm_min, local.tm_sec);
++    std::filesystem::create_directories(directory, error);
++    base::file::writeAtomically(path, text + m_pty.deviceName());
+ }
+ 
+ void Session::resize(int columns, int lines, int cellWidth, int cellHeight)
+@@ -259,6 +297,27 @@ std::string Session::title()
+     return slash == std::string::npos ? directory : directory.substr(slash + 1);
+ }
+ 
++std::string Session::directoryName()
++{
++    std::string directory = currentDir();
++    while (directory.size() > 1 && directory.back() == '/')
++        directory.pop_back();
++    const size_t slash = directory.rfind('/');
++    return directory == "/" || slash == std::string::npos ? directory : directory.substr(slash + 1);
++}
++
++std::string Session::programTitle() const
++{
++    const int front = foregroundProcessGroup();
++    return front > 0 && front != processId() && front == m_programTitleGroup ? m_programTitle : std::string();
++}
++
++std::string Session::programName()
++{
++    const std::string name = foregroundProcessName();
++    return m_loginShell && !hasActiveProcess() && !name.empty() ? "-" + name : name;
++}
++
+ void Session::checkForegroundLater()
+ {
+     if (!m_foregroundCheck.isActive())
+diff --git a/lib/session.h b/lib/session.h
+index 9019d51..201982c 100644
+--- a/lib/session.h
++++ b/lib/session.h
+@@ -52,6 +52,12 @@ public:
+     // The program in front: the title it set, or its name; at the prompt the
+     // working directory's name, home and root in full.
+     std::string title();
++    // What the title of a window is made of: the directory's name, home as the
++    // user's; the title the program in front set; its name.
++    std::string directoryName();
++    std::string programTitle() const;
++    // "-zsh" while a login shell is in front, as macOS names it.
++    std::string programName();
+     // A program runs in front of the shell.
+     bool hasActiveProcess() const;
+     std::string foregroundProcessName();
+@@ -99,6 +105,7 @@ private:
+ 
+     void exited(bool signaled);
+     const Foreground& foreground();
++    void writeLastLogin();
+     void checkForegroundLater();
+     void notifyTitle();
+ 
+@@ -114,6 +121,7 @@ private:
+     int m_programTitleGroup = 0;
+     int m_titledGroup = 0;
+ 
++    bool m_loginShell = false;
+     bool m_closing = false;
+     bool m_destroying = false;
+     cutefish::base::Timer m_foregroundCheck;
+diff --git a/lib/shellintegration.cpp b/lib/shellintegration.cpp
+index 6a0699b..3f1875a 100644
+--- a/lib/shellintegration.cpp
++++ b/lib/shellintegration.cpp
+@@ -82,7 +82,10 @@ bool integrateShell(const std::string& directory, Pty::Options& options)
+ {
+     if (directory.empty() || options.arguments.empty())
+         return false;
+-    const std::string shell = baseName(options.arguments.front());
++    // A login shell's name starts with a hyphen.
++    std::string shell = baseName(options.arguments.front());
++    if (shell.starts_with('-'))
++        shell.erase(0, 1);
+     if (shell == "bash")
+         return integrateBash(directory, options);
+     if (shell == "zsh")
+diff --git a/lib/terminal.cpp b/lib/terminal.cpp
+index b6926d1..63afe44 100644
+--- a/lib/terminal.cpp
++++ b/lib/terminal.cpp
+@@ -212,6 +212,9 @@ void Terminal::setColorScheme(const ColorScheme& scheme)
+     ghostty_terminal_set(m_terminal, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &foreground);
+     ghostty_terminal_set(m_terminal, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &background);
+ 
++    const GhosttyColorRgb cursor = rgb(scheme.cursor.value_or(0));
++    ghostty_terminal_set(m_terminal, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, scheme.cursor ? &cursor : nullptr);
++
+     GhosttyColorRgb palette[256];
+     ghostty_color_palette_default(palette);
+     for (size_t i = 0; i < scheme.colors.size(); ++i)
+diff --git a/lib/terminalview.cpp b/lib/terminalview.cpp
+index 862874e..03f29a6 100644
+--- a/lib/terminalview.cpp
++++ b/lib/terminalview.cpp
+@@ -24,8 +24,6 @@ static constexpr auto kCursorBlinkInterval = std::chrono::milliseconds(600);
+ static constexpr auto kTextBlinkInterval = std::chrono::milliseconds(500);
+ // A program that holds the screen longer than this is drawn anyway.
+ static constexpr auto kRenderHoldLimit = std::chrono::seconds(1);
+-// The grid's inset from the view's edges, logical pixels.
+-static constexpr double kGridMargin = 1;
+ 
+ static ui::Color colorOf(uint32_t rgb)
+ {
+@@ -201,12 +199,12 @@ double TerminalView::cellHeightLogical() const
+ 
+ int TerminalView::gridLeft() const
+ {
+-    return int(std::lround(kGridMargin * m_font.scale()));
++    return int(std::lround(gridMargin * m_font.scale()));
+ }
+ 
+ int TerminalView::gridTop() const
+ {
+-    return int(std::lround(kGridMargin * m_font.scale()));
++    return int(std::lround(gridMargin * m_font.scale()));
+ }
+ 
+ std::pair<int, int> TerminalView::cellAt(ui::PointF point) const
+diff --git a/lib/terminalview.h b/lib/terminalview.h
+index 26b4101..b40ea38 100644
+--- a/lib/terminalview.h
++++ b/lib/terminalview.h
+@@ -53,6 +53,8 @@ public:
+     void setLinkColor(cutefish::ui::Color color);
+ 
+     int lines() const { return m_lines; }
++    // The grid's inset from the view's edges, logical pixels.
++    static constexpr double gridMargin = 1;
+     int columns() const { return m_columns; }
+     const CellMetrics& cellMetrics() const { return m_font.metrics(); }
+     // The characters drawn on a line of the viewport, blank cells as spaces,
+diff --git a/src/settingsdialog.cpp b/src/settingsdialog.cpp
+index df00aa6..fe2ef55 100644
+--- a/src/settingsdialog.cpp
++++ b/src/settingsdialog.cpp
+@@ -191,7 +191,7 @@ public:
+     void update()
+     {
+         const TerminalSettings& settings = m_window->settings();
+-        const term::ColorScheme& scheme = term::colorScheme(settings.colorScheme());
++        const term::ColorScheme& scheme = term::colorScheme(m_window->colorScheme());
+         m_background = m_window->terminalBackground();
+         const Color text = Color::rgb(scheme.foreground);
+         const Color green = Color::rgb(scheme.colors[2]);
+@@ -338,7 +338,7 @@ public:
+         preview->update();
+ 
+         const std::span<const term::ColorScheme> schemes = term::colorSchemes();
+-        const std::string_view current = term::colorScheme(m_window->colorScheme()).name;
++        const std::string_view current = term::colorScheme(settings.colorScheme()).name;
+         const auto scheme = std::find_if(schemes.begin(), schemes.end(),
+                                          [current](const term::ColorScheme& entry) { return entry.name == current; });
+         theme->setCurrentIndex(int(scheme - schemes.begin()));
+diff --git a/src/terminalpage.cpp b/src/terminalpage.cpp
+index 6af3c52..f98f2de 100644
+--- a/src/terminalpage.cpp
++++ b/src/terminalpage.cpp
+@@ -31,7 +31,6 @@ using cutefish::i18n::tr;
+ namespace strings = cutefish::base::strings;
+ 
+ // The terminal's margins inside the page; the top is the header's line.
+-static constexpr double kTerminalMargin = 6;
+ 
+ TerminalPage::TerminalPage(TerminalWindow* window, const std::string& path, const std::vector<std::string>& command)
+     : m_window(window)
+@@ -42,7 +41,7 @@ TerminalPage::TerminalPage(TerminalWindow* window, const std::string& path, cons
+ {
+     setName("tab:page");
+     // The bar stops above the bottom margin, under the window's rounded corner.
+-    m_scrollBar->setPadding(ScrollBar::inset, ScrollBar::cornerPadding(Theme::current().windowRadius) - kTerminalMargin);
++    m_scrollBar->setPadding(ScrollBar::inset, ScrollBar::cornerPadding(Theme::current().windowRadius) - margin);
+     m_session->setInitialWorkingDirectory(path);
+     m_session->setCommand(command);
+ 
+@@ -100,6 +99,23 @@ void TerminalPage::setCustomTitle(const std::string& title)
+     titleChanged();
+ }
+ 
++std::string TerminalPage::windowTitle() const
++{
++    std::vector<std::string> parts;
++    parts.push_back(!m_customTitle.empty() ? m_customTitle : m_session->directoryName());
++    const std::string program = m_session->programName();
++    if (const std::string title = m_session->programTitle(); !title.empty() && title != program)
++        parts.push_back(title);
++    if (!program.empty())
++        parts.push_back(program);
++    const term::Terminal& terminal = m_session->terminal();
++    parts.push_back(std::to_string(terminal.columns()) + "\xc3\x97" + std::to_string(terminal.lines()));
++    std::string text;
++    for (const std::string& part : parts)
++        text += (text.empty() ? "" : " \xe2\x80\x94 ") + part;
++    return text;
++}
++
+ std::string TerminalPage::title() const
+ {
+     return !m_customTitle.empty() ? m_customTitle : m_session->title();
+@@ -145,11 +161,11 @@ void TerminalPage::focusTerminal()
+ void TerminalPage::layout()
+ {
+     const RectF bounds = localRect();
+-    m_terminal->setGeometry({kTerminalMargin, 0, std::max(0.0, bounds.width - 2 * kTerminalMargin),
+-                             std::max(0.0, bounds.height - kTerminalMargin)});
++    m_terminal->setGeometry({margin, 0, std::max(0.0, bounds.width - 2 * margin),
++                             std::max(0.0, bounds.height - margin)});
+     // Overlays the right margin, the terminal's height.
+     m_scrollBar->setGeometry({bounds.width - ScrollBar::thickness, 0, ScrollBar::thickness,
+-                              std::max(0.0, bounds.height - kTerminalMargin)});
++                              std::max(0.0, bounds.height - margin)});
+     if (m_findBar) {
+         const Theme& theme = Theme::current();
+         const SizeF size = m_findBar->sizeHint();
+diff --git a/src/terminalpage.h b/src/terminalpage.h
+index 02a53bc..5cb85f3 100644
+--- a/src/terminalpage.h
++++ b/src/terminalpage.h
+@@ -29,6 +29,9 @@ class TerminalWindow;
+ class TerminalPage : public cutefish::ui::View
+ {
+ public:
++    // Around the terminal, but not under the bars.
++    static constexpr double margin = 6;
++
+     // `path` is where the shell starts ("$PWD", "$HOME" or a directory),
+     // `command` a program and its arguments to run instead.
+     TerminalPage(TerminalWindow* window, const std::string& path, const std::vector<std::string>& command);
+@@ -44,6 +47,8 @@ public:
+     // Set by renaming the tab; empty follows the session.
+     void setCustomTitle(const std::string& title);
+     std::string title() const;
++    // For the title bar: "directory — title — program — 80×24".
++    std::string windowTitle() const;
+ 
+     // The settings and the window's zoom and colours, applied again.
+     void applySettings();
+diff --git a/src/terminalsettings.cpp b/src/terminalsettings.cpp
+index e715278..474c8c9 100644
+--- a/src/terminalsettings.cpp
++++ b/src/terminalsettings.cpp
+@@ -18,7 +18,7 @@ TerminalSettings::TerminalSettings(const std::string& path)
+     m_confirmMultilinePaste = m_settings->boolValue("confirmMultilinePaste", m_confirmMultilinePaste);
+     m_colorScheme = m_settings->stringValue("colorScheme", m_colorScheme);
+     if (m_colorScheme.empty())
+-        m_colorScheme = "TokyoNight";
++        m_colorScheme = "Clear";
+     m_opacity = m_settings->doubleValue("opacity", m_opacity);
+     m_blur = m_settings->boolValue("blur", m_blur);
+ }
+diff --git a/src/terminalsettings.h b/src/terminalsettings.h
+index cc83ae9..5781305 100644
+--- a/src/terminalsettings.h
++++ b/src/terminalsettings.h
+@@ -32,7 +32,7 @@ public:
+     bool visualBell() const { return m_visualBell; }
+     bool confirmMultilinePaste() const { return m_confirmMultilinePaste; }
+     // A bundled colour scheme, by file name; an empty one from before themes
+-    // existed reads as TokyoNight.
++    // existed reads as Clear, which follows the system.
+     const std::string& colorScheme() const { return m_colorScheme; }
+     double opacity() const { return m_opacity; }
+     bool blur() const { return m_blur; }
+@@ -55,14 +55,14 @@ private:
+     void save(const std::string& key);
+ 
+     std::unique_ptr<cutefish::base::Settings> m_settings;
+-    int m_fontPointSize = 10;
+-    std::string m_fontName = "Noto Mono";
+-    bool m_blinkingCursor = true;
++    int m_fontPointSize = 9;
++    std::string m_fontName = "DejaVu Sans Mono";
++    bool m_blinkingCursor = false;
+     int m_cursorShape = 0;
+     int m_scrollbackLines = 10000;
+     bool m_visualBell = false;
+     bool m_confirmMultilinePaste = true;
+-    std::string m_colorScheme = "TokyoNight";
+-    double m_opacity = 0.85;
++    std::string m_colorScheme = "Clear";
++    double m_opacity = 0.95;
+     bool m_blur = true;
+ };
+diff --git a/src/terminalwindow.cpp b/src/terminalwindow.cpp
+index d63655b..8ae4abb 100644
+--- a/src/terminalwindow.cpp
++++ b/src/terminalwindow.cpp
+@@ -15,6 +15,7 @@
+ #include "ui/dialog_window.h"
+ #include "ui/drag.h"
+ #include "ui/header_button.h"
++#include "ui/icon.h"
+ #include "ui/keys.h"
+ #include "ui/label.h"
+ #include "ui/menu.h"
+@@ -26,6 +27,7 @@
+ #include "ui/window_header.h"
+ #include "ui/window_tab_bar.h"
+ 
++#include "cellfont.h"
+ #include "colorschemes.h"
+ #include "session.h"
+ #include "terminalview.h"
+@@ -42,7 +44,10 @@ using cutefish::i18n::tr;
+ using cutefish::i18n::trn;
+ namespace strings = cutefish::base::strings;
+ 
+-static constexpr double kHeaderHeight = 38;
++static constexpr double kHeaderHeight = 32;
++// A new window's grid, as in the profiles of Terminal in macOS 26.
++static constexpr int kColumns = 120;
++static constexpr int kLines = 30;
+ // The tab bar's row under the header, shown with more than one tab: its
+ // track as far under the window controls as they are from the top.
+ static constexpr double kTabBarHeight = 34;
+@@ -91,6 +96,12 @@ public:
+     double barsHeight() const { return kHeaderHeight + (tabsShown ? kTabBarHeight : 0); }
+ 
+ protected:
++    // The bars are the system's, light or dark, whatever the scheme.
++    void paint(Painter& painter) override
++    {
++        painter.fillRect({0, 0, geometry().width, barsHeight()}, Theme::current().secondBackground);
++    }
++
+     void layout() override
+     {
+         const double width = geometry().width;
+@@ -177,20 +188,28 @@ private:
+     TerminalWindow* m_owner;
+ };
+ 
+-// The title, centred on the window.
++// The directory's icon and the title, after the window buttons.
+ class TerminalWindow::HeaderContent : public View
+ {
+ public:
+     HeaderContent()
+-        : title(addChild<Label>())
++        : icon(addChild<ThemeIcon>("folder", kIconSize))
++        , title(addChild<Label>())
+     {
+         setName("header:content");
++        // The folder in colour; at 16 the theme has an outline.
++        icon->setThemeSize(48);
+         title->setName("header:title");
+-        title->setFontSize(12);
+-        title->setWeight(500);
++        title->setFontSize(13);
++        title->setWeight(600);
+         title->setElide(Label::Elide::Middle);
+     }
+ 
++    static constexpr double kIconSize = 16;
++    static constexpr double kIconStart = 8;
++    static constexpr double kIconGap = 5;
++
++    ThemeIcon* icon;
+     Label* title;
+ 
+ protected:
+@@ -198,16 +217,11 @@ protected:
+     {
+         const double width = geometry().width;
+         const double height = geometry().height;
+-        const Window* window = this->window();
+-        const double windowWidth = window ? window->size().width : width;
+-
+-        // The window buttons' width, mirrored on both sides so the title is
+-        // centred on the window rather than on this item.
+-        const double reservedWidth = geometry().x;
++        icon->setGeometry({kIconStart, rounding::centeredStart(height, kIconSize), kIconSize, kIconSize});
++        const double start = kIconStart + kIconSize + kIconGap;
+         const SizeF titleSize = title->sizeHint();
+-        const double titleWidth = std::max(0.0, std::min(titleSize.width, windowWidth - reservedWidth * 2));
+-        title->setGeometry({(windowWidth - titleWidth) / 2 - geometry().x,
+-                            rounding::centeredStart(height, titleSize.height), titleWidth, titleSize.height});
++        const double titleWidth = std::max(0.0, std::min(titleSize.width, width - start - Theme::current().largeSpacing));
++        title->setGeometry({start, rounding::centeredStart(height, titleSize.height), titleWidth, titleSize.height});
+     }
+ };
+ 
+@@ -333,7 +347,7 @@ TerminalWindow::TerminalWindow(Windows& windows, TerminalSettings& settings, Opt
+     , m_fontZoom(options.fontZoom)
+ {
+     m_window->setMinimumSize({400, 300});
+-    m_window->resize(options.size.width > 0 ? options.size : SizeF{760, 450});
++    m_window->resize(options.size.width > 0 ? options.size : defaultSize());
+     if (options.restoresSize)
+         m_window->setRestoresSize("main");
+ 
+@@ -373,6 +387,7 @@ TerminalWindow::TerminalWindow(Windows& windows, TerminalSettings& settings, Opt
+ 
+     m_connections.push_back(m_settings.changed.connect([this] { applySettings(); }));
+     m_connections.push_back(Application::instance()->languageChanged.connect([this] { retranslate(); }));
++    m_connections.push_back(Theme::changed().connect([this] { applySettings(); }));
+     applySettings();
+     buildMainMenu();
+ 
+@@ -389,6 +404,17 @@ TerminalWindow::TerminalWindow(Windows& windows, TerminalSettings& settings, Opt
+     openTab("$PWD", options.command);
+ }
+ 
++SizeF TerminalWindow::defaultSize() const
++{
++    const auto screens = Application::instance()->screens();
++    term::CellFont font;
++    font.setScale(screens.empty() ? 1 : screens.front().scale);
++    font.setFont(m_settings.fontName(), m_settings.fontPointSize());
++    return {std::ceil(kColumns * font.metrics().width / font.scale()) + 2 * (TerminalPage::margin + term::TerminalView::gridMargin),
++            std::ceil(kLines * font.metrics().height / font.scale()) + TerminalPage::margin
++                    + 2 * term::TerminalView::gridMargin + kHeaderHeight};
++}
++
+ TerminalWindow::~TerminalWindow()
+ {
+     m_connections.clear();
+@@ -424,7 +450,8 @@ void TerminalWindow::zoom(int step)
+ 
+ void TerminalWindow::applySettings()
+ {
+-    m_colorScheme = m_settings.colorScheme();
++    const Theme& theme = Theme::current();
++    m_colorScheme = std::string(term::resolvedScheme(m_settings.colorScheme(), theme.darkMode));
+     const term::ColorScheme& scheme = term::colorScheme(m_colorScheme);
+     m_terminalBackground = Color::rgb(scheme.background);
+     m_chromeForeground = Color::rgb(scheme.foreground);
+@@ -435,12 +462,12 @@ void TerminalWindow::applySettings()
+     m_chromeDark = (0.2126 * m_terminalBackground.r + 0.7152 * m_terminalBackground.g
+                     + 0.0722 * m_terminalBackground.b) / 255.0 < 0.5;
+ 
+-    m_window->setHeaderDarkMode(m_chromeDark);
++    m_window->setHeaderDarkMode(theme.darkMode);
+     updateBackground();
+ 
+-    m_headerContent->title->setFontFamily(m_settings.fontName());
+-    m_content->tabBar->setDarkMode(m_chromeDark);
+-    m_content->tabBar->setTextColor(m_chromeForeground);
++    m_content->tabBar->setDarkMode(theme.darkMode);
++    m_content->tabBar->setTextColor(theme.text);
++    m_content->requestPaint();
+     for (TerminalPage* page : m_pages)
+         page->applySettings();
+     updateTitle();
+@@ -490,10 +517,12 @@ void TerminalWindow::updateBackground()
+ void TerminalWindow::updateTitle()
+ {
+     TerminalPage* page = currentPage();
+-    const std::string title = page ? page->title() : std::string();
++    const std::string title = page ? page->windowTitle() : std::string();
+     m_window->setTitle(title);
+     m_headerContent->title->setText(title);
+-    m_headerContent->title->setColor(m_window->isActive() ? m_chromeForeground : m_chromeForeground.withAlpha(0.5));
++    const Color text = Theme::current().text;
++    m_headerContent->title->setColor(m_window->isActive() ? text : text.withAlpha(0.35));
++    m_headerContent->icon->setOpacity(m_window->isActive() ? 1 : 0.5);
+ 
+     // A tab being dragged out or in keeps the bar up even with one tab, so
+     // it can be dragged back.
+@@ -542,6 +571,13 @@ void TerminalWindow::attach(TerminalPage* page)
+             });
+     }));
+     connections.push_back(page->titleChanged.connect([this] { updateTitle(); }));
++    // Later: the grid changes in the middle of a layout.
++    connections.push_back(page->terminal()->sizeChanged.connect([this] {
++        cutefish::base::EventLoop::current()->post([alive = std::weak_ptr<bool>(m_alive), this] {
++            if (alive.lock())
++                updateTitle();
++        });
++    }));
+ }
+ 
+ void TerminalWindow::showPage(int index)
+diff --git a/src/terminalwindow.h b/src/terminalwindow.h
+index 947ad5a..1b4f68d 100644
+--- a/src/terminalwindow.h
++++ b/src/terminalwindow.h
+@@ -45,7 +45,8 @@ public:
+         std::vector<std::string> command;
+         cutefish::ui::SizeF size;
+         int fontZoom = 0;
+-        bool restoresSize = true;
++        // Terminal on a Mac opens at the size of the profile, not at the last one.
++        bool restoresSize = false;
+     };
+ 
+     TerminalWindow(Windows& windows, TerminalSettings& settings, Options options);
+@@ -55,8 +56,8 @@ public:
+     TerminalSettings& settings() const { return m_settings; }
+ 
+     // The scheme's own background, so cells in the default colour and the
+-    // window around the text are one surface; the title bar's text and
+-    // buttons follow the scheme rather than the system theme.
++    // window around the text are one surface. The title bar and the tabs are
++    // the system's, light or dark.
+     const std::string& colorScheme() const { return m_colorScheme; }
+     cutefish::ui::Color terminalBackground() const { return m_terminalBackground; }
+     cutefish::ui::Color chromeForeground() const { return m_chromeForeground; }
+@@ -101,6 +102,7 @@ private:
+     class HeaderContent;
+     class Overlay;
+ 
++    cutefish::ui::SizeF defaultSize() const;
+     void applySettings();
+     void retranslate();
+     // The menus the menu bar shows while the window is active.
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index fb752b5..7374c86 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -32,6 +32,7 @@ add_executable(terminal-scenario-tests
+     scenarios/interaction_test.cpp
+     scenarios/menu_test.cpp
+     scenarios/tabs_test.cpp
++    scenarios/title_test.cpp
+     scenarios/view_test.cpp
+     ${TERMINAL_WINDOW_SOURCES}
+ )
+diff --git a/tests/layout/layout_test.cpp b/tests/layout/layout_test.cpp
+index 745b532..fa72f51 100644
+--- a/tests/layout/layout_test.cpp
++++ b/tests/layout/layout_test.cpp
+@@ -89,6 +89,7 @@ TEST_F(WindowTest, TabLeavingAWindowIsNoLongerHeard)
+ 
+ TEST_F(WindowTest, CursorBlinksOnlyWithTheKeyboard)
+ {
++    m_settings.setBlinkingCursor(true);
+     Windows windows(m_settings);
+     TerminalWindow* window = windows.create(shell());
+     ui::Window& surface = window->window();
+@@ -277,6 +278,7 @@ TEST_F(WindowTest, ATinyViewLeavesTheTerminalAsItIs)
+ 
+ TEST_F(WindowTest, BoldBrightensOnlyTheFirstEightPaletteColors)
+ {
++    m_settings.setColorScheme("TokyoNight");
+     Windows windows(m_settings);
+     TerminalWindow::Options options = shell();
+     options.command = {"/bin/sleep", "30"};
+@@ -307,6 +309,7 @@ TEST_F(WindowTest, BoldBrightensOnlyTheFirstEightPaletteColors)
+ // with no row of pixels between them, at a scale that is not whole.
+ TEST_F(WindowTest, BoxLinesJoinAcrossCellsAtFractionalScale)
+ {
++    m_settings.setColorScheme("TokyoNight");
+     Windows windows(m_settings);
+     TerminalWindow::Options options = shell();
+     options.command = {"/bin/sleep", "30"};
+diff --git a/tests/logic/terminal_test.cpp b/tests/logic/terminal_test.cpp
+index 5f2479b..8069a53 100644
+--- a/tests/logic/terminal_test.cpp
++++ b/tests/logic/terminal_test.cpp
+@@ -356,7 +356,10 @@ TEST(TerminalTest, ColorSchemesFallBackToTheDefault)
+     EXPECT_EQ(colorScheme("Dracula").label, "Dracula");
+     EXPECT_EQ(colorScheme("").name, "TokyoNight");
+     EXPECT_EQ(colorScheme("Linux").name, "TokyoNight");
+-    EXPECT_EQ(colorSchemes().size(), 13u);
++    EXPECT_EQ(colorSchemes().size(), 16u);
++    EXPECT_EQ(resolvedScheme("Clear", true), "Clear-Dark");
++    EXPECT_EQ(resolvedScheme("Clear", false), "Clear-Light");
++    EXPECT_EQ(resolvedScheme("Nord", false), "Nord");
+ }
+ 
+ TEST(TerminalTest, TheShellsReportedDirectoryIsAPath)
+diff --git a/tests/scenarios/tabs_test.cpp b/tests/scenarios/tabs_test.cpp
+index 2264133..4e53b11 100644
+--- a/tests/scenarios/tabs_test.cpp
++++ b/tests/scenarios/tabs_test.cpp
+@@ -104,7 +104,7 @@ TEST(TabsTest, LanguageChangeKeepsTheShellsAndTheSearch)
+     driver.chooseMenuItem("Shell", "Rename Tab…");
+     driver.typeText("Build");
+     driver.typeKey(ui::key::Return);
+-    EXPECT_EQ(driver.text("header:title"), "Build");
++    EXPECT_TRUE(driver.text("header:title").starts_with("Build \xe2\x80\x94 "));
+     driver.chooseMenuItem("Edit", "Find…");
+     EXPECT_TRUE(driver.hasFocus("find:field"));
+     driver.typeText("needle");
+diff --git a/tests/scenarios/title_test.cpp b/tests/scenarios/title_test.cpp
+new file mode 100644
+index 0000000..0df73d8
+--- /dev/null
++++ b/tests/scenarios/title_test.cpp
+@@ -0,0 +1,48 @@
++// SPDX-FileCopyrightText: 2027 KintsugiOS
++// SPDX-License-Identifier: MIT
++
++#include "scenario.h"
++#include "ui/theme.h"
++
++namespace ui = cutefish::ui;
++
++static const std::string kDash = " \xe2\x80\x94 ";
++
++// "directory — program — 120×30", as in Terminal on a Mac.
++TEST(TitleTest, NamesTheDirectoryTheProgramAndTheSize)
++{
++    Scenario scenario;
++    ui::TestDriver& driver = scenario.open(scenario.shell());
++    const std::string directory = scenario.directory().substr(scenario.directory().rfind('/') + 1);
++    EXPECT_TRUE(waitFor([&] { return driver.text("header:title") == directory + kDash + "sh" + kDash + "120\xc3\x97" "30"; }))
++            << driver.text("header:title");
++    run(driver, "sleep 30");
++    EXPECT_TRUE(waitFor([&] { return driver.text("header:title").starts_with(directory + kDash + "sleep" + kDash); }))
++            << driver.text("header:title");
++    driver.window().resize({500, 400});
++    driver.layout();
++    EXPECT_TRUE(waitFor([&] { return !driver.text("header:title").ends_with("120\xc3\x97" "30"); }));
++}
++
++TEST(TitleTest, TheTitleOfTheProgramInFrontIsShown)
++{
++    Scenario scenario;
++    ui::TestDriver& driver = scenario.open(scenario.shell());
++    run(driver, "sh -c 'printf \"\\033]0;Notes\\007\"; sleep 30; true'");
++    EXPECT_TRUE(waitFor([&] { return driver.text("header:title").find(kDash + "Notes" + kDash + "sh" + kDash) != std::string::npos; }))
++            << driver.text("header:title");
++}
++
++TEST(TitleTest, TheColoursFollowTheSystem)
++{
++    const ui::Theme before = ui::Theme::current();
++    Scenario scenario;
++    ui::TestDriver& driver = scenario.open(scenario.shell());
++    ui::Theme::setCurrent(ui::Theme::dark());
++    EXPECT_EQ(shownTab(driver)->terminalWindow()->colorScheme(), "Clear-Dark");
++    EXPECT_TRUE(shownTab(driver)->terminalWindow()->chromeDark());
++    ui::Theme::setCurrent(ui::Theme::light());
++    EXPECT_EQ(shownTab(driver)->terminalWindow()->colorScheme(), "Clear-Light");
++    EXPECT_FALSE(shownTab(driver)->terminalWindow()->chromeDark());
++    ui::Theme::setCurrent(before);
++}
