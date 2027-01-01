@@ -689,7 +689,7 @@ index b0a84c4..0d9cc77 100644
                          result->listed = kept;
                      }
 diff --git a/src/model/foldermodel.cpp b/src/model/foldermodel.cpp
-index 69bc7f3..ae73bd7 100644
+index 69bc7f3..16b7fc9 100644
 --- a/src/model/foldermodel.cpp
 +++ b/src/model/foldermodel.cpp
 @@ -26,6 +26,8 @@
@@ -701,16 +701,17 @@ index 69bc7f3..ae73bd7 100644
  #include <algorithm>
  #include <chrono>
  #include <fcntl.h>
-@@ -201,6 +203,8 @@ FolderModel::FolderModel(FolderModelHost* host, bool desktop)
+@@ -201,6 +203,9 @@ FolderModel::FolderModel(FolderModelHost* host, bool desktop)
      }));
      m_subscriptions.push_back(m_lister.error.connect([this](const std::string& message) {
          notification.emit(message);
-+        if (message == std::strerror(EACCES))
++        // The reason, then the folder.
++        if (message.starts_with(std::strerror(EACCES)))
 +            accessDenied.emit();
      }));
      m_subscriptions.push_back(m_lister.started.connect([this] {
          setStatus(Status::Listing);
-@@ -357,6 +361,9 @@ std::string FolderModel::displayName(int row) const
+@@ -357,6 +362,9 @@ std::string FolderModel::displayName(int row) const
      return file->text();
  }
  
@@ -720,7 +721,7 @@ index 69bc7f3..ae73bd7 100644
  std::string FolderModel::fileSizeText(int row)
  {
      const FileItemPtr file = item(row);
-@@ -368,6 +375,8 @@ std::string FolderModel::fileSizeText(int row)
+@@ -368,6 +376,8 @@ std::string FolderModel::fileSizeText(int row)
              return {};
          return trn("{n} item", "{n} items", uint64_t(count));
      }
@@ -729,7 +730,7 @@ index 69bc7f3..ae73bd7 100644
      // The folder's own size says nothing about the application's.
      if (file->isBundle)
          return {};
-@@ -377,12 +386,16 @@ std::string FolderModel::fileSizeText(int row)
+@@ -377,12 +387,16 @@ std::string FolderModel::fileSizeText(int row)
  std::string FolderModel::modifiedText(int row) const
  {
      const FileItemPtr file = item(row);
@@ -746,7 +747,7 @@ index 69bc7f3..ae73bd7 100644
      return file ? dates::columnTime(file->modified) : std::string();
  }
  
-@@ -466,7 +479,9 @@ void FolderModel::setUrl(const std::string& url)
+@@ -466,7 +480,9 @@ void FolderModel::setUrl(const std::string& url)
          return;
  
      const bool trash = url.starts_with("trash:/");
@@ -757,7 +758,7 @@ index 69bc7f3..ae73bd7 100644
  
      // Opening a folder ends a search; opening the searched one lists it again.
      const bool wasSearching = !m_searchText.empty();
-@@ -514,9 +529,14 @@ std::string FolderModel::folderName(const std::string& url)
+@@ -514,9 +530,14 @@ std::string FolderModel::folderName(const std::string& url)
  {
      if (url.starts_with("trash:/"))
          return tr("Trash");
@@ -772,7 +773,7 @@ index 69bc7f3..ae73bd7 100644
      const std::string standard = standardFolderName(path);
      if (!standard.empty())
          return standard;
-@@ -557,8 +577,15 @@ void FolderModel::setOpensFoldersInWindows(bool inWindows)
+@@ -557,8 +578,15 @@ void FolderModel::setOpensFoldersInWindows(bool inWindows)
  
  void FolderModel::up()
  {
@@ -790,7 +791,7 @@ index 69bc7f3..ae73bd7 100644
      if (parent.empty())
          return;
      if (opensFoldersInWindows()) {
-@@ -1345,6 +1372,12 @@ void FolderModel::openSelected()
+@@ -1345,6 +1373,12 @@ void FolderModel::openSelected()
          return;
  
      const auto rows = selectedRows();
@@ -803,7 +804,7 @@ index 69bc7f3..ae73bd7 100644
      if (!opensFoldersInWindows() && rows.size() == 1 && item(rows.front())->isDir) {
          setUrl(item(rows.front())->url);
          return;
-@@ -2018,6 +2051,7 @@ void FolderModel::updateActions()
+@@ -2018,6 +2052,7 @@ void FolderModel::updateActions()
      bool hasDir = false;
      bool hasStandardFolder = false;
      const bool trash = isTrash();
@@ -811,7 +812,7 @@ index 69bc7f3..ae73bd7 100644
  
      if (rows.empty()) {
          items.push_back(std::make_shared<const FileItem>(rootItem()));
-@@ -2097,6 +2131,12 @@ void FolderModel::updateActions()
+@@ -2097,6 +2132,12 @@ void FolderModel::updateActions()
              return file->isDir && file->isLocalFile();
          }) && !(rows.empty() && (m_isDesktop || searching)));
      set("showOriginal", !trash && rows.size() == 1 && items.front()->isLink && items.front()->isLocalFile(), true);
@@ -895,7 +896,7 @@ index 4aa649d..35b86b1 100644
          }
          if (directory == "/") {
 diff --git a/src/model/places.cpp b/src/model/places.cpp
-index d87047c..3679207 100644
+index d87047c..1ce18aa 100644
 --- a/src/model/places.cpp
 +++ b/src/model/places.cpp
 @@ -4,6 +4,7 @@
@@ -921,7 +922,7 @@ index d87047c..3679207 100644
 +    Place network;
 +    network.name = tr("Network");
 +    network.url = kNetworkUrl;
-+    network.iconName = "network-workgroup";
++    network.iconName = "network-workgroup-symbolic";
 +    network.category = kLocations;
 +    m_items.push_back(network);
 +
@@ -939,7 +940,17 @@ index d87047c..3679207 100644
          const std::string standard = standardFolderName(place.path());
          if (!standard.empty())
              place.name = standard;
-@@ -256,7 +267,7 @@ void PlacesModel::syncMounts()
+@@ -242,7 +253,8 @@ void PlacesModel::syncMounts()
+         files::Volume volume;
+         volume.id = mount.id;
+         volume.name = mount.name;
+-        volume.icon = mount.icon;
++        // A display, as in the Finder; the network has the globe.
++        volume.icon = mount.network ? "computer-symbolic" : mount.icon;
+         volume.filesystem = true;
+         volume.ejectable = mount.ejectable;
+         if (!mount.path.empty())
+@@ -256,7 +268,7 @@ void PlacesModel::syncMounts()
          }
          Place place;
          setVolume(place, volume);
@@ -948,7 +959,7 @@ index d87047c..3679207 100644
      }
  
      std::erase_if(m_items, [&present](const Place& place) {
-@@ -265,21 +276,22 @@ void PlacesModel::syncMounts()
+@@ -265,21 +277,22 @@ void PlacesModel::syncMounts()
      changed.emit();
  }
  
@@ -979,7 +990,7 @@ index d87047c..3679207 100644
      });
      m_items.insert(at, std::move(place));
  }
-@@ -362,6 +374,21 @@ void PlacesModel::mountLocation(const std::string& address)
+@@ -362,25 +375,85 @@ void PlacesModel::mountLocation(const std::string& address)
                      const auto found = details.find(key);
                      return found != details.end() && found->second.value<bool>();
                  };
@@ -999,9 +1010,13 @@ index d87047c..3679207 100644
 +                    return;
 +                }
                  if (status == "password") {
++                    // Not as the guest one is already, when signing in.
                      passwordRequested.emit(address, text("user"), text("domain"), flag("needsDomain"),
-                                            flag("anonymousAllowed"), flag("retry"));
-@@ -371,16 +398,60 @@ void PlacesModel::mountLocation(const std::string& address)
+-                                           flag("anonymousAllowed"), flag("retry"));
++                                           flag("anonymousAllowed") && !m_replacing.contains(address), flag("retry"));
+                     return;
+                 }
+                 if (status == "hostkey") {
                      hostKeyRequested.emit(address, text("fingerprint"), flag("changed"));
                      return;
                  }
@@ -1064,7 +1079,7 @@ index d87047c..3679207 100644
  void PlacesModel::answerPassword(const std::string& address, const std::string& user, const std::string& domain,
                                   const std::string& password, bool anonymous, bool remember)
  {
-@@ -406,6 +477,8 @@ void PlacesModel::acceptHostKey(const std::string& address, const std::string& f
+@@ -406,6 +479,8 @@ void PlacesModel::acceptHostKey(const std::string& address, const std::string& f
  void PlacesModel::cancelConnection(const std::string& address)
  {
      m_connecting.erase(address);
@@ -1380,10 +1395,10 @@ index e0b0251..4e44122 100644
  target_compile_definitions(filemanager-tests PRIVATE
 diff --git a/tests/network_test.cpp b/tests/network_test.cpp
 new file mode 100644
-index 0000000..d9926e5
+index 0000000..04af12f
 --- /dev/null
 +++ b/tests/network_test.cpp
-@@ -0,0 +1,413 @@
+@@ -0,0 +1,443 @@
 +// SPDX-FileCopyrightText: 2026 KintsugiOS
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -1401,8 +1416,11 @@ index 0000000..d9926e5
 +
 +#include <gtest/gtest.h>
 +
++#include <unistd.h>
++
 +#include <memory>
 +#include <string>
++#include <utility>
 +#include <vector>
 +
 +using namespace cutefish;
@@ -1670,6 +1688,26 @@ index 0000000..d9926e5
 +    EXPECT_EQ(model.count(), 0);
 +}
 +
++TEST(NetworkTest, AFolderTellsWhenAccessIsDenied)
++{
++    if (::geteuid() == 0)
++        GTEST_SKIP() << "root may read everything";
++    fmtest::TemporaryDir directory;
++    ASSERT_TRUE(directory.isValid());
++    const std::string locked = directory.filePath("locked");
++    std::filesystem::create_directory(locked);
++    fm::FolderModel model;
++    int denied = 0;
++    const auto deny = model.accessDenied.connect([&denied] { ++denied; });
++    model.setUrl(directory.filePath("missing"));
++    fmtest::runFor(s_app->loop(), 200);
++    EXPECT_EQ(denied, 0);
++    std::filesystem::permissions(locked, std::filesystem::perms::none);
++    model.setUrl(locked);
++    EXPECT_TRUE(runUntil(s_app->loop(), [&denied] { return denied == 1; }));
++    std::filesystem::permissions(locked, std::filesystem::perms::owner_all);
++}
++
 +TEST(NetworkTest, TheSidebarEndsLocationsWithIt)
 +{
 +    Mountd mountd;
@@ -1791,7 +1829,14 @@ index 0000000..d9926e5
 +    places.cancelConnection("smb://nas.local");
 +    EXPECT_TRUE(mountd.requests.empty());
 +
++    // A wrong password asks again, and still not for a guest.
 +    places.connectAs("/guest", "/guest/Private");
++    const auto right = std::exchange(mountd.answer, [](const VariantMap&) -> std::pair<std::string, VariantMap> {
++        return {"password", needsPassword()};
++    });
++    places.answerPassword("smb://nas.local", "anna", {}, "wrong", false, false);
++    ASSERT_TRUE(runUntil(s_app->loop(), [&] { return asked.size() == 3; }));
++    mountd.answer = right;
 +    places.answerPassword("smb://nas.local", "anna", {}, "secret", false, false);
 +    ASSERT_TRUE(runUntil(s_app->loop(), [&] { return !mountd.unmounted.empty(); }));
 +    EXPECT_EQ(opened, Names {"/account/Private"});
