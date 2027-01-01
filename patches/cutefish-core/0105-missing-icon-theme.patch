@@ -1,0 +1,49 @@
+Icon theme that is no longer installed
+
+A theme can go away with the package or the program that brought it. The
+setting then still names it, and programs find hardly any icon. At login the
+desktop now goes back to its own icon theme in that case.
+
+diff --git a/cutefish-services/appearance/thememanager.cpp b/cutefish-services/appearance/thememanager.cpp
+index 994ddfa..3cb7c91 100644
+--- a/cutefish-services/appearance/thememanager.cpp
++++ b/cutefish-services/appearance/thememanager.cpp
+@@ -9,7 +9,9 @@
+ #include "wallpapermanager.h"
+ 
+ #include <algorithm>
++#include <filesystem>
+ 
++#include "base/paths.h"
+ #include "common/language_environment.h"
+ #include "cutefish/powerprofiles/power_profiles.h"
+ 
+@@ -19,6 +21,16 @@ static const std::string s_systemFontName = "Appearance/Font";
+ static const std::string s_systemFixedFontName = "Appearance/FixedFont";
+ static const std::string s_systemPointFontSize = "Appearance/FontSize";
+ 
++static bool iconThemeInstalled(const std::string &name)
++{
++    std::vector<std::string> directories = paths::dataDirectories();
++    directories.push_back(paths::dataHome());
++    std::error_code error;
++    return std::any_of(directories.begin(), directories.end(), [&](const std::string &directory) {
++        return std::filesystem::exists(directory + "/icons/" + name + "/index.theme", error);
++    }) || std::filesystem::exists(paths::home() + "/.icons/" + name + "/index.theme", error);
++}
++
+ ThemeManager::ThemeManager(Settings &settings, dbus::Connection *session, dbus::Connection *system)
+     : m_settings(settings)
+     , m_session(session)
+@@ -53,6 +65,11 @@ ThemeManager::ThemeManager(Settings &settings, dbus::Connection *session, dbus::
+     m_cursorTheme = m_settings.stringValue("Appearance/CursorTheme", "default");
+     m_cursorSize = int(m_settings.intValue("Appearance/CursorSize", 24));
+     m_iconTheme = m_settings.stringValue("Appearance/IconTheme", "Cutefish");
++    if (!iconThemeInstalled(m_iconTheme)) {
++        // Removed since the last login: without this, programs would find hardly any icon.
++        m_iconTheme = "Cutefish";
++        write("IconTheme", m_iconTheme);
++    }
+     m_look = m_settings.stringValue("Appearance/Look", "");
+ 
+     // Init fonts.

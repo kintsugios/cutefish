@@ -1,7 +1,8 @@
-GTK theme of the system's look
+GTK theme of the look
 
-GTK programs use the theme that the system's look names, one for light and one
-for dark, in cutefish/gtk-theme.conf in a data directory such as /usr/share:
+GTK programs use the theme that the look names, one for light and one for dark,
+in cutefish/gtk-theme.conf in a data directory: the user's own, ~/.local/share,
+or the system's, such as /usr/share:
 
     Light=Some-Theme
     Dark=Some-Theme-Dark
@@ -11,7 +12,7 @@ bars have their own sizes, so GTK 3 then goes without Cutefish's stylesheet for
 Adwaita.
 
 diff --git a/cutefish-services/appearance/gtksettings.cpp b/cutefish-services/appearance/gtksettings.cpp
-index 122eab7..b200408 100644
+index 122eab7..3860463 100644
 --- a/cutefish-services/appearance/gtksettings.cpp
 +++ b/cutefish-services/appearance/gtksettings.cpp
 @@ -1,6 +1,7 @@
@@ -22,15 +23,17 @@ index 122eab7..b200408 100644
  
  #include "base/file.h"
  #include "base/paths.h"
-@@ -21,11 +22,33 @@ static std::string gtk3SettingsIniPath()
+@@ -21,11 +22,35 @@ static std::string gtk3SettingsIniPath()
      return paths::configHome() + "/gtk-3.0/settings.ini";
  }
  
-+// The GTK theme that the system's look names in cutefish/gtk-theme.conf, keys Light and Dark.
++// The GTK theme that the look names in cutefish/gtk-theme.conf, keys Light and Dark. The user's
++// own data directory comes first.
 +// Empty without one or where that theme is not installed.
 +static std::string systemGtkTheme(bool darkMode)
 +{
-+    const std::vector<std::string> directories = paths::dataDirectories();
++    std::vector<std::string> directories = paths::dataDirectories();
++    directories.insert(directories.begin(), paths::dataHome());
 +    std::string name;
 +    for (const std::string &directory : directories) {
 +        name = Settings(directory + "/cutefish/gtk-theme.conf").stringValue(darkMode ? "Dark" : "Light");
@@ -58,7 +61,7 @@ index 122eab7..b200408 100644
      const bool subpixel = gtk.fontAntialias && gtk.fontRgba != "none";
  
      // Only GTK clients on Xwayland still read this, for every key the compositor's XSETTINGS
-@@ -76,7 +99,8 @@ void writeGtkSettings(const GtkSettings &gtk)
+@@ -76,7 +101,8 @@ void writeGtkSettings(const GtkSettings &gtk)
      });
  }
  
@@ -68,7 +71,7 @@ index 122eab7..b200408 100644
  {
      const std::string importLine =
              "@import url(\"" + url::fromLocalFile(CUTEFISH_GTK_CSS_DIR "/" + gtkDir + ".css") + "\");";
-@@ -96,6 +120,12 @@ static void ensureGtkCssImport(const std::string &gtkDir)
+@@ -96,6 +122,12 @@ static void ensureGtkCssImport(const std::string &gtkDir)
      while (!lines.empty() && lines.back().empty())
          lines.pop_back();
  
@@ -81,7 +84,7 @@ index 122eab7..b200408 100644
      // GTK drops an @import that follows any rule, so ours has to lead the file. Rewriting an
      // unchanged file would make every running GTK client reload its styles.
      if (!lines.empty() && lines.front() == importLine)
-@@ -109,6 +139,8 @@ static void ensureGtkCssImport(const std::string &gtkDir)
+@@ -109,6 +141,8 @@ static void ensureGtkCssImport(const std::string &gtkDir)
  
  void ensureGtkCssImports()
  {
@@ -92,14 +95,35 @@ index 122eab7..b200408 100644
      ensureGtkCssImport("gtk-4.0");
  }
 diff --git a/cutefish-services/appearance/gtksettings.h b/cutefish-services/appearance/gtksettings.h
-index 3bb9ef5..d741b1b 100644
+index 3bb9ef5..3d82825 100644
 --- a/cutefish-services/appearance/gtksettings.h
 +++ b/cutefish-services/appearance/gtksettings.h
 @@ -24,6 +24,7 @@ void writeGtkSettings(const GtkSettings &settings);
  
  // Puts the Cutefish stylesheet import at the top of the user's gtk.css for GTK 3 and 4, keeping
  // the rest of the file. It is re-added at every login, even after the user removed it.
-+// With a GTK theme from the system's look, GTK 3 goes without it.
++// With a GTK theme from the look, GTK 3 goes without it.
  void ensureGtkCssImports();
  
  #endif
+diff --git a/cutefish-services/appearance/thememanager.cpp b/cutefish-services/appearance/thememanager.cpp
+index 8ecf4f1..994ddfa 100644
+--- a/cutefish-services/appearance/thememanager.cpp
++++ b/cutefish-services/appearance/thememanager.cpp
+@@ -87,7 +87,6 @@ ThemeManager::ThemeManager(Settings &settings, dbus::Connection *session, dbus::
+ 
+     // GTK on Wayland takes these from gsettings, not settings.ini; sync them at login.
+     updateGtk3Config();
+-    ensureGtkCssImports();
+ }
+ 
+ ThemeManager::~ThemeManager() = default;
+@@ -426,6 +425,8 @@ void ThemeManager::updateGtk3Config()
+     gtk.cursorSize = m_cursorSize;
+     gtk.animations = m_powerProfiles->activeProfile() != "power-saver";
+     writeGtkSettings(gtk);
++    // Whether GTK 3 needs the stylesheet depends on the theme just written.
++    ensureGtkCssImports();
+ }
+ 
+ void ThemeManager::setFontRendering(bool antialias, const std::string &hintStyle)

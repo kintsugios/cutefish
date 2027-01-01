@@ -463,7 +463,7 @@ patches numbered from `0101` do what settings can't:
   left of the menu bar, a lower menu bar, a tighter dock and rounder windows. It
   needs `0001-menu-bar-on-every-screen.patch`.
 - **Services** (`cutefish-core`): GTK programs use the theme that the look names in
-  `/usr/share/cutefish/gtk-theme.conf`, when it is installed.
+  `cutefish/gtk-theme.conf` in `~/.local/share` or `/usr/share`, when it is installed.
 - **Toolkit:** the colours of the window controls, menus, corners and sidebars. A
   change here compiles Skia and everything after it again, so it is one patch.
 
