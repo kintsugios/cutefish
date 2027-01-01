@@ -1,0 +1,338 @@
+Shadows of the notifications, the volume and the modules come from the look
+
+In the dark appearance the cards of the notification centre had a shadow more
+than twice as strong as in the light one, and the cards of a stack added theirs
+up. It is as soft in both now, and a look can set how strong it is.
+
+The volume hanging from the menu bar and the separate modules of the Control
+Center cast none. That stays, unless the look asks for one: "shadow" of "osd"
+counts there too, and "module_shadow" of "controlcenter" is new.
+
+diff --git a/src/core/look.cpp b/src/core/look.cpp
+index 03e020f..be47019 100644
+--- a/src/core/look.cpp
++++ b/src/core/look.cpp
+@@ -302,6 +302,7 @@ ShellStyle shellStyle(const Value &root, const std::string &directory)
+     style.controlCenter.media = componentMaterial(controlCenter["media"], moduleTint);
+     style.controlCenter.moduleRadius = number(controlCenter["module_radius"], kRadius);
+     style.controlCenter.mediaRadius = number(controlCenter["media_radius"], kRadius);
++    style.controlCenter.moduleShadow = number(controlCenter["module_shadow"], kShadow);
+     style.controlCenter.frost = frost(controlCenter["frost"]);
+     style.controlCenter.details = detailsStyle(controlCenter["details"]);
+     style.controlCenter.knob = knobStyle(controlCenter["knob"]);
+@@ -311,6 +312,7 @@ ShellStyle shellStyle(const Value &root, const std::string &directory)
+     if (controlCenter["icons"].isString() && controlCenter["icons"].toString() == "pack")
+         style.controlCenter.iconsDirectory = directory + "/icons";
+     style.controlCenter.presence = presence(controlCenter["presence"]);
++    style.notifications.shadow = number(root["notifications"]["shadow"], kShadow);
+     const Value &osd = root["osd"];
+     static_cast<ComponentStyle &>(style.osd) = component(osd, true);
+     style.osd.presence = presence(osd["presence"]);
+diff --git a/src/core/look.h b/src/core/look.h
+index ad6cf13..e95c1b4 100644
+--- a/src/core/look.h
++++ b/src/core/look.h
+@@ -227,6 +227,8 @@ struct ControlCenterStyle : ComponentStyle
+     std::optional<double> moduleRadius;
+     // The media module's; unset, the other modules'.
+     std::optional<double> mediaRadius;
++    // How strong the shadow of a separate module is; unset, it casts none.
++    std::optional<double> moduleShadow;
+     FrostStyle frost;
+     DetailsStyle details = DetailsStyle::Slide;
+     KnobStyle knob = KnobStyle::Solid;
+@@ -266,6 +268,8 @@ struct ShellStyle
+ {
+     DockStyle dock;
+     ComponentStyle dockTooltip;
++    // Only the shadow: the strength of the cards' built-in one.
++    ComponentStyle notifications;
+     ComponentStyle menubarPanel;
+     ControlCenterStyle controlCenter;
+     OsdStyle osd;
+diff --git a/src/shell/controlcenter/control_center_view.cpp b/src/shell/controlcenter/control_center_view.cpp
+index 25259eb..8ab4ed7 100644
+--- a/src/shell/controlcenter/control_center_view.cpp
++++ b/src/shell/controlcenter/control_center_view.cpp
+@@ -17,6 +17,7 @@
+ #include "shell/controlcenter/tiles.h"
+ #include "shell/shell_style.h"
+ #include "ui/animation.h"
++#include "ui/painter.h"
+ #include "ui/theme.h"
+ #include "ui/window.h"
+ 
+@@ -679,8 +680,41 @@ void ControlCenterPager::layout()
+     }
+ }
+ 
++bool ControlCenterPager::castsShadows() const
++{
++    return m_main->isSeparate() && panel::modulesCastShadows();
++}
++
++ui::RectF ControlCenterPager::visualRect() const
++{
++    return castsShadows() ? panel::moduleShadowRect(localRect()) : localRect();
++}
++
++// The window's backdrop draws the glass, and the shadows around it are
++// painted here.
++void ControlCenterPager::paint(ui::Painter &painter)
++{
++    if (!castsShadows())
++        return;
++    const ui::PointF origin = mapToWindow({0, 0});
++    const double scale = mapToWindow({1, 0}).x - origin.x;
++    if (scale <= 0)
++        return;
++    for (const render::BackdropItem &item : glass(GlassPresence {})) {
++        const ui::RectF rect {(item.rect.x() - origin.x) / scale, (item.rect.y() - origin.y) / scale,
++                              item.rect.width() / scale, item.rect.height() / scale};
++        painter.save();
++        painter.multiplyOpacity(item.opacity);
++        panel::paintModuleShadow(painter, rect, item.radius,
++                                 item.circular ? ui::Corners::Circular : ui::themeCorners());
++        painter.restore();
++    }
++}
++
+ void ControlCenterPager::childrenLaidOut()
+ {
++    if (castsShadows())
++        requestPaint();
+     if (onGlassChanged)
+         onGlassChanged();
+ }
+diff --git a/src/shell/controlcenter/control_center_view.h b/src/shell/controlcenter/control_center_view.h
+index 661468e..7143056 100644
+--- a/src/shell/controlcenter/control_center_view.h
++++ b/src/shell/controlcenter/control_center_view.h
+@@ -164,11 +164,15 @@ public:
+     // What glass() gives changed with the layout.
+     std::function<void()> onGlassChanged;
+ 
++    ui::RectF visualRect() const override;
++
+ protected:
+     void layout() override;
+     void childrenLaidOut() override;
++    void paint(ui::Painter &painter) override;
+ 
+ private:
++    bool castsShadows() const;
+     void slideTo(double target);
+     void setProgress(double progress);
+     void settle();
+diff --git a/src/shell/controlcenter/panel_style.cpp b/src/shell/controlcenter/panel_style.cpp
+index c52c9a8..a855146 100644
+--- a/src/shell/controlcenter/panel_style.cpp
++++ b/src/shell/controlcenter/panel_style.cpp
+@@ -342,6 +342,30 @@ double tileRadius()
+     return std::max(0.0, componentRadius(ShellComponent::ControlCenter, kPanelRadius) - (kPanelRadius - kTileRadius));
+ }
+ 
++static constexpr double kModuleShadowSigma = 14;
++static constexpr double kModuleShadowOffset = 4;
++static constexpr double kModuleShadowOpacity = 0.28;
++
++// Only in the room the window has for the frost: without it, its edge would cut
++// the shadows off.
++bool modulesCastShadows()
++{
++    return separateModules() && shellStyle().controlCenter.moduleShadow && moduleBackdrop().auraSpread > 0;
++}
++
++void paintModuleShadow(ui::Painter &painter, const ui::RectF &rect, double radius, ui::Corners corners)
++{
++    const double opacity = kModuleShadowOpacity * shellStyle().controlCenter.moduleShadow.value_or(0);
++    painter.drawOuterShadow(rect, radius, corners, kModuleShadowSigma, rgba(0, 0, 0, opacity),
++                            {0, kModuleShadowOffset});
++}
++
++ui::RectF moduleShadowRect(const ui::RectF &rect)
++{
++    const double reach = ui::Painter::shadowReach(kModuleShadowSigma);
++    return rect.adjusted(-reach, kModuleShadowOffset - reach, reach, kModuleShadowOffset + reach);
++}
++
+ void paintTile(ui::Painter &painter, const ui::RectF &rect, const ui::View *view)
+ {
+     if (separateModules())
+diff --git a/src/shell/controlcenter/panel_style.h b/src/shell/controlcenter/panel_style.h
+index 9d97d2f..ad7c746 100644
+--- a/src/shell/controlcenter/panel_style.h
++++ b/src/shell/controlcenter/panel_style.h
+@@ -13,6 +13,7 @@
+ 
+ #include "render/glass.h"
+ #include "ui/geometry.h"
++#include "ui/painter.h"
+ 
+ namespace cutefish::ui {
+ class Painter;
+@@ -81,6 +82,12 @@ double mediaRadius();
+ // What the separate modules share: their blur, and the frost around them
+ // where the look gives one.
+ render::GlassParams moduleBackdrop();
++// The shadow around a separate module, where the look gives it one: wide and
++// soft, without a line at the edge. Nothing else of the module is painted.
++bool modulesCastShadows();
++void paintModuleShadow(ui::Painter &painter, const ui::RectF &rect, double radius, ui::Corners corners);
++// Everything the shadows of modules inside `rect` paint.
++ui::RectF moduleShadowRect(const ui::RectF &rect);
+ // The disc of a module that is off, over the tile's ink.
+ ui::Color plateColor(const ui::View *view, bool pressed = false);
+ // A separate module's ink, the flat fill of its discs and the chevron it
+diff --git a/src/shell/notification/notification_centre_items.cpp b/src/shell/notification/notification_centre_items.cpp
+index 6cf94d6..5541a4a 100644
+--- a/src/shell/notification/notification_centre_items.cpp
++++ b/src/shell/notification/notification_centre_items.cpp
+@@ -82,7 +82,8 @@ protected:
+             painter.save();
+             painter.multiplyOpacity(opacity);
+             painter.clip(stripClip);
+-            paintFloatingGlassChrome(painter, peekRect, peekRadius, ui::themeCorners(), 0.75);
++            // Faint: the shadows of the whole stack add up below it.
++            paintFloatingGlassChrome(painter, peekRect, peekRadius, ui::themeCorners(), 0.75, 0.3);
+             painter.fillRoundedRect(peekRect, peekRadius,
+                                     dark ? rgba(0, 0, 0, 0.14 * level) : rgba(0, 0, 0, 0.035 * level),
+                                     ui::themeCorners());
+diff --git a/src/shell/notification/notification_controls.cpp b/src/shell/notification/notification_controls.cpp
+index 61f75e8..92b9ab2 100644
+--- a/src/shell/notification/notification_controls.cpp
++++ b/src/shell/notification/notification_controls.cpp
+@@ -10,6 +10,7 @@
+ #include "base/i18n.h"
+ #include "shell/notification/notification_motion.h"
+ #include "shell/shell_data.h"
++#include "shell/shell_style.h"
+ #include "toolkit/close_button_style.h"
+ #include "ui/application.h"
+ #include "ui/label.h"
+@@ -67,17 +68,18 @@ static constexpr double kPillShadowScale = 0.65;
+ static constexpr double kCloseShadowScale = 0.25;
+ 
+ void paintFloatingGlassChrome(ui::Painter &painter, const ui::RectF &rect, double radius,
+-                              ui::Corners corners, double shadowScale)
++                              ui::Corners corners, double shadowScale, double strength)
+ {
+     if (rect.width <= 0 || rect.height <= 0)
+         return;
+     const bool dark = ui::Theme::current().darkMode;
++    strength *= shellStyle().notifications.shadow.value_or(1);
+     const double sigma = kFloatingShadowSigma * shadowScale;
+     const double offset = kFloatingShadowOffset * shadowScale;
+     painter.drawOuterShadow(rect, radius, corners, sigma,
+-                            dark ? rgba(0, 0, 0, 0.36) : rgba(0, 0, 0, 0.14), {0, offset});
++                            rgba(0, 0, 0, (dark ? 0.18 : 0.14) * strength), {0, offset});
+     painter.drawOuterShadow(rect, radius, corners, 1.5,
+-                            dark ? rgba(0, 0, 0, 0.22) : rgba(0, 0, 0, 0.07), {0, 1.0});
++                            rgba(0, 0, 0, (dark ? 0.11 : 0.07) * strength), {0, 1.0});
+ }
+ 
+ ui::RectF floatingGlassVisualRect(const ui::RectF &rect, double shadowScale)
+diff --git a/src/shell/notification/notification_controls.h b/src/shell/notification/notification_controls.h
+index 433b0e2..50592ff 100644
+--- a/src/shell/notification/notification_controls.h
++++ b/src/shell/notification/notification_controls.h
+@@ -28,7 +28,7 @@ ui::Color inkOn(ui::Color surface, double alpha);
+ ui::Color rgba(double red, double green, double blue, double alpha);
+ // Soft drop shadow for floating glass surfaces.
+ void paintFloatingGlassChrome(ui::Painter &painter, const ui::RectF &rect, double radius,
+-                              ui::Corners corners, double shadowScale = 1.0);
++                              ui::Corners corners, double shadowScale = 1.0, double strength = 1.0);
+ // Shadow padding needed around a floating glass surface for visualRect().
+ ui::RectF floatingGlassVisualRect(const ui::RectF &rect, double shadowScale = 1.0);
+ 
+diff --git a/src/shell/osd/osd.cpp b/src/shell/osd/osd.cpp
+index f472f8f..98de7b9 100644
+--- a/src/shell/osd/osd.cpp
++++ b/src/shell/osd/osd.cpp
+@@ -258,8 +258,8 @@ void Osd::configure()
+     // The track is for the eye only: clicks go to whatever is underneath.
+     // The module's slider sets the level, but not while it goes.
+     m_window->setAcceptsInput(m_hung && !m_presence->isHiding());
+-    // A module casts no shadow, as in the Control Center.
+-    m_window->surface()->setCastsShadow(!m_hung);
++    // A module casts no shadow unless the look gives the OSD one.
++    m_window->surface()->setCastsShadow(!m_hung || shellStyle().osd.shadow.has_value());
+     const base::Size size = this->size();
+     m_module->setGeometry({0, 0, double(size.width()), double(size.height())});
+     m_window->setSize(size);
+@@ -408,6 +408,11 @@ void Osd::applyModuleGlass()
+     const render::GlassParams glass = componentGlass(ShellComponent::Osd, panel::moduleGlass(), dark);
+     render::GlassParams backdrop = glass;
+     backdrop.auraSpread = 0;
++    // Pieces of glass give the window no outline to cast a shadow from. At
++    // rest, as the shadow fades with the presence.
++    ui::Path body;
++    body.addRoundedRect(m_module->geometry(), radius, radius);
++    m_window->surface()->setBodyShape(body);
+     m_window->setBackgroundBlurItems({presentItem(module, glass, style.value_or(PresenceStyle {}), presence)},
+                                      presentBackdrop(backdrop, presence));
+ }
+@@ -418,6 +423,7 @@ void Osd::applyGlass()
+         applyModuleGlass();
+         return;
+     }
++    m_window->surface()->setBodyShape({});
+     const base::Size size = this->size();
+     // Hung from the bar it is a module of the Control Center's on its own:
+     // the modules' glass and corner, under what the look gives the OSD.
+diff --git a/tests/look_test.cpp b/tests/look_test.cpp
+index c7a7972..2e956d6 100644
+--- a/tests/look_test.cpp
++++ b/tests/look_test.cpp
+@@ -234,12 +234,17 @@ TEST_F(LookTest, TheControlCentersModulesAndFrostAreRead)
+     EXPECT_FALSE(style.controlCenter.moduleRadius);
+     EXPECT_FALSE(style.controlCenter.mediaRadius);
+     const ShellStyle rounder = readLookFile(write(R"({
+-        "controlcenter": {"radius": 20, "module_radius": 22, "media_radius": 28},
+-        "osd": {"module_radius": 22}
++        "controlcenter": {"radius": 20, "module_radius": 22, "media_radius": 28,
++                          "module_shadow": 0.5},
++        "osd": {"module_radius": 22}, "notifications": {"shadow": 0.6, "radius": 12}
+     })")).style;
+     EXPECT_EQ(20, rounder.controlCenter.radius);
+     EXPECT_EQ(22, rounder.controlCenter.moduleRadius);
+     EXPECT_EQ(28, rounder.controlCenter.mediaRadius);
++    EXPECT_EQ(0.5, rounder.controlCenter.moduleShadow);
++    EXPECT_FALSE(style.controlCenter.moduleShadow);
++    EXPECT_EQ(0.6, rounder.notifications.shadow);
++    EXPECT_FALSE(rounder.notifications.radius);
+     EXPECT_EQ(OsdStyle {}, rounder.osd);
+     EXPECT_FALSE(readLookFile(write(R"({"controlcenter": {"module_radius": 40, "media_radius": 2}})"))
+                          .style.controlCenter.moduleRadius);
+diff --git a/tests/shell/controlcenter_test.cpp b/tests/shell/controlcenter_test.cpp
+index f0a4a17..600f8a2 100644
+--- a/tests/shell/controlcenter_test.cpp
++++ b/tests/shell/controlcenter_test.cpp
+@@ -1569,6 +1569,11 @@ TEST_F(ControlCenterTest, AFrostGivesSeparateModulesRoomToFadeOutIn)
+     const std::vector<render::BackdropItem> &items = window->surface()->backgroundBlurItems();
+     ASSERT_EQ(9u, items.size());
+     EXPECT_EQ(base::RectF(100, kMenuBar + 16, 140, 64), items[0].rect);
++    // A shadow, where the look gives the modules one, paints into that room.
++    EXPECT_EQ(center->controlCenterPager()->localRect(), center->controlCenterPager()->visualRect());
++    style.controlCenter.moduleShadow = 0.5;
++    shell::setShellStyle(style);
++    EXPECT_LT(center->controlCenterPager()->visualRect().x, -20);
+     // The bar draws over the frost, and both over the windows.
+     EXPECT_EQ(wm::StackingLayer::UnderPanel, wm::layerFor(window->wmWindow()));
+     const std::vector<wm::Window *> &order = manager.windows();
+diff --git a/tests/shell/shell_style_components_test.cpp b/tests/shell/shell_style_components_test.cpp
+index 7eb4cc8..bc16403 100644
+--- a/tests/shell/shell_style_components_test.cpp
++++ b/tests/shell/shell_style_components_test.cpp
+@@ -900,6 +900,11 @@ TEST_F(ShellStyleComponentsTest, BesideSeparateModulesAHungOsdIsLaidOutAsOneOfTh
+     EXPECT_EQ(shell::panel::moduleGlass(), *whole.glass);
+     EXPECT_EQ(0, surface->glass().auraSpread);
+     EXPECT_FALSE(surface->castsShadow());
++    // Unless the look gives the OSD one, which then follows the module.
++    style.osd.shadow = 0.5;
++    restyle(style);
++    EXPECT_TRUE(surface->castsShadow());
++    EXPECT_EQ(ui::RectF(0, 0, 292, 64), surface->bodyShape().boundingRect());
+ 
+     // Going, the glass follows its content: a little smaller about its
+     // centre, hung from the same top, its corner with it.
