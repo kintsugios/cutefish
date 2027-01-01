@@ -1,0 +1,1036 @@
+Windows computers in the network
+
+Windows does not announce itself with Bonjour, so Network did not show it. While
+the folder is open it now asks for such computers with WS-Discovery, every ten
+seconds, and shows them next to the others. Who answers to both is there once,
+and who stays silent for some rounds goes.
+
+KintsugiOS only: there is no request or pull request for it at Cutefish.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a0c887f..ebe63c6 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -121,6 +121,7 @@ add_library(fm-core STATIC
+     src/core/network.cpp
+     src/core/permissions.cpp
+     src/core/thumbnails.cpp
++    src/core/windowsdiscovery.cpp
+     src/model/foldercontents.cpp
+     src/model/foldermodel.cpp
+     src/model/foldersizecache.cpp
+@@ -131,7 +132,7 @@ add_library(fm-core STATIC
+     src/ops/operations.cpp
+ )
+ target_include_directories(fm-core PUBLIC src)
+-target_link_libraries(fm-core PUBLIC Cutefish::Toolkit Cutefish::Files Cutefish::FilesThumbnails)
++target_link_libraries(fm-core PUBLIC Cutefish::Toolkit Cutefish::Files Cutefish::FilesThumbnails PRIVATE PkgConfig::LibCurl)
+ 
+ # The browser window, its views and dialogs.
+ add_library(fm-ui STATIC
+diff --git a/src/core/lister.cpp b/src/core/lister.cpp
+index 733500a..ec6424f 100644
+--- a/src/core/lister.cpp
++++ b/src/core/lister.cpp
+@@ -149,6 +149,7 @@ void DirectoryLister::openUrl(const std::string& url)
+         return;
+     }
+     m_computersChanged.reset();
++    m_networkWatch.reset();
+     m_lister.openUrl(files::Url(url));
+ }
+ 
+@@ -180,6 +181,8 @@ void DirectoryLister::listNetwork()
+     m_rootItem = {};
+     m_rootItem.url = kNetworkUrl;
+     m_rootItem.isDir = true;
++    // First, as it may forget computers at once.
++    m_networkWatch = NetworkBrowser::instance().watch();
+     m_computersChanged = NetworkBrowser::instance().changed.connect([this] {
+         if (m_showsNetwork)
+             itemsChanged.emit();
+diff --git a/src/core/lister.h b/src/core/lister.h
+index 2456d1d..c6e104c 100644
+--- a/src/core/lister.h
++++ b/src/core/lister.h
+@@ -76,6 +76,7 @@ private:
+     bool m_showsNetwork = false;
+     std::string m_computerFilter;
+     base::Subscription m_computersChanged;
++    std::shared_ptr<void> m_networkWatch;
+     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+     FileItem m_rootItem;
+     std::set<std::string> m_reported;
+diff --git a/src/core/network.cpp b/src/core/network.cpp
+index 5560fe7..f237e8f 100644
+--- a/src/core/network.cpp
++++ b/src/core/network.cpp
+@@ -4,6 +4,7 @@
+ #include "core/network.h"
+ 
+ #include "base/event_loop.h"
++#include "base/strings.h"
+ #include "base/url.h"
+ 
+ #include <algorithm>
+@@ -40,13 +41,13 @@ bool isNetworkUrl(const std::string& url)
+ NetworkBrowser& NetworkBrowser::instance()
+ {
+     if (!shared())
+-        shared() = std::make_unique<NetworkBrowser>(base::dbus::Connection::system());
++        shared() = std::make_unique<NetworkBrowser>(base::dbus::Connection::system(), std::make_unique<WindowsDiscovery>());
+     return *shared();
+ }
+ 
+-void NetworkBrowser::setBus(base::dbus::Connection* bus)
++void NetworkBrowser::setBus(base::dbus::Connection* bus, std::unique_ptr<WindowsDiscovery> windows)
+ {
+-    shared() = std::make_unique<NetworkBrowser>(bus);
++    shared() = std::make_unique<NetworkBrowser>(bus, std::move(windows));
+ }
+ 
+ std::string NetworkBrowser::urlFor(const std::string& name)
+@@ -54,9 +55,16 @@ std::string NetworkBrowser::urlFor(const std::string& name)
+     return kNetworkUrl + base::url::percentEncoded(name);
+ }
+ 
+-NetworkBrowser::NetworkBrowser(base::dbus::Connection* bus)
++NetworkBrowser::NetworkBrowser(base::dbus::Connection* bus, std::unique_ptr<WindowsDiscovery> windows)
+     : m_bus(bus)
++    , m_windows(std::move(windows))
+ {
++    if (m_windows) {
++        m_windowsChanged = m_windows->changed.connect([this] {
++            findHosts();
++            update();
++        });
++    }
+     if (!m_bus)
+         return;
+     // Again whenever the daemon starts anew, which forgets its browsers.
+@@ -69,9 +77,11 @@ void NetworkBrowser::start(const std::string& owner)
+     m_calls.clear();
+     m_browser.clear();
+     m_services.clear();
++    m_hosts.clear();
+     update();
+     if (owner.empty())
+         return;
++    findHosts();
+ 
+     // Heard before the browser is made: it reports what is known at once.
+     base::dbus::MatchRule rule;
+@@ -118,6 +128,28 @@ static std::string iconForModel(const std::string& model)
+     return "computer";
+ }
+ 
++// Windows answers to its name with .local as well, which stays when its
++// address changes; the saved password belongs to what is asked here.
++void NetworkBrowser::findHosts()
++{
++    if (!m_bus || !m_windows)
++        return;
++    for (const WindowsDiscovery::Computer& computer : m_windows->computers()) {
++        const std::string name = base::strings::toAsciiLower(computer.name);
++        const bool isHost = std::all_of(name.begin(), name.end(), [](char c) {
++            return base::strings::isAsciiDigit(c) || base::strings::isAsciiAlpha(c) || c == '-';
++        });
++        if (!isHost || !m_hosts.emplace(std::pair(computer.address, computer.name), std::string()).second)
++            continue;
++        // IPv4, as the address is.
++        call("ResolveHostName", {Variant(kAny), Variant(kAny), Variant(name + ".local"), Variant(int32_t(0)), Variant(uint32_t(0))},
++             [this, name, key = std::pair(computer.address, computer.name)](const Reply& reply) {
++                 if (reply.value<std::string>(4) == key.first)
++                     m_hosts[key] = name + ".local";
++             });
++    }
++}
++
+ void NetworkBrowser::askModel(const std::string& name, const std::string& domain)
+ {
+     m_icons[name] = "computer";
+@@ -147,6 +179,16 @@ void NetworkBrowser::update()
+         if (names.insert(name).second)
+             computers.push_back({name, m_icons[name]});
+     }
++    if (m_windows) {
++        // Who does both is there once, with the name Bonjour has.
++        for (const WindowsDiscovery::Computer& computer : m_windows->computers()) {
++            const bool known = std::any_of(names.begin(), names.end(), [&computer](const std::string& name) {
++                return base::strings::equalsIgnoreAsciiCase(name, computer.name);
++            });
++            if (!known)
++                computers.push_back({computer.name, "computer"});
++        }
++    }
+     std::sort(computers.begin(), computers.end(),
+               [](const Computer& a, const Computer& b) { return a.name < b.name; });
+     const auto same = [](const Computer& a, const Computer& b) { return a.name == b.name && a.icon == b.icon; };
+@@ -161,7 +203,16 @@ void NetworkBrowser::resolve(const std::string& name, std::function<void(const s
+     const auto service = std::find_if(m_services.begin(), m_services.end(),
+                                       [&name](const Service& entry) { return std::get<2>(entry) == name; });
+     if (service == m_services.end()) {
+-        done({});
++        std::string address;
++        if (m_windows) {
++            for (const WindowsDiscovery::Computer& computer : m_windows->computers()) {
++                if (computer.name != name)
++                    continue;
++                const auto host = m_hosts.find({computer.address, computer.name});
++                address = "smb://" + (host == m_hosts.end() || host->second.empty() ? computer.address : host->second);
++            }
++        }
++        done(address);
+         return;
+     }
+     call("ResolveService",
+diff --git a/src/core/network.h b/src/core/network.h
+index f408611..c30586d 100644
+--- a/src/core/network.h
++++ b/src/core/network.h
+@@ -4,6 +4,7 @@
+ #pragma once
+ 
+ #include "core/common.h"
++#include "core/windowsdiscovery.h"
+ 
+ #include "base/dbus.h"
+ #include "base/signal.h"
+@@ -14,6 +15,7 @@
+ #include <set>
+ #include <string>
+ #include <tuple>
++#include <utility>
+ #include <vector>
+ 
+ namespace fm {
+@@ -24,7 +26,8 @@ inline constexpr char kNetworkUrl[] = "network:/";
+ bool isNetworkUrl(const std::string& url);
+ 
+ // The computers that announce shared files over Bonjour (_smb._tcp), as
+-// avahi-daemon hears them. It looks from the first use on.
++// avahi-daemon hears them, and the Windows computers, which are asked. It
++// listens from the first use on, and asks while it is watched.
+ class NetworkBrowser
+ {
+ public:
+@@ -36,10 +39,14 @@ public:
+     };
+ 
+     static NetworkBrowser& instance();
+-    // The bus avahi-daemon is on, for tests; the browser starts over on it.
+-    static void setBus(base::dbus::Connection* bus);
++    // The bus avahi-daemon is on, for tests; the browser starts over on it,
++    // and looks for Windows computers only when it is given some way to.
++    static void setBus(base::dbus::Connection* bus, std::unique_ptr<WindowsDiscovery> windows = nullptr);
+ 
+-    explicit NetworkBrowser(base::dbus::Connection* bus);
++    NetworkBrowser(base::dbus::Connection* bus, std::unique_ptr<WindowsDiscovery> windows);
++
++    // Held while the computers are shown.
++    std::shared_ptr<void> watch() { return m_windows ? m_windows->watch() : nullptr; }
+ 
+     // By name, each once however many networks it is on; not this computer.
+     const std::vector<Computer>& computers() const { return m_computers; }
+@@ -57,6 +64,7 @@ private:
+ 
+     void start(const std::string& owner);
+     void update();
++    void findHosts();
+     void askModel(const std::string& name, const std::string& domain);
+     void call(const std::string& method, const std::vector<base::dbus::Variant>& arguments,
+               std::function<void(const base::dbus::Reply&)> done);
+@@ -70,6 +78,11 @@ private:
+     std::set<Service> m_services;
+     std::map<std::string, std::string> m_icons;
+     std::vector<Computer> m_computers;
++    std::unique_ptr<WindowsDiscovery> m_windows;
++    base::Subscription m_windowsChanged;
++    // The .local names of Windows computers by their address and name, empty
++    // while that is not known.
++    std::map<std::pair<std::string, std::string>, std::string> m_hosts;
+     // Last, so its first answer finds the rest made.
+     base::dbus::NameWatch m_watch;
+     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+diff --git a/src/core/windowsdiscovery.cpp b/src/core/windowsdiscovery.cpp
+new file mode 100644
+index 0000000..30ada72
+--- /dev/null
++++ b/src/core/windowsdiscovery.cpp
+@@ -0,0 +1,377 @@
++// SPDX-FileCopyrightText: 2027 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "core/windowsdiscovery.h"
++
++#include "base/event_loop.h"
++#include "base/strings.h"
++#include "base/uuid.h"
++
++#include <curl/curl.h>
++
++#include <algorithm>
++#include <arpa/inet.h>
++#include <array>
++#include <ifaddrs.h>
++#include <net/if.h>
++#include <netinet/in.h>
++#include <optional>
++#include <set>
++#include <sys/epoll.h>
++#include <sys/socket.h>
++#include <unistd.h>
++#include <utility>
++
++namespace fm {
++
++static constexpr const char* kGroup = "239.255.255.250";
++static constexpr uint16_t kPort = 3702;
++static constexpr const char* kDiscovery = "http://schemas.xmlsoap.org/ws/2005/04/discovery/";
++static constexpr const char* kEveryone = "urn:schemas-xmlsoap-org:ws:2005:04:discovery";
++static constexpr const char* kGet = "http://schemas.xmlsoap.org/ws/2004/09/transfer/Get";
++// Who misses this many questions in a row is gone.
++static constexpr int kSilentRounds = 3;
++// Anyone on the network can answer, as often as they like.
++static constexpr size_t kMaxDevices = 256;
++static constexpr size_t kMaxQuestions = 256;
++static constexpr int kMaxDatagrams = 64;
++static constexpr size_t kMaxReply = 256 * 1024;
++static constexpr size_t kMaxName = 63;
++
++static std::string escaped(const std::string& text)
++{
++    std::string result;
++    for (const char c : text) {
++        switch (c) {
++        case '&': result += "&amp;"; break;
++        case '<': result += "&lt;"; break;
++        case '>': result += "&gt;"; break;
++        default: result += c;
++        }
++    }
++    return result;
++}
++
++static std::string envelope(const std::string& to, const std::string& action, const std::string& id,
++                            const std::string& header, const std::string& body)
++{
++    return "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
++           "<soap:Envelope xmlns:soap=\"http://www.w3.org/2003/05/soap-envelope\""
++           " xmlns:wsa=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\""
++           " xmlns:wsd=\"http://schemas.xmlsoap.org/ws/2005/04/discovery\""
++           " xmlns:wsdp=\"http://schemas.xmlsoap.org/ws/2006/02/devprof\">"
++           "<soap:Header><wsa:To>" + escaped(to) + "</wsa:To><wsa:Action>" + action + "</wsa:Action><wsa:MessageID>" + id
++            + "</wsa:MessageID>" + header + "</soap:Header><soap:Body>" + body + "</soap:Body></soap:Envelope>";
++}
++
++static std::string newId()
++{
++    return "urn:uuid:" + base::Uuid::generate().toString();
++}
++
++static size_t appendReply(char* data, size_t, size_t size, void* reply)
++{
++    std::string& text = *static_cast<std::string*>(reply);
++    if (text.size() + size > kMaxReply)
++        return 0;
++    text.append(data, size);
++    return size;
++}
++
++// The description the device gives of itself. Runs on a thread.
++static std::string describe(const std::string& url, const std::string& question)
++{
++    CURL* curl = curl_easy_init();
++    if (!curl)
++        return {};
++    std::string reply;
++    curl_slist* headers = curl_slist_append(nullptr, "Content-Type: application/soap+xml");
++    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
++    curl_easy_setopt(curl, CURLOPT_USERAGENT, "WSDAPI");
++    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
++    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, long(question.size()));
++    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, question.c_str());
++    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http");
++    curl_easy_setopt(curl, CURLOPT_PROXY, "");
++    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 4L);
++    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
++    curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
++    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, appendReply);
++    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &reply);
++    const CURLcode result = curl_easy_perform(curl);
++    curl_slist_free_all(headers);
++    curl_easy_cleanup(curl);
++    return result == CURLE_OK ? reply : std::string();
++}
++
++std::string WindowsDiscovery::elementText(std::string_view xml, std::string_view name)
++{
++    for (size_t open = xml.find('<'); open != std::string_view::npos; open = xml.find('<', open + 1)) {
++        const size_t close = xml.find('>', open);
++        if (close == std::string_view::npos)
++            return {};
++        std::string_view tag = xml.substr(open + 1, close - open - 1);
++        if (tag.empty() || tag.front() == '/' || tag.back() == '/')
++            continue;
++        tag = tag.substr(0, tag.find_first_of(" \t\r\n"));
++        if (const size_t colon = tag.find(':'); colon != std::string_view::npos)
++            tag.remove_prefix(colon + 1);
++        if (tag != name)
++            continue;
++        const size_t end = xml.find('<', close);
++        if (end == std::string_view::npos || !xml.substr(end).starts_with("</"))
++            continue;
++        std::string text(base::strings::trimmed(xml.substr(close + 1, end - close - 1)));
++        // The ampersand last, or "&amp;lt;" would become "<".
++        static constexpr std::pair<const char*, const char*> kEntities[] = {
++                {"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", "\""}, {"&apos;", "'"}, {"&amp;", "&"}};
++        for (const auto& [entity, character] : kEntities)
++            text = base::strings::replaceAll(text, entity, character);
++        return text;
++    }
++    return {};
++}
++
++std::string WindowsDiscovery::computerName(std::string_view computer)
++{
++    // Before a slash in a workgroup, a backslash in a domain.
++    const std::string_view name = base::strings::trimmed(computer.substr(0, computer.find_first_of("/\\")));
++    const bool printable = std::none_of(name.begin(), name.end(), [](char c) { return uint8_t(c) < 0x20 || c == 0x7f; });
++    if (name.size() > kMaxName || !printable || !base::strings::isValidUtf8(name))
++        return {};
++    return std::string(name);
++}
++
++WindowsDiscovery::WindowsDiscovery(std::vector<Target> targets, std::chrono::milliseconds interval)
++    : m_targets(std::move(targets))
++{
++    m_timer.setInterval(interval);
++    m_timer.onTimeout = [this] { round(); };
++    m_again.setInterval(std::chrono::milliseconds(300));
++    m_again.setSingleShot(true);
++    m_again.onTimeout = [this] {
++        for (const Socket& socket : m_sockets)
++            send(socket, "Probe", "<wsd:Probe><wsd:Types>wsdp:Device</wsd:Types></wsd:Probe>");
++    };
++}
++
++WindowsDiscovery::~WindowsDiscovery()
++{
++    for (Socket& socket : m_sockets)
++        closeSocket(socket);
++}
++
++std::shared_ptr<void> WindowsDiscovery::watch()
++{
++    std::shared_ptr<void> watched = m_watched.lock();
++    if (!watched) {
++        watched = std::make_shared<bool>(true);
++        m_watched = watched;
++        round();
++        m_timer.start();
++        m_again.start();
++    }
++    return watched;
++}
++
++void WindowsDiscovery::round()
++{
++    if (m_watched.expired()) {
++        m_timer.stop();
++        m_again.stop();
++        for (Socket& socket : m_sockets)
++            closeSocket(socket);
++        m_sockets.clear();
++        return;
++    }
++    std::erase_if(m_devices, [](auto& entry) { return ++entry.second.silentRounds > kSilentRounds; });
++    update();
++    updateSockets();
++    for (const Socket& socket : m_sockets)
++        send(socket, "Probe", "<wsd:Probe><wsd:Types>wsdp:Device</wsd:Types></wsd:Probe>");
++}
++
++// The networks come and go, such as Wi-Fi after sleep.
++void WindowsDiscovery::updateSockets()
++{
++    std::vector<Target> targets = m_targets;
++    if (targets.empty()) {
++        ifaddrs* interfaces = nullptr;
++        if (::getifaddrs(&interfaces) == 0) {
++            for (const ifaddrs* entry = interfaces; entry; entry = entry->ifa_next) {
++                const unsigned flags = entry->ifa_flags;
++                if (!entry->ifa_addr || entry->ifa_addr->sa_family != AF_INET || !(flags & IFF_UP)
++                    || !(flags & IFF_RUNNING) || !(flags & IFF_MULTICAST) || (flags & (IFF_LOOPBACK | IFF_POINTOPOINT)))
++                    continue;
++                std::array<char, INET_ADDRSTRLEN> text {};
++                ::inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in*>(entry->ifa_addr)->sin_addr, text.data(),
++                            text.size());
++                targets.push_back({text.data(), kGroup, kPort});
++            }
++            ::freeifaddrs(interfaces);
++        }
++    }
++
++    std::erase_if(m_sockets, [&](Socket& socket) {
++        if (std::any_of(targets.begin(), targets.end(), [&](const Target& t) { return t.from == socket.target.from; }))
++            return false;
++        closeSocket(socket);
++        return true;
++    });
++    for (const Target& target : targets) {
++        if (std::any_of(m_sockets.begin(), m_sockets.end(), [&](const Socket& s) { return s.target.from == target.from; }))
++            continue;
++        Socket socket;
++        socket.target = target;
++        socket.fd = ::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
++        if (socket.fd < 0)
++            continue;
++        sockaddr_in from {};
++        from.sin_family = AF_INET;
++        ::inet_pton(AF_INET, target.from.c_str(), &from.sin_addr);
++        if (::bind(socket.fd, reinterpret_cast<const sockaddr*>(&from), sizeof(from)) == 0
++            && ::setsockopt(socket.fd, IPPROTO_IP, IP_MULTICAST_IF, &from.sin_addr, sizeof(from.sin_addr)) == 0) {
++            const int fd = socket.fd;
++            socket.watch = base::EventLoop::current()->watch(fd, EPOLLIN, [this, fd](uint32_t) { receive(fd); });
++        }
++        if (socket.watch)
++            m_sockets.push_back(socket);
++        else
++            ::close(socket.fd);
++    }
++}
++
++void WindowsDiscovery::closeSocket(Socket& socket)
++{
++    if (base::EventLoop* loop = base::EventLoop::current())
++        loop->unwatch(socket.watch);
++    ::close(socket.fd);
++}
++
++void WindowsDiscovery::send(const Socket& socket, const std::string& action, const std::string& body)
++{
++    const std::string id = newId();
++    m_questions.push_back(id);
++    if (m_questions.size() > kMaxQuestions)
++        m_questions.pop_front();
++    const std::string message = envelope(kEveryone, kDiscovery + action, id, {}, body);
++    sockaddr_in to {};
++    to.sin_family = AF_INET;
++    to.sin_port = htons(socket.target.port);
++    ::inet_pton(AF_INET, socket.target.to.c_str(), &to.sin_addr);
++    // Lost is lost: the next question comes soon.
++    (void)::sendto(socket.fd, message.data(), message.size(), MSG_NOSIGNAL, reinterpret_cast<const sockaddr*>(&to),
++                   sizeof(to));
++}
++
++void WindowsDiscovery::receive(int fd)
++{
++    const auto socket = std::find_if(m_sockets.begin(), m_sockets.end(), [fd](const Socket& s) { return s.fd == fd; });
++    if (socket == m_sockets.end())
++        return;
++    const Socket asked = *socket;
++    std::string buffer(65536, '\0');
++    for (int i = 0; i < kMaxDatagrams; ++i) {
++        sockaddr_in from {};
++        socklen_t length = sizeof(from);
++        const ssize_t size = ::recvfrom(fd, buffer.data(), buffer.size(), 0, reinterpret_cast<sockaddr*>(&from), &length);
++        if (size < 0)
++            return;
++        std::array<char, INET_ADDRSTRLEN> address {};
++        ::inet_ntop(AF_INET, &from.sin_addr, address.data(), address.size());
++        handle(asked, std::string_view(buffer).substr(0, size_t(size)), address.data());
++    }
++}
++
++void WindowsDiscovery::handle(const Socket& socket, std::string_view message, const std::string& from)
++{
++    // This computer itself, when it shares files with Windows.
++    if (m_targets.empty()
++        && std::any_of(m_sockets.begin(), m_sockets.end(), [&](const Socket& s) { return s.target.from == from; }))
++        return;
++    if (std::find(m_questions.begin(), m_questions.end(), elementText(message, "RelatesTo")) == m_questions.end())
++        return;
++    // The header has addresses of its own.
++    const size_t body = message.find("Body");
++    if (body == std::string_view::npos)
++        return;
++    const std::string_view match = message.substr(body);
++    // Printers and scanners answer as well.
++    const std::string types = elementText(match, "Types");
++    if (!types.empty() && types.find("Computer") == std::string::npos)
++        return;
++    const std::string id = elementText(match, "Address");
++    if (id.empty() || id.size() > 256)
++        return;
++
++    const std::string key = id + ' ' + from;
++    if (!m_devices.contains(key) && m_devices.size() >= kMaxDevices)
++        return;
++    Device& device = m_devices[key];
++    device.address = from;
++    device.silentRounds = 0;
++    if (device.asked)
++        return;
++
++    for (const std::string& url : base::strings::splitWhitespace(elementText(match, "XAddrs"))) {
++        static constexpr std::string_view kHttp = "http://";
++        if (!url.starts_with(kHttp))
++            continue;
++        const size_t path = url.find('/', kHttp.size());
++        const std::string host = url.substr(kHttp.size(), path == std::string::npos ? path : path - kHttp.size());
++        const size_t colon = host.rfind(':');
++        const auto port = colon == std::string::npos ? std::optional<uint16_t>(80)
++                                                     : base::strings::toNumber<uint16_t>(host.substr(colon + 1));
++        // IPv6, which has an address of its own in the list.
++        if (!port || host.starts_with('['))
++            continue;
++        // Asked is who answered, wherever the answer points to.
++        device.asked = true;
++        askName(key, std::string(kHttp) + from + ':' + std::to_string(*port)
++                        + (path == std::string::npos ? std::string("/") : url.substr(path)));
++        return;
++    }
++    // It has not said where it can be asked.
++    send(socket, "Resolve",
++         "<wsd:Resolve><wsa:EndpointReference><wsa:Address>" + escaped(id)
++                 + "</wsa:Address></wsa:EndpointReference></wsd:Resolve>");
++}
++
++void WindowsDiscovery::askName(const std::string& key, const std::string& url)
++{
++    static base::ThreadPool threads(4);
++    const std::string question = envelope(key.substr(0, key.rfind(' ')), kGet, newId(),
++                                          "<wsa:ReplyTo><wsa:Address>http://schemas.xmlsoap.org/ws/2004/08/addressing/role/"
++                                          "anonymous</wsa:Address></wsa:ReplyTo><wsa:From><wsa:Address>" + newId()
++                                                  + "</wsa:Address></wsa:From>",
++                                          {});
++    m_devices[key].job = threads.run([url, question] { return describe(url, question); },
++                                     [this, key](const std::string& description) {
++                                         const auto device = m_devices.find(key);
++                                         if (device == m_devices.end())
++                                             return;
++                                         // No answer: the next round tries again.
++                                         if (description.empty())
++                                             device->second.asked = false;
++                                         device->second.name = computerName(elementText(description, "Computer"));
++                                         update();
++                                     });
++}
++
++void WindowsDiscovery::update()
++{
++    std::vector<Computer> computers;
++    std::set<std::string> names;
++    for (const auto& [key, device] : m_devices) {
++        // Each once, however many networks it is on.
++        if (!device.name.empty() && names.insert(base::strings::toAsciiLower(device.name)).second)
++            computers.push_back({device.name, device.address});
++    }
++    const auto same = [](const Computer& a, const Computer& b) { return a.name == b.name && a.address == b.address; };
++    if (std::equal(computers.begin(), computers.end(), m_computers.begin(), m_computers.end(), same))
++        return;
++    m_computers = std::move(computers);
++    changed.emit();
++}
++
++} // namespace fm
+diff --git a/src/core/windowsdiscovery.h b/src/core/windowsdiscovery.h
+new file mode 100644
+index 0000000..4d3d894
+--- /dev/null
++++ b/src/core/windowsdiscovery.h
+@@ -0,0 +1,105 @@
++// SPDX-FileCopyrightText: 2027 KintsugiOS
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "core/common.h"
++
++#include "base/signal.h"
++#include "base/thread_pool.h"
++#include "base/timer.h"
++
++#include <chrono>
++#include <cstdint>
++#include <deque>
++#include <map>
++#include <memory>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace fm {
++
++// Finds the Windows computers of the network, and the servers that answer
++// like one, with WS-Discovery: they do not announce themselves with Bonjour.
++// A question goes to everyone on each network; who answers is asked for its
++// name over HTTP. IPv4 only.
++class WindowsDiscovery
++{
++public:
++    struct Computer
++    {
++        // As it calls itself, mostly in capitals.
++        std::string name;
++        // Its IPv4 address.
++        std::string address;
++    };
++
++    // Where to ask, for tests: from an address of this computer to another
++    // one. Without any it asks on every network there is.
++    struct Target
++    {
++        std::string from;
++        std::string to;
++        uint16_t port = 0;
++    };
++
++    explicit WindowsDiscovery(std::vector<Target> targets = {},
++                              std::chrono::milliseconds interval = std::chrono::seconds(10));
++    ~WindowsDiscovery();
++
++    WindowsDiscovery(const WindowsDiscovery&) = delete;
++    WindowsDiscovery& operator=(const WindowsDiscovery&) = delete;
++
++    // It asks as long as someone holds this, and forgets who stays silent.
++    std::shared_ptr<void> watch();
++    const std::vector<Computer>& computers() const { return m_computers; }
++
++    base::Signal<> changed;
++
++    // The text of the first element with this name, whatever its prefix, that
++    // has no elements in it. Empty when there is none.
++    static std::string elementText(std::string_view xml, std::string_view name);
++    // "ANNAS-PC" from "ANNAS-PC/Workgroup:WORKGROUP", or empty when it is no name.
++    static std::string computerName(std::string_view computer);
++
++private:
++    struct Socket
++    {
++        int fd = -1;
++        int watch = 0;
++        Target target;
++    };
++    struct Device
++    {
++        // Empty until it has said it, and for what is no computer.
++        std::string name;
++        std::string address;
++        int silentRounds = 0;
++        bool asked = false;
++        base::Job job;
++    };
++
++    void round();
++    void updateSockets();
++    void closeSocket(Socket& socket);
++    void send(const Socket& socket, const std::string& action, const std::string& body);
++    void receive(int fd);
++    void handle(const Socket& socket, std::string_view message, const std::string& from);
++    void askName(const std::string& id, const std::string& url);
++    void update();
++
++    const std::vector<Target> m_targets;
++    std::vector<Socket> m_sockets;
++    // The questions an answer may belong to, the newest last.
++    std::deque<std::string> m_questions;
++    // By the id the device gives itself, with its address.
++    std::map<std::string, Device> m_devices;
++    std::vector<Computer> m_computers;
++    std::weak_ptr<void> m_watched;
++    base::Timer m_timer;
++    // Datagrams get lost: the first question is asked twice.
++    base::Timer m_again;
++};
++
++} // namespace fm
+diff --git a/tests/network_test.cpp b/tests/network_test.cpp
+index 2dbb8fc..3d10a7b 100644
+--- a/tests/network_test.cpp
++++ b/tests/network_test.cpp
+@@ -6,6 +6,7 @@
+ #include "core/mounts.h"
+ #include "core/network.h"
+ #include "core/preferences.h"
++#include "core/windowsdiscovery.h"
+ #include "model/foldermodel.h"
+ #include "model/pathbarmodel.h"
+ #include "model/places.h"
+@@ -20,6 +21,10 @@
+ 
+ #include <gtest/gtest.h>
+ 
++#include <arpa/inet.h>
++#include <netinet/in.h>
++#include <sys/epoll.h>
++#include <sys/socket.h>
+ #include <unistd.h>
+ 
+ #include <memory>
+@@ -46,7 +51,7 @@ constexpr uint32_t kOwn = 8;
+ class Avahi
+ {
+ public:
+-    Avahi()
++    explicit Avahi(std::unique_ptr<fm::WindowsDiscovery> windows = nullptr)
+         : m_bus(Connection::open(Connection::Bus::Session, &s_app->loop()))
+         , m_server(m_bus.get(), "/", "org.freedesktop.Avahi.Server")
+     {
+@@ -76,9 +81,21 @@ public:
+             call.reply(interface, protocol, name, type, domain, std::string("nas.local"), int32_t(0),
+                        std::string("192.0.2.7"), port, text, uint32_t(0));
+         });
++        m_server.addMethod("ResolveHostName", "iisiu", "iisisu", [this](MethodCall& call) {
++            int32_t interface = 0;
++            int32_t protocol = 0;
++            std::string name;
++            call.read(interface, protocol, name);
++            hostsAsked.push_back(name);
++            if (!hosts.contains(name)) {
++                call.replyError("org.freedesktop.Avahi.TimeoutError", "Timeout reached");
++                return;
++            }
++            call.reply(interface, protocol, name, int32_t(0), hosts[name], uint32_t(0));
++        });
+         m_server.publish();
+         m_bus->requestName("org.freedesktop.Avahi");
+-        fm::NetworkBrowser::setBus(Connection::session(&s_app->loop()));
++        fm::NetworkBrowser::setBus(Connection::session(&s_app->loop()), std::move(windows));
+         runUntil(s_app->loop(), [this] { return !browsed.empty(); });
+         fmtest::runFor(s_app->loop(), 50);
+     }
+@@ -93,6 +110,8 @@ public:
+ 
+     std::string browsed;
+     std::map<std::string, std::string> models;
++    std::map<std::string, std::string> hosts;
++    std::vector<std::string> hostsAsked;
+     uint16_t port = 445;
+ 
+ private:
+@@ -100,6 +119,129 @@ private:
+     base::dbus::Object m_server;
+ };
+ 
++// Computers and printers that answer WS-Discovery, all at 127.0.0.1.
++class WindowsNetwork
++{
++public:
++    struct Device
++    {
++        std::string id;
++        std::string types;
++        std::string description;
++        bool saysWhere = true;
++    };
++
++    WindowsNetwork()
++        : m_udp(listening(SOCK_DGRAM))
++        , m_http(listening(SOCK_STREAM))
++    {
++        m_watches.push_back(s_app->loop().watch(m_udp, EPOLLIN, [this](uint32_t) { answer(); }));
++        m_watches.push_back(s_app->loop().watch(m_http, EPOLLIN, [this](uint32_t) { describe(); }));
++    }
++
++    ~WindowsNetwork()
++    {
++        for (const int watch : m_watches)
++            s_app->loop().unwatch(watch);
++        ::close(m_udp);
++        ::close(m_http);
++    }
++
++    std::unique_ptr<fm::WindowsDiscovery> discovery() const
++    {
++        return std::make_unique<fm::WindowsDiscovery>(
++                std::vector<fm::WindowsDiscovery::Target> {{"127.0.0.1", "127.0.0.1", port(m_udp)}},
++                std::chrono::milliseconds(100));
++    }
++
++    static std::string computer(const std::string& name)
++    {
++        return "<wsdp:Host><wsdp:Types>pub:Computer</wsdp:Types><pub:Computer>" + name + "</pub:Computer></wsdp:Host>";
++    }
++
++    std::vector<Device> devices;
++    int probes = 0;
++    int resolves = 0;
++    int described = 0;
++    // What it answers belongs to another question.
++    bool confused = false;
++
++private:
++    static int listening(int type)
++    {
++        const int fd = ::socket(AF_INET, type | SOCK_CLOEXEC, 0);
++        sockaddr_in address {};
++        address.sin_family = AF_INET;
++        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++        EXPECT_EQ(::bind(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)), 0);
++        if (type == SOCK_STREAM)
++            EXPECT_EQ(::listen(fd, 16), 0);
++        return fd;
++    }
++
++    static uint16_t port(int fd)
++    {
++        sockaddr_in address {};
++        socklen_t length = sizeof(address);
++        ::getsockname(fd, reinterpret_cast<sockaddr*>(&address), &length);
++        return ntohs(address.sin_port);
++    }
++
++    void answer()
++    {
++        std::string question(65536, 0);
++        sockaddr_in from {};
++        socklen_t length = sizeof(from);
++        const ssize_t size = ::recvfrom(m_udp, question.data(), question.size(), 0, reinterpret_cast<sockaddr*>(&from), &length);
++        ASSERT_GT(size, 0);
++        question.resize(size_t(size));
++        const bool resolve = question.find("<wsd:Resolve>") != std::string::npos;
++        ++(resolve ? resolves : probes);
++        const std::string id = confused ? "urn:uuid:1" : fm::WindowsDiscovery::elementText(question, "MessageID");
++        for (const Device& device : devices) {
++            if (resolve && question.find(device.id) == std::string::npos)
++                continue;
++            const std::string kind = resolve ? "Resolve" : "Probe";
++            // The address it names is not the one it answers from.
++            const std::string where = resolve || device.saysWhere
++                    ? "<d:XAddrs>http://[fe80::1]:5357/x http://192.0.2.1:" + std::to_string(port(m_http)) + '/' + device.id + "</d:XAddrs>"
++                    : std::string();
++            const std::string reply = "<s:Envelope><s:Header><a:From><a:Address>urn:uuid:header</a:Address></a:From><a:RelatesTo>" + id
++                    + "</a:RelatesTo></s:Header><s:Body><d:" + kind + "Matches><d:" + kind
++                    + "Match><a:EndpointReference><a:Address>" + device.id + "</a:Address></a:EndpointReference><d:Types>"
++                    + device.types + "</d:Types>" + where + "</d:" + kind + "Match></d:" + kind + "Matches></s:Body></s:Envelope>";
++            ::sendto(m_udp, reply.data(), reply.size(), 0, reinterpret_cast<const sockaddr*>(&from), length);
++        }
++    }
++
++    void describe()
++    {
++        const int client = ::accept(m_http, nullptr, nullptr);
++        ASSERT_GE(client, 0);
++        std::string request;
++        char buffer[4096];
++        while (request.find("</soap:Envelope>") == std::string::npos) {
++            const ssize_t size = ::read(client, buffer, sizeof(buffer));
++            if (size <= 0)
++                break;
++            request.append(buffer, size_t(size));
++        }
++        ++described;
++        for (const Device& device : devices) {
++            if (!request.starts_with("POST /" + device.id + ' '))
++                continue;
++            const std::string reply = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(device.description.size())
++                    + "\r\nConnection: close\r\n\r\n" + device.description;
++            EXPECT_EQ(::write(client, reply.data(), reply.size()), ssize_t(reply.size()));
++        }
++        ::close(client);
++    }
++
++    int m_udp;
++    int m_http;
++    std::vector<int> m_watches;
++};
++
+ // cutefish-mountd, answering what the test wants.
+ class Mountd
+ {
+@@ -505,3 +647,93 @@ TEST(NetworkTest, SigningInReplacesTheGuest)
+     EXPECT_EQ(opened, Names {"/account/Private"});
+     EXPECT_EQ(mountd.unmounted, Names {"smb://nas.local"});
+ }
++
++TEST(NetworkTest, AnElementIsFoundWhateverItsPrefix)
++{
++    const auto text = fm::WindowsDiscovery::elementText;
++    EXPECT_EQ(text("<a><x:Types>pub:Computer</x:Types><p:Computer a=\"b\"> PC </p:Computer></a>", "Computer"), "PC");
++    EXPECT_EQ(text("<Computer/><Computer><b/></Computer><Computer>A &amp;lt; B</Computer>", "Computer"), "A &lt; B");
++    for (const char* broken : {"", "<", "<>", "<Computer", "<Computer>", "<Computer>PC", "</Computer>", "<:>"})
++        EXPECT_EQ(text(broken, "Computer"), "") << broken;
++}
++
++TEST(NetworkTest, AComputersNameEndsAtItsWorkgroup)
++{
++    const auto name = fm::WindowsDiscovery::computerName;
++    EXPECT_EQ(name("ANNAS-PC/Workgroup:WORKGROUP"), "ANNAS-PC");
++    EXPECT_EQ(name("ANNAS-PC\\Domain:OFFICE"), "ANNAS-PC");
++    EXPECT_EQ(name("ANNAS-PC"), "ANNAS-PC");
++    EXPECT_EQ(name("/Workgroup:WORKGROUP"), "");
++    EXPECT_EQ(name("A\nB"), "");
++    EXPECT_EQ(name("\xff"), "");
++    EXPECT_EQ(name(std::string(64, 'A')), "");
++}
++
++TEST(NetworkTest, WindowsComputersAreAskedWhileTheNetworkIsShown)
++{
++    WindowsNetwork network;
++    network.devices = {
++            {"urn:uuid:anna", "wsdp:Device pub:Computer", network.computer("ANNAS-PC/Workgroup:WORKGROUP"), false},
++            {"urn:uuid:ben", "wsdp:Device pub:Computer", network.computer("BENS-PC/Workgroup:WORKGROUP")},
++            {"urn:uuid:nas", "wsdp:Device pub:Computer", network.computer("ATTIC/Workgroup:WORKGROUP")},
++            {"urn:uuid:printer", "wsdp:Device wprt:PrintDeviceType", network.computer("PRINTER")},
++    };
++    Avahi avahi(network.discovery());
++    avahi.hosts["annas-pc.local"] = "127.0.0.1";
++    // Someone else has Ben's name there.
++    avahi.hosts["bens-pc.local"] = "192.0.2.9";
++    avahi.announce("ItemNew", 2, "Attic");
++    fmtest::runFor(s_app->loop(), 200);
++    EXPECT_EQ(network.probes, 0);
++
++    fm::FolderModel model;
++    model.setUrl("network:/");
++    const auto ready = [&model](int count) {
++        return runUntil(s_app->loop(), [&model, count] {
++            return model.status() == fm::FolderModel::Status::Ready && model.count() == count;
++        });
++    };
++    ASSERT_TRUE(ready(3));
++    EXPECT_EQ(model.displayName(0), "ANNAS-PC");
++    // Also found by Bonjour: there once, with the name it has there.
++    EXPECT_EQ(model.displayName(1), "Attic");
++    EXPECT_EQ(model.displayName(2), "BENS-PC");
++    EXPECT_GE(network.resolves, 1);
++
++    ASSERT_TRUE(runUntil(s_app->loop(), [&avahi] { return avahi.hostsAsked.size() == 3; }));
++    fmtest::runFor(s_app->loop(), 100);
++    const auto resolved = [](const std::string& name) {
++        std::string address = "no answer";
++        fm::NetworkBrowser::instance().resolve(name, [&address](const std::string& answer) { address = answer; });
++        return address;
++    };
++    EXPECT_EQ(resolved("ANNAS-PC"), "smb://annas-pc.local");
++    EXPECT_EQ(resolved("BENS-PC"), "smb://127.0.0.1");
++    EXPECT_EQ(resolved("PRINTER"), "");
++    // Each says its name once, however often it is asked whether it is there.
++    EXPECT_EQ(network.described, 3);
++
++    // Turned off without a word.
++    network.devices.erase(network.devices.begin());
++    EXPECT_TRUE(ready(2));
++
++    model.setUrl("/");
++    fmtest::runFor(s_app->loop(), 200);
++    const int probes = network.probes;
++    fmtest::runFor(s_app->loop(), 300);
++    EXPECT_EQ(network.probes, probes);
++}
++
++TEST(NetworkTest, AnAnswerToNoQuestionIsNoComputer)
++{
++    WindowsNetwork network;
++    network.devices = {{"urn:uuid:anna", "pub:Computer", network.computer("ANNAS-PC")}};
++    network.confused = true;
++    const std::unique_ptr<fm::WindowsDiscovery> discovery = network.discovery();
++    const std::shared_ptr<void> watch = discovery->watch();
++    ASSERT_TRUE(runUntil(s_app->loop(), [&network] { return network.probes >= 4; }));
++    EXPECT_TRUE(discovery->computers().empty());
++    EXPECT_EQ(network.described, 0);
++    network.confused = false;
++    EXPECT_TRUE(runUntil(s_app->loop(), [&discovery] { return discovery->computers().size() == 1; }));
++}

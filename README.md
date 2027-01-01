@@ -271,8 +271,21 @@ it is only used in KintsugiOS for now.
   "Connect As…" or "Disconnect". A folder that a guest may not open asks for the account.
 - Connected servers are in Locations, no longer in a section of their own.
 
-Not there: Windows computers, which announce themselves only with WS-Discovery, screen
-sharing, and NetBIOS names. Its tests are `NetworkTest` in `filemanager-tests`.
+`patches/filemanager/0115` adds the Windows computers, which do not announce themselves
+with Bonjour. macOS finds them with NetBIOS; here they are asked with WS-Discovery, which
+Windows' own "Network" uses.
+
+- While the folder is open, a question goes to every network each ten seconds (UDP
+  239.255.255.250, port 3702, IPv4), and who answers is asked once for its name (HTTP,
+  mostly port 5357). Who does not answer for about 40 seconds goes.
+- A computer that Bonjour finds as well is there once. Printers and this computer are
+  left out.
+- It is opened by its `.local` name when avahi-daemon knows that, otherwise by its address.
+- A Windows computer only answers when network discovery is on, which it is in networks
+  set to "Private". A firewall on this computer has to let the answers in.
+
+Not there: screen sharing, and computers that only know NetBIOS. The tests of both are
+`NetworkTest` in `filemanager-tests`.
 
 ## Windows of an application, Force Quit
 
