@@ -1,0 +1,77 @@
+RescueOS: the system next to it can be erased
+
+RescueOS is the live system on a partition of the disk it repairs. Casper's medium
+protects its whole disk, which is right for a stick, but here it would also lock the
+system that RescueOS is there to erase. Now only the partition named RescueOS and the
+disk as a whole are protected.
+
+diff --git a/src/udisks/system.cpp b/src/udisks/system.cpp
+index 229f8b6..c8c56c6 100644
+--- a/src/udisks/system.cpp
++++ b/src/udisks/system.cpp
+@@ -86,7 +86,20 @@ static void addWithSlaves(SystemDevices& system, const std::string& sysfs, uint6
+     }
+ }
+ 
+-// The partitions of the disk the device is or is on.
++// Whether the partition has this name in the partition table.
++static bool isNamed(const std::filesystem::path& partition, const std::string& name)
++{
++    std::ifstream uevent(partition / "uevent");
++    for (std::string line; std::getline(uevent, line);) {
++        if (line == "PARTNAME=" + name)
++            return true;
++    }
++    return false;
++}
++
++// The partitions of the disk the device is or is on. RescueOS is the live
++// system on a partition next to the installed one, to repair or erase that:
++// then only the partition itself and the disk as a whole.
+ static void addWholeDisk(SystemDevices& system, const std::string& sysfs, uint64_t device)
+ {
+     if (device == 0)
+@@ -96,9 +109,14 @@ static void addWholeDisk(SystemDevices& system, const std::string& sysfs, uint64
+             std::filesystem::path(sysfs) / "dev" / "block" / numberText(device), error);
+     if (error)
+         return;
+-    if (std::filesystem::exists(node / "partition", error))
++    bool rescue = false;
++    if (std::filesystem::exists(node / "partition", error)) {
++        rescue = isNamed(node, "RescueOS");
+         node = node.parent_path();
++    }
+     addWithSlaves(system, sysfs, readDeviceNumber(node / "dev"));
++    if (rescue)
++        return;
+     for (const auto& entry : std::filesystem::directory_iterator(node, error)) {
+         std::error_code missing;
+         if (std::filesystem::exists(entry.path() / "partition", missing))
+diff --git a/tests/logic/system_test.cpp b/tests/logic/system_test.cpp
+index b218269..1dabf63 100644
+--- a/tests/logic/system_test.cpp
++++ b/tests/logic/system_test.cpp
+@@ -285,6 +285,23 @@ TEST_F(ProbeTest, CaspersMedium)
+     }
+ }
+ 
++// RescueOS runs from the disk it is there to repair: sdb2. The system on sdb1
++// can be erased, the whole disk can't.
++TEST_F(ProbeTest, RescueOSNextToTheSystem)
++{
++    writeStick(m_directory, [this](const std::string& name, const std::string& text) { write(name, text); });
++    std::filesystem::create_directory_symlink(m_directory / "sys/devices/usb/block/sdb/sdb2",
++                                              m_directory / "sys/dev/block/8:18");
++    write("sys/devices/usb/block/sdb/sdb2/uevent", "MAJOR=8\nMINOR=18\nDEVTYPE=partition\nPARTN=2\nPARTNAME=RescueOS\n");
++    const std::string mountInfo = write("mountinfo", "22 1 0:30 / / rw - overlay /cow rw\n"
++                                                     "23 22 8:18 / /cdrom ro - ext4 /dev/sdb2 ro\n");
++    const std::string swaps = write("swaps", "Filename Type Size Used Priority\n");
++    const SystemDevices devices = probeSystemDevices(mountInfo, swaps, (m_directory / "sys").string());
++    EXPECT_TRUE(devices.known);
++    EXPECT_TRUE(devices.live);
++    EXPECT_EQ(devices.devices, (std::set<uint64_t>{makedev(8, 16), makedev(8, 18)}));
++}
++
+ TEST_F(ProbeTest, CasperInMemory)
+ {
+     const std::string mountInfo = write("mountinfo", "22 1 0:30 / / rw - overlay /cow rw\n"
