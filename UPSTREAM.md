@@ -56,7 +56,8 @@ Not submitted yet:
 - resize edges on other desktops (`cutefish-toolkit/0002`): needs a rebase and a test first
 - the search (`cutefish-compositor/0105`): not as it is, as Cutefish doesn't want it [inside the compositor](https://github.com/cutefishos/cutefish-compositor/pull/89)
 
-What is KintsugiOS's own stays here: its look and name, iCloud, the installer.
+What is KintsugiOS's own stays here and is not offered: its look and name, iCloud, the installer, the disk encryption
+with its login (`cutefish-dm/0101`, `settings/0110`).
 
 ## How
 
