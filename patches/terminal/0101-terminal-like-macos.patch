@@ -465,7 +465,7 @@ index cc83ae9..5781305 100644
      bool m_blur = true;
  };
 diff --git a/src/terminalwindow.cpp b/src/terminalwindow.cpp
-index d63655b..8ae4abb 100644
+index d63655b..42b9275 100644
 --- a/src/terminalwindow.cpp
 +++ b/src/terminalwindow.cpp
 @@ -15,6 +15,7 @@
@@ -563,16 +563,33 @@ index d63655b..8ae4abb 100644
      }
  };
  
-@@ -333,7 +347,7 @@ TerminalWindow::TerminalWindow(Windows& windows, TerminalSettings& settings, Opt
+@@ -333,7 +347,15 @@ TerminalWindow::TerminalWindow(Windows& windows, TerminalSettings& settings, Opt
      , m_fontZoom(options.fontZoom)
  {
      m_window->setMinimumSize({400, 300});
 -    m_window->resize(options.size.width > 0 ? options.size : SizeF{760, 450});
-+    m_window->resize(options.size.width > 0 ? options.size : defaultSize());
++    if (options.size.width > 0) {
++        m_window->resize(options.size);
++    } else {
++        // The compositor chooses the screen later: followScale() corrects it.
++        const auto screens = Application::instance()->screens();
++        m_defaultScale = screens.empty() ? 1 : screens.front().scale;
++        m_defaultSize = defaultSize(m_defaultScale);
++        m_window->resize(m_defaultSize);
++    }
      if (options.restoresSize)
          m_window->setRestoresSize("main");
  
-@@ -373,6 +387,7 @@ TerminalWindow::TerminalWindow(Windows& windows, TerminalSettings& settings, Opt
+@@ -367,12 +389,16 @@ TerminalWindow::TerminalWindow(Windows& windows, TerminalSettings& settings, Opt
+             page->focusTerminal();
+     };
+ 
++    // Before the frame, above all the first one: the compositor repeats the size
++    // of that one, and would undo a later change.
++    m_window->setPrepareFrameHandler([this] { followScale(); });
+     m_window->onCloseRequested = [this] { close(); };
+     m_window->onActiveChanged = [this] { updateTitle(); };
+     m_window->onStatesChanged = [this] { applySettings(); };
  
      m_connections.push_back(m_settings.changed.connect([this] { applySettings(); }));
      m_connections.push_back(Application::instance()->languageChanged.connect([this] { retranslate(); }));
@@ -580,25 +597,41 @@ index d63655b..8ae4abb 100644
      applySettings();
      buildMainMenu();
  
-@@ -389,6 +404,17 @@ TerminalWindow::TerminalWindow(Windows& windows, TerminalSettings& settings, Opt
+@@ -389,6 +415,33 @@ TerminalWindow::TerminalWindow(Windows& windows, TerminalSettings& settings, Opt
      openTab("$PWD", options.command);
  }
  
-+SizeF TerminalWindow::defaultSize() const
++SizeF TerminalWindow::defaultSize(double scale) const
 +{
-+    const auto screens = Application::instance()->screens();
 +    term::CellFont font;
-+    font.setScale(screens.empty() ? 1 : screens.front().scale);
++    font.setScale(scale);
 +    font.setFont(m_settings.fontName(), m_settings.fontPointSize());
 +    return {std::ceil(kColumns * font.metrics().width / font.scale()) + 2 * (TerminalPage::margin + term::TerminalView::gridMargin),
 +            std::ceil(kLines * font.metrics().height / font.scale()) + TerminalPage::margin
 +                    + 2 * term::TerminalView::gridMargin + kHeaderHeight};
 +}
 +
++// Cells are whole pixels, so 120x30 takes another size at another scale. A
++// window the user has resized keeps its size.
++void TerminalWindow::followScale()
++{
++    const double scale = m_window->scale();
++    if (m_defaultScale <= 0 || scale == m_defaultScale)
++        return;
++    m_defaultScale = scale;
++    const SizeF size = m_window->size();
++    if (size.width != std::round(m_defaultSize.width) || size.height != std::round(m_defaultSize.height)) {
++        m_defaultScale = 0;
++        return;
++    }
++    m_defaultSize = defaultSize(scale);
++    m_window->resize(m_defaultSize);
++}
++
  TerminalWindow::~TerminalWindow()
  {
      m_connections.clear();
-@@ -424,7 +450,8 @@ void TerminalWindow::zoom(int step)
+@@ -424,7 +477,8 @@ void TerminalWindow::zoom(int step)
  
  void TerminalWindow::applySettings()
  {
@@ -608,7 +641,7 @@ index d63655b..8ae4abb 100644
      const term::ColorScheme& scheme = term::colorScheme(m_colorScheme);
      m_terminalBackground = Color::rgb(scheme.background);
      m_chromeForeground = Color::rgb(scheme.foreground);
-@@ -435,12 +462,12 @@ void TerminalWindow::applySettings()
+@@ -435,12 +489,12 @@ void TerminalWindow::applySettings()
      m_chromeDark = (0.2126 * m_terminalBackground.r + 0.7152 * m_terminalBackground.g
                      + 0.0722 * m_terminalBackground.b) / 255.0 < 0.5;
  
@@ -625,7 +658,7 @@ index d63655b..8ae4abb 100644
      for (TerminalPage* page : m_pages)
          page->applySettings();
      updateTitle();
-@@ -490,10 +517,12 @@ void TerminalWindow::updateBackground()
+@@ -490,10 +544,12 @@ void TerminalWindow::updateBackground()
  void TerminalWindow::updateTitle()
  {
      TerminalPage* page = currentPage();
@@ -640,7 +673,7 @@ index d63655b..8ae4abb 100644
  
      // A tab being dragged out or in keeps the bar up even with one tab, so
      // it can be dragged back.
-@@ -542,6 +571,13 @@ void TerminalWindow::attach(TerminalPage* page)
+@@ -542,6 +598,13 @@ void TerminalWindow::attach(TerminalPage* page)
              });
      }));
      connections.push_back(page->titleChanged.connect([this] { updateTitle(); }));
@@ -655,7 +688,7 @@ index d63655b..8ae4abb 100644
  
  void TerminalWindow::showPage(int index)
 diff --git a/src/terminalwindow.h b/src/terminalwindow.h
-index 947ad5a..1b4f68d 100644
+index 947ad5a..2d3192a 100644
 --- a/src/terminalwindow.h
 +++ b/src/terminalwindow.h
 @@ -45,7 +45,8 @@ public:
@@ -679,14 +712,24 @@ index 947ad5a..1b4f68d 100644
      const std::string& colorScheme() const { return m_colorScheme; }
      cutefish::ui::Color terminalBackground() const { return m_terminalBackground; }
      cutefish::ui::Color chromeForeground() const { return m_chromeForeground; }
-@@ -101,6 +102,7 @@ private:
+@@ -101,6 +102,8 @@ private:
      class HeaderContent;
      class Overlay;
  
-+    cutefish::ui::SizeF defaultSize() const;
++    cutefish::ui::SizeF defaultSize(double scale) const;
++    void followScale();
      void applySettings();
      void retranslate();
      // The menus the menu bar shows while the window is active.
+@@ -166,5 +169,8 @@ private:
+     std::vector<cutefish::base::Subscription> m_connections;
+     // Dropped when the tab leaves this window, closed or moved to another.
+     std::map<const TerminalPage*, std::vector<cutefish::base::Subscription>> m_pageConnections;
++    // The size of 120x30 at the scale it was computed for; 0 without one.
++    cutefish::ui::SizeF m_defaultSize;
++    double m_defaultScale = 0;
+     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+ };
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
 index fb752b5..7374c86 100644
 --- a/tests/CMakeLists.txt
@@ -758,10 +801,10 @@ index 2264133..4e53b11 100644
      driver.typeText("needle");
 diff --git a/tests/scenarios/title_test.cpp b/tests/scenarios/title_test.cpp
 new file mode 100644
-index 0000000..0df73d8
+index 0000000..1595b7d
 --- /dev/null
 +++ b/tests/scenarios/title_test.cpp
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,74 @@
 +// SPDX-FileCopyrightText: 2027 KintsugiOS
 +// SPDX-License-Identifier: MIT
 +
@@ -786,6 +829,32 @@ index 0000000..0df73d8
 +    driver.window().resize({500, 400});
 +    driver.layout();
 +    EXPECT_TRUE(waitFor([&] { return !driver.text("header:title").ends_with("120\xc3\x97" "30"); }));
++}
++
++// Cells are whole pixels: a screen with another scale needs another size.
++TEST(TitleTest, TheSizeIs120x30AtEveryScale)
++{
++    Scenario scenario;
++    ui::TestDriver& driver = scenario.open(scenario.shell());
++    const auto title = [&] { return driver.text("header:title"); };
++    for (double scale : {2.0, 1.0, 1.5, 1.25, 1.75, 1.0}) {
++        driver.window().setScale(scale);
++        driver.layout();
++        // In the same frame, or the compositor repeats the old size.
++        const ui::SizeF size = driver.window().size();
++        EXPECT_TRUE(waitFor([&] { return title().ends_with(kDash + "120\xc3\x97" "30"); })) << scale << ": " << title();
++        EXPECT_EQ(driver.window().size().width, size.width) << scale;
++        EXPECT_EQ(driver.window().size().height, size.height) << scale;
++    }
++
++    // The size the user has chosen stays.
++    driver.window().resize({700, 420});
++    driver.layout();
++    driver.window().setScale(2);
++    driver.layout();
++    ui::TestDriver::waitFor([] { return false; }, std::chrono::milliseconds(50));
++    EXPECT_EQ(driver.window().size().width, 700);
++    EXPECT_EQ(driver.window().size().height, 420);
 +}
 +
 +TEST(TitleTest, TheTitleOfTheProgramInFrontIsShown)
