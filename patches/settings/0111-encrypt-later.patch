@@ -1,0 +1,473 @@
+Disk encryption: switched on later, on a disk that was installed without it
+
+The package kintsugios-encryption (0.2.0) prepares it, a restart begins it, and the
+data is encrypted while the computer is in use. The page shows what is to be done and
+how far it is. Until the restart the switch takes it back.
+
+diff --git a/po/de.po b/po/de.po
+index 8028678..992f562 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -3650,6 +3650,42 @@ msgstr "Beim Start des Computers wählen Sie Ihren Account und geben sein Passwo
+ msgid "The disk opens by itself when the computer starts: anyone who has the computer can read your files."
+ msgstr "Das Laufwerk öffnet sich beim Start von selbst: Wer den Computer in die Hände bekommt, kann Ihre Dateien lesen."
+ 
++msgid "Begins with a restart"
++msgstr "Beginnt mit einem Neustart"
++
++msgid "Encrypting…"
++msgstr "Wird verschlüsselt …"
++
++msgid "All your files stay where they are. After the restart they are encrypted in the background, and you can go on working."
++msgstr "Alle Dateien bleiben erhalten. Nach dem Neustart werden sie im Hintergrund verschlüsselt, und Sie können weiterarbeiten."
++
++msgid "You can go on working, and turn the computer off: it continues at the next start. It waits while the computer runs on its battery."
++msgstr "Sie können weiterarbeiten und den Computer auch ausschalten: Beim nächsten Start geht es weiter. Im Akkubetrieb pausiert die Verschlüsselung."
++
++msgid "All files are encrypted. From now on your password unlocks the disk when the computer starts."
++msgstr "Alle Dateien sind verschlüsselt. Künftig entsperrt Ihr Passwort das Laufwerk beim Start."
++
++msgid "Your password is needed once"
++msgstr "Einmal wird Ihr Passwort benötigt"
++
++msgid "Finish Encrypting"
++msgstr "Verschlüsselung abschließen"
++
++msgid "Finish"
++msgstr "Abschließen"
++
++msgid "The password of your account. From now on it also unlocks the disk when the computer starts."
++msgstr "Das Passwort Ihres Accounts. Künftig entsperrt es beim Start auch das Laufwerk."
++
++msgid "This is not the password of your account."
++msgstr "Das ist nicht das Passwort Ihres Accounts."
++
++msgid "Finish…"
++msgstr "Abschließen …"
++
++msgid "The applications close and the computer starts again. Save your work first, and have your recovery key at hand."
++msgstr "Die Programme werden geschlossen, und der Computer startet neu. Sichern Sie vorher Ihre Arbeit, und halten Sie Ihren Wiederherstellungsschlüssel bereit."
++
+ msgid "This could not be changed. Log out, log in with your password, and try again."
+ msgstr "Das konnte nicht geändert werden. Melden Sie sich ab, mit Ihrem Passwort wieder an und versuchen Sie es noch einmal."
+ 
+diff --git a/src/pages/privacy/diskencryption.cpp b/src/pages/privacy/diskencryption.cpp
+index 9fcbf3a..1fb22b1 100644
+--- a/src/pages/privacy/diskencryption.cpp
++++ b/src/pages/privacy/diskencryption.cpp
+@@ -2,9 +2,14 @@
+ 
+ #include "pages/privacy/diskencryption.h"
+ 
++#include <algorithm>
++#include <chrono>
+ #include <cstdlib>
+ #include <utility>
+ 
++#include <pwd.h>
++#include <unistd.h>
++
+ #include "base/i18n.h"
+ #include "base/strings.h"
+ #include "ui/button.h"
+@@ -13,6 +18,7 @@
+ #include "ui/dialog_window.h"
+ #include "ui/label.h"
+ #include "ui/switch.h"
++#include "ui/text_field.h"
+ #include "widgets/card.h"
+ #include "widgets/formdialog.h"
+ #include "widgets/listrow.h"
+@@ -25,6 +31,7 @@ using cutefish::i18n::tr;
+ namespace settings {
+ 
+ static constexpr double kKeyDialogWidth = 420;
++static constexpr double kPasswordWidth = 220;
+ // pkexec's own exit codes: not allowed, and the question for it dismissed.
+ static constexpr int kNotAuthorized = 127;
+ static constexpr int kDismissed = 126;
+@@ -45,6 +52,16 @@ DiskEncryption::DiskEncryption(SettingsWindow& window)
+     m_switch = card->addChild<SwitchRow>(tr("Encrypt the disk"));
+     m_switch->control()->setName("encryption:switch");
+     m_switch->onToggled = [this](bool on) { change(on ? "on" : "off"); };
++    m_progress = card->addChild<ListRow>();
++    m_progress->setInteractive(false);
++    m_percent = m_progress->addContent<Label>();
++    m_percent->setName("encryption:percent");
++    m_restartButton = m_progress->addContent<Button>(tr("Restart"));
++    m_restartButton->setName("encryption:restart");
++    m_restartButton->onClicked = [this] { confirmRestart(); };
++    m_finish = m_progress->addContent<Button>(tr("Finish…"));
++    m_finish->setName("encryption:finish");
++    m_finish->onClicked = [this] { askPassword(); };
+     m_recovery = card->addChild<ListRow>(tr("Recovery key"));
+     m_recovery->setInteractive(false);
+     Button* renew = m_recovery->addContent<Button>(tr("Create New Key…"));
+@@ -56,12 +73,16 @@ DiskEncryption::DiskEncryption(SettingsWindow& window)
+     m_problem->setColor(accent::red);
+     m_problem->setVisible(false);
+     setVisible(false);
++    m_poll.onTimeout = [this] {
++        if (!m_busy)
++            reload();
++    };
+     reload();
+ }
+ 
+ DiskEncryption::~DiskEncryption() = default;
+ 
+-void DiskEncryption::run(const std::string& command, std::function<void(bool, const std::string&)> done)
++void DiskEncryption::run(const std::vector<std::string>& command, std::function<void(bool, const std::string&)> done)
+ {
+     m_process.onFinished = [this, done = std::move(done)](int exitCode, bool crashed) {
+         const bool dismissed = exitCode == kDismissed || exitCode == kNotAuthorized;
+@@ -69,17 +90,32 @@ void DiskEncryption::run(const std::string& command, std::function<void(bool, co
+         done(exitCode == 0 && !crashed, m_process.standardOutput());
+     };
+     const bool direct = std::getenv("KINTSUGIOS_ENCRYPTION");
+-    const bool started = direct ? m_process.start(tool(), {command}) : m_process.start("pkexec", {tool(), command});
++    std::vector<std::string> arguments = command;
++    if (!direct)
++        arguments.insert(arguments.begin(), tool());
++    const bool started = m_process.start(direct ? tool() : "pkexec", arguments);
+     if (!started)
+         m_process.onFinished(-1, true);
+ }
+ 
+ void DiskEncryption::reload()
+ {
+-    run("status", [this](bool done, const std::string& output) {
++    run({"status"}, [this](bool done, const std::string& output) {
+         const auto says = [&output](const char* text) { return output.find(text) != std::string::npos; };
+-        m_available = done && says("\"ready\": true");
+         m_on = says("\"on\": true");
++        m_step = says("\"step\": \"restart\"")   ? Step::Restart
++                 : says("\"step\": \"encrypt\"") ? Step::Encrypt
++                 : says("\"step\": \"login\"")   ? Step::Login
++                                                 : Step::None;
++        m_finishing = m_finishing && m_step == Step::Login;
++        static constexpr std::string_view kPercent = "\"percent\": ";
++        const size_t percent = output.find(kPercent);
++        m_done = percent == std::string::npos ? 0 : std::clamp(std::atoi(output.c_str() + percent + kPercent.size()), 0, 100);
++        m_available = done && (says("\"ready\": true") || says("\"possible\": true") || m_step != Step::None);
++        if (m_step == Step::Encrypt || m_step == Step::Login)
++            m_poll.start(std::chrono::seconds(m_finishing ? 1 : 5));
++        else
++            m_poll.stop();
+         // Not installed is not a problem
+         m_problem->setVisible(false);
+         update();
+@@ -89,11 +125,31 @@ void DiskEncryption::reload()
+ void DiskEncryption::update()
+ {
+     setVisible(m_available);
+-    m_switch->setChecked(m_on);
+-    m_switch->control()->setEnabled(!m_busy);
+-    m_recovery->setVisible(m_on);
++    m_switch->setChecked(m_on || m_step != Step::None);
++    // Until the restart it can be taken back; then it is finished first
++    m_switch->control()->setEnabled(!m_busy && (m_step == Step::None || m_step == Step::Restart));
++    m_progress->setVisible(m_step != Step::None);
++    m_progress->setText(m_step == Step::Restart ? tr("Begins with a restart")
++                        : m_step == Step::Login ? tr("Your password is needed once")
++                                                : tr("Encrypting…"));
++    m_finish->setVisible(m_step == Step::Login);
++    m_finish->setEnabled(!m_busy && !m_finishing);
++    m_restartButton->setVisible(m_step == Step::Restart);
++    m_restartButton->setEnabled(!m_busy);
++    m_percent->setVisible(m_step == Step::Encrypt);
++    m_percent->setText(std::to_string(m_done) + " %");
++    m_recovery->setVisible(m_on && m_step == Step::None);
+     m_recovery->setEnabled(!m_busy);
+-    m_note->setText(m_busy ? tr("One moment…")
++    m_note->setText(m_busy || m_finishing ? tr("One moment…")
++                    : m_step == Step::Restart
++                            ? tr("All your files stay where they are. After the restart they are encrypted in the "
++                                 "background, and you can go on working.")
++                    : m_step == Step::Encrypt
++                            ? tr("You can go on working, and turn the computer off: it continues at the next start. "
++                                 "It waits while the computer runs on its battery.")
++                    : m_step == Step::Login
++                            ? tr("All files are encrypted. From now on your password unlocks the disk when the computer "
++                                 "starts.")
+                     : m_on ? tr("When the computer starts, you choose your account and type its password. That unlocks "
+                                 "the disk and logs you in.")
+                            : tr("The disk opens by itself when the computer starts: anyone who has the computer can "
+@@ -107,14 +163,94 @@ void DiskEncryption::change(const std::string& command)
+         return;
+     m_busy = true;
+     update();
+-    run(command, [this, command](bool done, const std::string& output) {
++    run({command}, [this, command](bool done, const std::string& output) {
+         m_busy = false;
+-        if (done && command != "recovery")
++        if (done && (command == "on" || command == "off"))
+             m_on = command == "on";
+         update();
+         const std::string key(base::strings::trimmed(output));
+         if (done && command != "off" && !key.empty())
+             showKey(key);
++        // On a disk that was not encrypted there is more to do
++        if (done && command != "recovery")
++            reload();
++    });
++}
++
++void DiskEncryption::confirmRestart()
++{
++    m_confirm = std::make_unique<ConfirmDialog>(
++            &m_window.window(), tr("Restart Now?"),
++            tr("The applications close and the computer starts again. Save your work first, and have your recovery key "
++               "at hand."));
++    m_confirm->setCancelText(tr("Cancel"));
++    m_confirm->setConfirmText(tr("Restart"));
++    m_confirm->onAccepted = [this] {
++        if (std::getenv("KINTSUGIOS_ENCRYPTION"))
++            m_restart.start(tool(), {"restart"});
++        else
++            m_restart.start("systemctl", {"reboot"});
++    };
++    m_confirm->show();
++}
++
++// Not the system's own question for a password: what asks there has no access
++// to the disk, so the disk would not learn the password.
++void DiskEncryption::askPassword()
++{
++    disposeDialog(m_dialog);
++    m_dialog = std::make_unique<FormDialog>(m_window, tr("Finish Encrypting"), kKeyDialogWidth);
++    Card* card = m_dialog->content()->addChild<Card>(Card::Style::List);
++    auto* row = card->addChild<TextFieldRow>(tr("Password"), kPasswordWidth);
++    m_password = row->field();
++    m_password->setName("encryption:password");
++    m_password->setEchoMode(TextField::EchoMode::Password);
++    m_password->setPlaceholder(tr("Required"));
++    m_password->onTextChanged = [this] { m_accept->setEnabled(!m_busy && !m_password->text().empty()); };
++    m_password->onAccepted = [this] { finish(); };
++    m_dialog->content()->addChild<Footnote>(
++            tr("The password of your account. From now on it also unlocks the disk when the computer starts."));
++    m_wrong = m_dialog->content()->addChild<Footnote>(tr("This is not the password of your account."));
++    m_wrong->setName("encryption:wrong");
++    m_wrong->setColor(accent::red);
++    m_wrong->setVisible(false);
++    RowLayout* buttons = m_dialog->addButtonRow();
++    buttons->addChild<DialogButton>(tr("Cancel"))->onClicked = [this] { m_dialog->requestClose(); };
++    m_accept = buttons->addChild<DialogButton>(tr("Finish"), true);
++    m_accept->setName("encryption:accept");
++    m_accept->setEnabled(false);
++    m_accept->onClicked = [this] { finish(); };
++    m_dialog->canClose = [this] { return !m_busy; };
++    m_dialog->onShown = [this] { m_password->setFocus(); };
++    m_dialog->onClosed = [this] { disposeDialog(m_dialog); };
++    m_dialog->show();
++}
++
++void DiskEncryption::finish()
++{
++    const passwd* user = getpwuid(getuid());
++    if (m_busy || !user || m_password->text().empty())
++        return;
++    m_busy = true;
++    m_wrong->setVisible(false);
++    m_accept->setEnabled(false);
++    update();
++    m_process.setStandardInput(m_password->text());
++    run({"sync", user->pw_name}, [this](bool done, const std::string&) {
++        m_process.setStandardInput({});
++        m_busy = false;
++        m_problem->setVisible(false); // said in the dialog
++        if (done) {
++            // The rest happens in the background, in a few seconds
++            m_finishing = true;
++            m_poll.start(std::chrono::seconds(1));
++            m_dialog->close();
++        } else {
++            m_wrong->setVisible(true);
++            m_password->setText({});
++            m_password->setFocus();
++        }
++        update();
+     });
+ }
+ 
+diff --git a/src/pages/privacy/diskencryption.h b/src/pages/privacy/diskencryption.h
+index acab4fc..44d614b 100644
+--- a/src/pages/privacy/diskencryption.h
++++ b/src/pages/privacy/diskencryption.h
+@@ -5,10 +5,20 @@
+ #include <functional>
+ #include <memory>
+ #include <string>
++#include <vector>
+ 
+ #include "base/process.h"
++#include "base/timer.h"
+ #include "widgets/sections.h"
+ 
++namespace cutefish::ui {
++class Button;
++class ConfirmDialog;
++class DialogButton;
++class Label;
++class TextField;
++}
++
+ namespace settings {
+ 
+ class Card;
+@@ -19,7 +29,8 @@ class SwitchRow;
+ 
+ // Whether the password of an account unlocks the disk when the computer
+ // starts, and the recovery key. The package kintsugios-encryption does it, as
+-// root; without it or on an unencrypted disk the section is not there.
++// root; without it the section is not there. A disk that was installed without
++// encryption can get it: after a restart, while the computer is in use.
+ class DiskEncryption : public Section
+ {
+ public:
+@@ -27,22 +38,41 @@ public:
+     ~DiskEncryption() override;
+ 
+ private:
+-    void run(const std::string& command, std::function<void(bool done, const std::string& output)> done);
++    void run(const std::vector<std::string>& command, std::function<void(bool done, const std::string& output)> done);
+     void reload();
+     void update();
+     void change(const std::string& command);
+     void showKey(const std::string& key);
++    void confirmRestart();
++    void askPassword();
++    void finish();
+ 
+     SettingsWindow& m_window;
+     cutefish::base::Process m_process;
+     std::unique_ptr<FormDialog> m_dialog;
++    std::unique_ptr<cutefish::ui::ConfirmDialog> m_confirm;
++    // In the dialog for the password of the last step
++    cutefish::ui::TextField* m_password = nullptr;
++    cutefish::ui::DialogButton* m_accept = nullptr;
++    Footnote* m_wrong = nullptr;
++    cutefish::base::Process m_restart;
++    cutefish::base::Timer m_poll;
+     SwitchRow* m_switch;
++    ListRow* m_progress;
++    cutefish::ui::Label* m_percent;
++    cutefish::ui::Button* m_restartButton;
++    cutefish::ui::Button* m_finish;
+     ListRow* m_recovery;
+     Footnote* m_note;
+     Footnote* m_problem;
+     bool m_available = false;
+     bool m_on = false;
+     bool m_busy = false;
++    // What is still to be done on a disk that was not encrypted
++    enum class Step { None, Restart, Encrypt, Login };
++    Step m_step = Step::None;
++    bool m_finishing = false;
++    int m_done = 0; // percent
+ };
+ 
+ } // namespace settings
+diff --git a/tests/scenarios/privacy_encryption_test.cpp b/tests/scenarios/privacy_encryption_test.cpp
+index 9daf694..98fe465 100644
+--- a/tests/scenarios/privacy_encryption_test.cpp
++++ b/tests/scenarios/privacy_encryption_test.cpp
+@@ -8,7 +8,9 @@
+ 
+ #include "pages/accounts/password.h"
+ #include "scenario.h"
++#include "ui/label.h"
+ #include "ui/switch.h"
++#include "ui/text_field.h"
+ 
+ using namespace cutefish::ui;
+ 
+@@ -78,6 +80,88 @@ TEST_F(EncryptionTest, SwitchedOnItShowsTheRecoveryKey)
+     EXPECT_FALSE(driver.dialog());
+ }
+ 
++TEST_F(EncryptionTest, ADiskWithoutEncryptionGetsItLater)
++{
++    // Every answer of the tool is in a file, which the switch and the restart change
++    const std::string plain = R"({"encrypted": false, "possible": true, "on": false, "progress": null})";
++    const auto answer = [this](const std::string& text) { std::ofstream(directory + "/answer") << text; };
++    std::ofstream(tool) << "#!/bin/sh\ncd \"" << directory << "\"\ncase $1 in\nstatus) cat answer ;;\n"
++                           "on) echo '{\"encrypted\": false, \"possible\": true, \"on\": false, \"progress\": {\"step\": "
++                           "\"restart\"}}' >answer; echo ABCD-EFGH-JKMN-PQRS-TVWX-2345 ;;\n"
++                           "off) echo '" << plain << "' >answer ;;\nrestart) echo x >restarted ;;\nesac\n";
++    answer(plain);
++    const char* shots = std::getenv("ENCRYPTION_SHOTS");
++    Scenario scenario("privacy");
++    TestDriver& driver = scenario.driver;
++    const auto shot = [&](const char* name) {
++        if (shots)
++            scenario.settingsWindow().window().grab().savePng(std::string(shots) + "/" + name + ".png");
++    };
++    ASSERT_TRUE(TestDriver::waitFor([&] { return driver.shows("encryption:switch"); }));
++    const auto* toggle = driver.find<Switch>("encryption:switch");
++    EXPECT_FALSE(toggle->isChecked());
++    EXPECT_FALSE(driver.shows("encryption:restart"));
++    shot("plain");
++
++    driver.click("encryption:switch");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return driver.shows("encryption:restart") && driver.dialog(); }));
++    EXPECT_TRUE(toggle->isChecked());
++    EXPECT_FALSE(driver.shows("encryption:recovery"));
++    scenario.dialog()->click("encryption:done");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return !driver.dialog(); }));
++    shot("restart");
++
++    // Taken back before the restart
++    driver.click("encryption:switch");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return toggle->isEnabled() && !driver.shows("encryption:restart"); }));
++    EXPECT_FALSE(toggle->isChecked());
++    EXPECT_FALSE(std::filesystem::exists(directory + "/restarted"));
++}
++
++TEST_F(EncryptionTest, ShowsHowFarItIs)
++{
++    std::ofstream(tool) << "#!/bin/sh\ncat \"" << directory << "/answer\"\n";
++    const auto answer = [this](const std::string& text) {
++        std::ofstream(directory + "/answer.new") << text;
++        std::filesystem::rename(directory + "/answer.new", directory + "/answer");
++    };
++    answer(R"({"encrypted": true, "ready": false, "on": false, "progress": {"step": "encrypt", "percent": 42}})");
++    Scenario scenario("privacy");
++    TestDriver& driver = scenario.driver;
++    ASSERT_TRUE(TestDriver::waitFor([&] { return driver.shows("encryption:percent"); }));
++    EXPECT_EQ(driver.find<Label>("encryption:percent")->text(), "42 %");
++    EXPECT_TRUE(driver.find<Switch>("encryption:switch")->isChecked());
++    EXPECT_FALSE(driver.find<Switch>("encryption:switch")->isEnabled());
++    if (const char* shots = std::getenv("ENCRYPTION_SHOTS"))
++        scenario.settingsWindow().window().grab().savePng(std::string(shots) + "/percent.png");
++}
++
++TEST_F(EncryptionTest, TheLastStepTakesThePassword)
++{
++    std::ofstream(directory + "/answer") << R"({"encrypted": true, "ready": true, "on": false, "progress": {"step": "login"}})";
++    std::ofstream(tool) << "#!/bin/sh\ncd \"" << directory << "\"\ncase $1 in\nstatus) cat answer ;;\n"
++                           "sync) read -r given; [ \"$given\" = right ] || exit 1; echo \"$2\" >who; echo '{\"encrypted\": true, \"ready\": true, \"on\": true, \"progress\": null}' >answer ;;\nesac\n";
++    Scenario scenario("privacy");
++    TestDriver& driver = scenario.driver;
++    ASSERT_TRUE(TestDriver::waitFor([&] { return driver.shows("encryption:finish"); }));
++    EXPECT_FALSE(driver.shows("encryption:recovery"));
++    driver.click("encryption:finish");
++    const auto dialog = scenario.dialog();
++    ASSERT_NE(dialog, nullptr);
++    EXPECT_FALSE(dialog->shows("encryption:wrong"));
++    dialog->find<TextField>("encryption:password")->setText("wrong");
++    if (const char* shots = std::getenv("ENCRYPTION_SHOTS"))
++        driver.dialog()->grab().savePng(std::string(shots) + "/password.png");
++    dialog->click("encryption:accept");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return dialog->shows("encryption:wrong"); }));
++    dialog->find<TextField>("encryption:password")->setText("right");
++    dialog->click("encryption:accept");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return driver.shows("encryption:recovery"); }));
++    EXPECT_FALSE(driver.shows("encryption:finish"));
++    EXPECT_TRUE(driver.find<Switch>("encryption:switch")->isChecked());
++    EXPECT_FALSE(driver.dialog());
++}
++
+ TEST_F(EncryptionTest, TheDiskLearnsThePasswordOfAnotherAccount)
+ {
+     Scenario scenario("privacy");
