@@ -10,7 +10,7 @@ Live state: [everything we have submitted](https://github.com/search?q=org%3Acut
 gh search issues --include-prs --owner cutefishos --author chrismanivong --json repository,number,state,title
 ```
 
-State below: 2026-12-31.
+State below: 2027-01-01.
 
 ## Open
 
@@ -25,6 +25,9 @@ State below: 2026-12-31.
 | Password dialog in the user's language | [core #92](https://github.com/cutefishos/cutefish-core/pull/92) | `cutefish-core/0102` | drop it |
 | First Aid only checks Btrfs | [disk-utility #24](https://github.com/cutefishos/disk-utility/pull/24) | `disk-utility/0006`, a part | drop that part |
 | First Aid doesn't advise to erase an XFS volume with a dirty journal | [disk-utility #25](https://github.com/cutefishos/disk-utility/pull/25) | `disk-utility/0006`, the rest | drop that part |
+| Softer shadows of the notifications and their stack in the dark appearance | [compositor #287](https://github.com/cutefishos/cutefish-compositor/pull/287) | `cutefish-compositor/0124`, a part | drop that part, keep `notifications.shadow` of the look |
+| A look can give the hung volume and the separate modules a shadow | [compositor #288](https://github.com/cutefishos/cutefish-compositor/pull/288) | `cutefish-compositor/0124`, a part | drop that part |
+| The same two settings in the look format | [looks #5](https://github.com/cutefishos/looks/pull/5), after #288 | none | nothing |
 
 ## Asked first
 
