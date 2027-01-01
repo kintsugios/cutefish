@@ -36,7 +36,7 @@ State below: 2027-01-01.
 | "Force Quit Applications" window | [compositor #278](https://github.com/cutefishos/cutefish-compositor/issues/278) | `cutefish-compositor/0108` | a pull request if they want it |
 | Menu bar on every screen | [compositor #282](https://github.com/cutefishos/cutefish-compositor/issues/282) | `cutefish-compositor/0001` | wait for the answer: [#266](https://github.com/cutefishos/cutefish-compositor/pull/266) adds bars too |
 
-## Prepared
+## Testing stage
 
 Branches in our forks, each with a test that fails without the change. No pull request yet: first a test on a
 real computer, then the decision to submit.
