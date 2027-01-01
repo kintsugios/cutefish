@@ -1,0 +1,2142 @@
+Split pane as in Terminal on a Mac
+
+Command+D splits the window into two panes that show the same session: the upper
+one stays where it is scrolled to, the lower one follows the output. The line
+between them can be dragged.
+
+KintsugiOS only: there is no request or pull request for it at Cutefish.
+
+diff --git a/lib/session.h b/lib/session.h
+index 201982c..d6f1f94 100644
+--- a/lib/session.h
++++ b/lib/session.h
+@@ -27,7 +27,12 @@ public:
+     Session(const Session&) = delete;
+     Session& operator=(const Session&) = delete;
+ 
+-    Terminal& terminal() { return m_terminal; }
++    // As the pane shows it, or with the terminal's own scroll position.
++    Terminal& terminal(Terminal::Pane* pane = nullptr)
++    {
++        m_terminal.showPane(pane);
++        return m_terminal;
++    }
+     const Terminal& terminal() const { return m_terminal; }
+ 
+     // Where the shells' integration scripts are, for every session; the
+diff --git a/lib/terminal.cpp b/lib/terminal.cpp
+index 63afe44..d7c4a6e 100644
+--- a/lib/terminal.cpp
++++ b/lib/terminal.cpp
+@@ -116,6 +116,7 @@ Terminal::~Terminal()
+ 
+ void Terminal::write(std::string_view output)
+ {
++    showPane(nullptr);
+     ghostty_terminal_vt_write(m_terminal, reinterpret_cast<const uint8_t*>(output.data()), output.size());
+     notePromptMarks(output);
+     if (m_titleChanged) {
+@@ -183,6 +184,7 @@ void Terminal::notePromptMark(std::string_view mark)
+ 
+ void Terminal::resize(int columns, int lines, int cellWidth, int cellHeight)
+ {
++    showPane(nullptr);
+     m_columns = std::max(1, columns);
+     m_lines = std::max(1, lines);
+     m_cellWidth = std::max(1, cellWidth);
+@@ -298,13 +300,113 @@ int Terminal::cursorLine() const
+     return y;
+ }
+ 
+-Terminal::Scrollbar Terminal::scrollbar() const
++// The library's viewport, whoever has it.
++Terminal::Scrollbar Terminal::viewport() const
+ {
+     GhosttyTerminalScrollbar bar{};
+     ghostty_terminal_get(m_terminal, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
+     return {bar.total, bar.offset, bar.len};
+ }
+ 
++Terminal::Scrollbar Terminal::scrollbar() const
++{
++    const Scrollbar bar = viewport();
++    return m_pane ? Scrollbar{bar.total, m_paneTop, uint64_t(m_pane->m_lines)} : bar;
++}
++
++static GhosttyPoint screenPoint(uint64_t row, int column = 0)
++{
++    GhosttyPoint point{};
++    point.tag = GHOSTTY_POINT_TAG_SCREEN;
++    point.value.coordinate.x = uint16_t(column);
++    point.value.coordinate.y = uint32_t(row);
++    return point;
++}
++
++Terminal::Pane::Pane(Terminal& terminal, uint64_t top, int lines)
++    : m_terminal(terminal)
++    , m_lines(std::max(1, lines))
++{
++    if (terminal.usesAlternateScreen())
++        m_alternateTop = top;
++    else
++        ghostty_terminal_grid_ref_track(terminal.m_terminal, screenPoint(top), &m_top);
++}
++
++Terminal::Pane::~Pane()
++{
++    if (m_terminal.m_pane == this)
++        m_terminal.showPane(nullptr);
++    ghostty_tracked_grid_ref_free(m_top);
++}
++
++void Terminal::Pane::setLines(int lines)
++{
++    if (m_terminal.m_pane == this)
++        m_terminal.showPane(nullptr);
++    m_lines = std::max(1, lines);
++}
++
++void Terminal::showPane(Pane* pane)
++{
++    if (pane == m_pane)
++        return;
++    if (!m_pane) {
++        ghostty_terminal_get(m_terminal, GHOSTTY_TERMINAL_DATA_VIEWPORT_ACTIVE, &m_followsOutput);
++        m_ownRow = viewport().offset;
++    }
++    m_pane = pane;
++    m_paneSkip = 0;
++    if (!pane) {
++        if (m_followsOutput)
++            scrollToBottom();
++        else
++            scrollViewport(m_ownRow);
++        return;
++    }
++    uint64_t top = 0;
++    if (usesAlternateScreen()) {
++        top = pane->m_alternateTop;
++    } else {
++        pane->m_alternateTop = 0;
++        GhosttyPointCoordinate point{};
++        // A line the history's limit or a clear dropped leaves the oldest one.
++        if (!pane->m_top)
++            top = viewport().total;
++        else if (ghostty_tracked_grid_ref_point(pane->m_top, GHOSTTY_POINT_TAG_SCREEN, &point) == GHOSTTY_SUCCESS)
++            top = point.y;
++    }
++    setPaneTop(top);
++}
++
++void Terminal::setPaneTop(uint64_t row)
++{
++    const Scrollbar bar = viewport();
++    const uint64_t lines = uint64_t(m_pane->m_lines);
++    m_paneTop = std::min(row, bar.total > lines ? bar.total - lines : 0);
++    if (usesAlternateScreen())
++        m_pane->m_alternateTop = m_paneTop;
++    else if (m_pane->m_top)
++        ghostty_tracked_grid_ref_set(m_pane->m_top, m_terminal, screenPoint(m_paneTop));
++    else
++        ghostty_terminal_grid_ref_track(m_terminal, screenPoint(m_paneTop), &m_pane->m_top);
++    const uint64_t offset = std::min(m_paneTop, bar.total > bar.length ? bar.total - bar.length : 0);
++    if (offset != bar.offset)
++        scrollViewport(offset);
++    m_paneSkip = int(m_paneTop - offset);
++}
++
++int64_t Terminal::screenViewportLine() const
++{
++    const Scrollbar bar = scrollbar();
++    return int64_t(bar.total) - m_lines - int64_t(bar.offset);
++}
++
++int64_t Terminal::cursorViewportLine() const
++{
++    return screenViewportLine() + cursorLine();
++}
++
+ uint64_t Terminal::scrollbackLines() const
+ {
+     size_t rows = 0;
+@@ -313,6 +415,14 @@ uint64_t Terminal::scrollbackLines() const
+ }
+ 
+ void Terminal::scrollToRow(uint64_t row)
++{
++    if (m_pane)
++        setPaneTop(row);
++    else
++        scrollViewport(row);
++}
++
++void Terminal::scrollViewport(uint64_t row)
+ {
+     GhosttyTerminalScrollViewport scroll{};
+     scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW;
+@@ -322,22 +432,22 @@ void Terminal::scrollToRow(uint64_t row)
+ 
+ void Terminal::scrollBy(int lines)
+ {
++    if (m_pane) {
++        setPaneTop(uint64_t(std::max<int64_t>(0, int64_t(m_paneTop) + lines)));
++        return;
++    }
+     GhosttyTerminalScrollViewport scroll{};
+     scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA;
+     scroll.value.delta = lines;
+     ghostty_terminal_scroll_viewport(m_terminal, scroll);
+ }
+ 
+-void Terminal::scrollToPrompt(int prompts)
+-{
+-    GhosttyTerminalScrollViewport scroll{};
+-    scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT;
+-    scroll.value.delta_prompt = prompts;
+-    ghostty_terminal_scroll_viewport(m_terminal, scroll);
+-}
+-
+ void Terminal::scrollToBottom()
+ {
++    if (m_pane) {
++        setPaneTop(viewport().total);
++        return;
++    }
+     GhosttyTerminalScrollViewport scroll{};
+     scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM;
+     ghostty_terminal_scroll_viewport(m_terminal, scroll);
+@@ -385,6 +495,7 @@ bool Terminal::paste(std::string_view text, bool typed, bool allowUnsafe)
+ 
+ void Terminal::reset()
+ {
++    showPane(nullptr);
+     ghostty_terminal_reset(m_terminal);
+     m_promptClick = PromptClick::None;
+     // Colours a program set outlive the reset; the scheme's come back.
+@@ -438,10 +549,7 @@ struct ScreenCell
+ 
+ static ScreenCell screenCell(GhosttyTerminal terminal, int column, uint64_t line)
+ {
+-    GhosttyPoint point{};
+-    point.tag = GHOSTTY_POINT_TAG_SCREEN;
+-    point.value.coordinate.x = uint16_t(column);
+-    point.value.coordinate.y = uint32_t(line);
++    const GhosttyPoint point = screenPoint(line, column);
+     GhosttyGridRef ref{};
+     ScreenCell result;
+     if (ghostty_terminal_grid_ref(terminal, point, &ref) != GHOSTTY_SUCCESS)
+@@ -468,6 +576,30 @@ static GhosttyRowSemanticPrompt rowPrompt(GhosttyRow row)
+     return prompt;
+ }
+ 
++void Terminal::scrollToPrompt(int prompts)
++{
++    if (m_pane) {
++        const uint64_t total = viewport().total;
++        const int step = prompts < 0 ? -1 : 1;
++        uint64_t row = m_paneTop;
++        for (int left = std::abs(prompts); left > 0;) {
++            if (step < 0 && row == 0)
++                return;
++            row += step;
++            if (row >= total)
++                break;
++            if (rowPrompt(screenCell(m_terminal, 0, row).row) == GHOSTTY_ROW_SEMANTIC_PROMPT)
++                --left;
++        }
++        setPaneTop(row);
++        return;
++    }
++    GhosttyTerminalScrollViewport scroll{};
++    scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT;
++    scroll.value.delta_prompt = prompts;
++    ghostty_terminal_scroll_viewport(m_terminal, scroll);
++}
++
+ // Ported from the reference terminal's prompt click (Screen.promptClickLine);
+ // see the README. Arrow keys only cross the input cells of one command line,
+ // soft-wrapped over rows or continued on rows the shell marked.
+@@ -477,6 +609,7 @@ std::string Terminal::promptClickInput(int column, int line) const
+         return {};
+     const Scrollbar bar = scrollbar();
+     const uint64_t clickRow = bar.offset + uint64_t(std::max(0, line));
++    const uint64_t screenTop = bar.total - uint64_t(m_lines);
+     const uint64_t cursorRow = bar.total - uint64_t(m_lines) + uint64_t(cursorLine());
+     const int cursorX = cursorColumn();
+ 
+@@ -494,7 +627,9 @@ std::string Terminal::promptClickInput(int column, int line) const
+         return {};
+ 
+     if (m_promptClick != PromptClick::Line) {
+-        const uint64_t y = m_promptClick == PromptClick::AbsoluteEvents ? uint64_t(line) + 1 : clickRow - promptRow + 1;
++        const uint64_t y = m_promptClick == PromptClick::AbsoluteEvents
++                ? (m_pane && clickRow >= screenTop ? clickRow - screenTop : uint64_t(line)) + 1
++                : clickRow - promptRow + 1;
+         return "\033[<0;" + std::to_string(column + 1) + ";" + std::to_string(y) + "M";
+     }
+ 
+@@ -571,12 +706,22 @@ std::string Terminal::promptClickInput(int column, int line) const
+     return keys;
+ }
+ 
+-GhosttyGridRef Terminal::viewportRef(int column, int line, bool* ok) const
++// A pane's lines can go past the library's viewport.
++GhosttyPoint Terminal::viewportPoint(int column, int line) const
+ {
++    if (m_pane)
++        return screenPoint(m_paneTop + uint64_t(line), column);
+     GhosttyPoint point{};
+     point.tag = GHOSTTY_POINT_TAG_VIEWPORT;
+-    point.value.coordinate.x = uint16_t(std::clamp(column, 0, m_columns - 1));
+-    point.value.coordinate.y = uint32_t(std::clamp(line, 0, m_lines - 1));
++    point.value.coordinate.x = uint16_t(column);
++    point.value.coordinate.y = uint32_t(line);
++    return point;
++}
++
++GhosttyGridRef Terminal::viewportRef(int column, int line, bool* ok) const
++{
++    const GhosttyPoint point = viewportPoint(std::clamp(column, 0, m_columns - 1),
++                                             std::clamp(line, 0, viewportLines() - 1));
+     GhosttyGridRef ref{};
+     *ok = ghostty_terminal_grid_ref(m_terminal, point, &ref) == GHOSTTY_SUCCESS;
+     return ref;
+@@ -636,6 +781,23 @@ void Terminal::selectAll()
+         ghostty_terminal_set(m_terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &selection);
+ }
+ 
++void Terminal::scrollToSelection()
++{
++    GhosttySelection selection{};
++    GhosttyPointCoordinate start{};
++    if (!m_pane || ghostty_terminal_get(m_terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &selection) != GHOSTTY_SUCCESS
++        || ghostty_terminal_point_from_grid_ref(m_terminal, &selection.start, GHOSTTY_POINT_TAG_SCREEN, &start)
++                != GHOSTTY_SUCCESS) {
++        return;
++    }
++    const uint64_t lines = uint64_t(m_pane->m_lines);
++    uint64_t top = m_paneTop;
++    if (start.y < top || start.y >= top + lines)
++        top = start.y > lines / 2 ? start.y - lines / 2 : 0;
++    // Also where the library left its viewport for the match.
++    setPaneTop(top);
++}
++
+ bool Terminal::selectWord(int column, int line)
+ {
+     bool ok = false;
+@@ -653,10 +815,7 @@ bool Terminal::isSelected(int column, int line) const
+     GhosttySelection selection{};
+     if (ghostty_terminal_get(m_terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &selection) != GHOSTTY_SUCCESS)
+         return false;
+-    GhosttyPoint point{};
+-    point.tag = GHOSTTY_POINT_TAG_VIEWPORT;
+-    point.value.coordinate.x = uint16_t(std::max(0, column));
+-    point.value.coordinate.y = uint32_t(std::max(0, line));
++    const GhosttyPoint point = viewportPoint(std::max(0, column), std::max(0, line));
+     bool contains = false;
+     ghostty_terminal_selection_contains(m_terminal, &selection, point, &contains);
+     return contains;
+@@ -674,7 +833,7 @@ static bool rowFlag(const GhosttyGridRef& ref, GhosttyRowData data)
+ Terminal::LogicalLine Terminal::logicalLine(int line) const
+ {
+     LogicalLine result;
+-    if (line < 0 || line >= m_lines)
++    if (line < 0 || line >= viewportLines())
+         return result;
+ 
+     // Out to the rows the line wraps from and into, within the viewport.
+@@ -687,7 +846,7 @@ Terminal::LogicalLine Terminal::logicalLine(int line) const
+         --first;
+     }
+     int last = line;
+-    while (last + 1 < m_lines) {
++    while (last + 1 < viewportLines()) {
+         const GhosttyGridRef ref = viewportRef(0, last, &ok);
+         if (!ok || !rowFlag(ref, GHOSTTY_ROW_DATA_WRAP))
+             break;
+diff --git a/lib/terminal.h b/lib/terminal.h
+index 87eef44..0b28adf 100644
+--- a/lib/terminal.h
++++ b/lib/terminal.h
+@@ -75,6 +75,43 @@ public:
+     int cellWidth() const { return m_cellWidth; }
+     int cellHeight() const { return m_cellHeight; }
+ 
++    // Where a second view of the same terminal stands in its history: a line
++    // that stays at the view's top while output arrives below it, and as many
++    // lines under it as the view has room for, more or fewer than the
++    // terminal's. Goes before the terminal does.
++    class Pane
++    {
++    public:
++        Pane(Terminal& terminal, uint64_t top, int lines);
++        ~Pane();
++
++        Pane(const Pane&) = delete;
++        Pane& operator=(const Pane&) = delete;
++
++        void setLines(int lines);
++
++    private:
++        friend class Terminal;
++
++        Terminal& m_terminal;
++        int m_lines;
++        // The primary screen's line, which scrolling, reflow and the history's
++        // limit move; the alternate screen has no history to follow.
++        GhosttyTrackedGridRef m_top = nullptr;
++        uint64_t m_alternateTop = 0;
++    };
++    // libghostty-vt has one viewport. Until the next write or resize, or null,
++    // it is the pane's: the scroll position and the viewport's cells below are
++    // the pane's then, and the terminal's own position is kept meanwhile.
++    void showPane(Pane* pane);
++    // Lines the pane shown starts below the library's viewport, which does not
++    // go past the last screenful; 0 for none.
++    int paneSkip() const { return m_paneSkip; }
++    // The cursor's line from the top of what is shown, which it may be outside of.
++    int64_t cursorViewportLine() const;
++    // The screen's first line, likewise.
++    int64_t screenViewportLine() const;
++
+     // Lines kept above the screen; negative keeps everything.
+     void setScrollbackLines(int lines);
+     void setColorScheme(const ColorScheme& scheme);
+@@ -119,6 +156,9 @@ public:
+     // The viewport's top to a marked prompt that many before or after it.
+     void scrollToPrompt(int prompts);
+     void scrollToBottom();
++    // A pane's lines so that the selection's first one shows, in the middle
++    // unless it does already.
++    void scrollToSelection();
+ 
+     // Whether anything went to the program.
+     bool sendKey(const KeyInput& key);
+@@ -175,6 +215,11 @@ public:
+ private:
+     friend struct TerminalCallbacks;
+ 
++    Scrollbar viewport() const;
++    void scrollViewport(uint64_t row);
++    void setPaneTop(uint64_t row);
++    GhosttyPoint viewportPoint(int column, int line) const;
++    int viewportLines() const { return m_pane ? m_pane->m_lines : m_lines; }
+     void notePromptMarks(std::string_view output);
+     void notePromptMark(std::string_view mark);
+ 
+@@ -187,6 +232,12 @@ private:
+     int m_lines;
+     int m_cellWidth = 8;
+     int m_cellHeight = 16;
++    Pane* m_pane = nullptr;
++    uint64_t m_paneTop = 0;
++    int m_paneSkip = 0;
++    // The terminal's own position while a pane has the viewport.
++    bool m_followsOutput = true;
++    uint64_t m_ownRow = 0;
+     bool m_dark = true;
+     bool m_titleChanged = false;
+     bool m_bell = false;
+diff --git a/lib/terminalview.cpp b/lib/terminalview.cpp
+index 03f29a6..06804d7 100644
+--- a/lib/terminalview.cpp
++++ b/lib/terminalview.cpp
+@@ -41,7 +41,7 @@ TerminalView::TerminalView()
+     ghostty_render_state_row_cells_new(nullptr, &m_cells);
+     // The row below the viewport, which a touchpad scroll between lines
+     // shows part of; the grid only ever moves up from the viewport's top.
+-    const GhosttyRenderStateOverscan overscan{0, 1};
++    const GhosttyRenderStateOverscan overscan{0, uint16_t(m_overscan)};
+     ghostty_render_state_set(m_state, GHOSTTY_RENDER_STATE_OPT_OVERSCAN, &overscan);
+ 
+     ghostty_selection_gesture_new(nullptr, &m_gesture);
+@@ -63,8 +63,10 @@ TerminalView::TerminalView()
+             GhosttyTerminalModeConfig mode{GHOSTTY_MODE_SYNCHRONIZED_OUTPUT, false};
+             ghostty_terminal_set(terminal->handle(), GHOSTTY_TERMINAL_OPT_MODE, &mode);
+         }
+-        m_held = false;
++        holdRendering(false);
+         scheduleUpdate();
++        if (m_history)
++            m_history->scheduleUpdate();
+     };
+     m_autoscroll.setInterval(std::chrono::milliseconds(15));
+     m_autoscroll.onTimeout = [this] { autoscroll(); };
+@@ -81,8 +83,14 @@ TerminalView::~TerminalView()
+     ghostty_selection_gesture_event_free(m_dragEvent);
+     ghostty_selection_gesture_event_free(m_pressEvent);
+     ghostty_selection_gesture_free(m_gesture, terminal() ? terminal()->handle() : nullptr);
+-    if (Terminal* terminal = this->terminal())
++    if (m_live) {
++        if (m_live->m_history == this)
++            m_live->m_history = nullptr;
++        m_live->m_missedChanges = true;
++        m_live->scheduleUpdate();
++    } else if (Terminal* terminal = this->terminal()) {
+         terminal->onRenderHold = nullptr;
++    }
+     ghostty_render_state_row_cells_free(m_cells);
+     ghostty_render_state_row_iterator_free(m_rows);
+     ghostty_render_state_free(m_state);
+@@ -90,7 +98,7 @@ TerminalView::~TerminalView()
+ 
+ Terminal* TerminalView::terminal() const
+ {
+-    return m_session ? &m_session->terminal() : nullptr;
++    return m_session ? &m_session->terminal(m_pane.get()) : nullptr;
+ }
+ 
+ void TerminalView::setSession(Session* session)
+@@ -106,14 +114,13 @@ void TerminalView::setSession(Session* session)
+             notifyBell();
+     }));
+     session->terminal().onRenderHold = [this](bool held) {
+-        // The frame the program wants left on screen is the terminal as it is now.
+-        if (held && !m_held) {
+-            ghostty_render_state_update(m_state, terminal()->handle());
++        if (held && !m_held)
+             m_holdTimeout.start(kRenderHoldLimit);
+-        } else if (!held) {
++        else if (!held)
+             m_holdTimeout.stop();
+-        }
+-        m_held = held;
++        holdRendering(held);
++        // The output goes on with the terminal's own scroll position.
++        terminal();
+     };
+     setColorScheme(m_colorScheme);
+     applyCursorStyle();
+@@ -121,13 +128,39 @@ void TerminalView::setSession(Session* session)
+     scheduleUpdate();
+ }
+ 
++void TerminalView::showHistoryOf(TerminalView& live)
++{
++    m_session = live.m_session;
++    m_live = &live;
++    live.m_history = this;
++    m_held = live.m_held;
++    m_colorScheme = live.m_colorScheme;
++    m_pane = std::make_unique<Terminal::Pane>(*live.terminal(), uint64_t(live.scrollbarValue()), m_lines);
++    m_sessionConnections.push_back(m_session->outputReceived.connect([this] { scheduleUpdate(); }));
++    setColorScheme(m_colorScheme);
++    updateGeometry();
++    // A frame held back now is the last one the terminal can still give.
++    captureRenderState();
++    scheduleUpdate();
++}
++
++void TerminalView::holdRendering(bool held)
++{
++    // The frame the program wants left on screen is the terminal as it is now.
++    if (held && !m_held)
++        captureRenderState();
++    m_held = held;
++    if (m_history)
++        m_history->holdRendering(held);
++}
++
+ void TerminalView::setColorScheme(const std::string& name)
+ {
+     m_colorScheme = name;
+     const ColorScheme& scheme = colorScheme(name);
+     m_background = colorOf(scheme.background);
+     m_foreground = colorOf(scheme.foreground);
+-    if (Terminal* terminal = this->terminal())
++    if (Terminal* terminal = this->terminal(); terminal && !m_live)
+         terminal->setColorScheme(scheme);
+     scheduleUpdate();
+     requestPaint();
+@@ -172,7 +205,7 @@ void TerminalView::applyCursorStyle()
+ {
+     Terminal* terminal = this->terminal();
+     const std::pair<int, bool> style{m_cursorShape, m_blinkingCursor};
+-    if (!terminal || style == m_appliedCursorStyle)
++    if (!terminal || m_live || style == m_appliedCursorStyle)
+         return;
+     m_appliedCursorStyle = style;
+     const GhosttyCursorStyle shape = m_cursorShape == 1 ? GHOSTTY_CURSOR_STYLE_UNDERLINE
+@@ -229,6 +262,10 @@ void TerminalView::layout()
+     if (window() && (!m_scroller || m_scroller->window() != window()))
+         m_scroller = std::make_unique<ui::Scroller>(window(), this);
+     updateGeometry();
++    // While the divider is dragged each frame shows the lines of its own
++    // place, not those of the place before.
++    if (otherPane())
++        updateRenderState();
+     requestPaint();
+ }
+ 
+@@ -247,8 +284,12 @@ void TerminalView::updateGeometry(double scale)
+         scheduleUpdate();
+         return;
+     }
+-    if (m_session)
++    if (m_pane)
++        m_pane->setLines(lines);
++    else if (m_session)
+         m_session->resize(columns, lines, cell.width, cell.height);
++    if (m_history)
++        m_history->scheduleUpdate();
+     if (columns != m_columns || lines != m_lines) {
+         m_columns = columns;
+         m_lines = lines;
+@@ -283,6 +324,18 @@ void TerminalView::scrollLines(int lines)
+     }
+ }
+ 
++void TerminalView::showPrompt()
++{
++    if (m_live) {
++        m_live->showPrompt();
++        return;
++    }
++    if (Terminal* terminal = this->terminal())
++        terminal->scrollToBottom();
++    setScrollOffset(0);
++    scrollChanged();
++}
++
+ void TerminalView::setScrollOffset(double offset)
+ {
+     if (offset == m_scrollOffset)
+@@ -393,15 +446,21 @@ void TerminalView::blinkCursor()
+ }
+ 
+ // A program that asked hears when the keyboard comes or goes, the view's
+-// focus or the window's.
++// focus or the window's; from one pane to the other it stays.
+ void TerminalView::reportFocus()
+ {
+-    const bool focused = hasKeyboard();
++    const bool own = hasKeyboard();
++    if (m_hadKeyboard && !own)
++        releaseHeldKey();
++    m_hadKeyboard = own;
++    if (m_live) {
++        m_live->reportFocus();
++        return;
++    }
++    const bool focused = own || (m_history && m_history->hasKeyboard());
+     if (focused == m_reportedFocus)
+         return;
+     m_reportedFocus = focused;
+-    if (!focused)
+-        releaseHeldKey();
+     if (Terminal* terminal = this->terminal())
+         terminal->sendFocus(focused);
+ }
+@@ -411,6 +470,8 @@ void TerminalView::focusIn(ui::FocusReason)
+     reportFocus();
+     restartCursorBlink();
+     requestPaint();
++    if (onFocused)
++        onFocused();
+ }
+ 
+ void TerminalView::focusOut()
+@@ -433,8 +494,12 @@ std::string TerminalView::selectedText() const
+ 
+ void TerminalView::selectionChanged()
+ {
+-    scheduleUpdate();
+-    requestPaint();
++    for (TerminalView* view : {this, otherPane()}) {
++        if (!view)
++            continue;
++        view->scheduleUpdate();
++        view->requestPaint();
++    }
+ }
+ 
+ void TerminalView::clearSelection()
+@@ -489,6 +554,10 @@ void TerminalView::pasteText(const std::string& text)
+ 
+ void TerminalView::sendPaste(const std::string& text, bool typed)
+ {
++    if (m_live) {
++        m_live->sendPaste(text, typed);
++        return;
++    }
+     Terminal* terminal = this->terminal();
+     if (!terminal || text.empty())
+         return;
+@@ -580,14 +649,24 @@ void TerminalView::find(const std::string& text, bool forwards, bool fromSelecti
+     if (!m_search || !fromSelection)
+         m_search = std::make_unique<Search>(*terminal);
+     const bool found = m_search->find(text, forwards, caseSensitive);
++    // The library brings a match into its own viewport, not into a pane.
++    if (m_pane && found) {
++        terminal->scrollToSelection();
++        setScrollOffset(0);
++    }
+     scrollChanged();
+     selectionChanged();
+     findResult(found || text.empty());
+ }
+ 
+-void TerminalView::clearFind()
++void TerminalView::endFind()
+ {
+     m_search.reset();
++}
++
++void TerminalView::clearFind()
++{
++    endFind();
+     if (Terminal* terminal = this->terminal())
+         terminal->clearSelection();
+     selectionChanged();
+diff --git a/lib/terminalview.h b/lib/terminalview.h
+index b40ea38..e3a1f4c 100644
+--- a/lib/terminalview.h
++++ b/lib/terminalview.h
+@@ -35,6 +35,11 @@ public:
+     ~TerminalView() override;
+ 
+     void setSession(Session* session);
++    // Makes this view the upper pane over `live`, showing the same terminal
++    // from where `live` shows it now, with a scroll position of its own that
++    // output does not move. `live` stays the one that gives the terminal its
++    // size, its colours and its cursor, and has to outlive this view.
++    void showHistoryOf(TerminalView& live);
+     Session* session() const { return m_session; }
+ 
+     void setColorScheme(const std::string& name);
+@@ -86,6 +91,8 @@ public:
+ 
+     void find(const std::string& text, bool forwards, bool fromSelection, bool caseSensitive);
+     void clearFind();
++    // The same, leaving the match selected.
++    void endFind();
+ 
+     cutefish::base::Signal<> notifyBell;
+     cutefish::base::Signal<const std::string&> multilinePasteRequested;
+@@ -100,6 +107,7 @@ public:
+     std::function<bool(const cutefish::ui::KeyEvent&)> onShortcut;
+     std::function<void(double x, double y)> onContextMenu;
+     std::function<void(const std::string& url)> onLinkActivated;
++    std::function<void()> onFocused;
+ 
+     bool acceptsFocus() const override { return true; }
+     bool acceptsPointer() const override { return true; }
+@@ -144,6 +152,9 @@ private:
+     // terminalviewpaint.cpp
+     void scheduleUpdate();
+     void updateRenderState();
++    void captureRenderState();
++    // The cursor's cell in the view, (-1, -1) outside of it.
++    std::pair<int, int> cursorCell() const;
+     void paintRows(cutefish::ui::Painter& painter);
+     void paintPreedit(cutefish::ui::Painter& painter);
+ 
+@@ -164,6 +175,10 @@ private:
+     void autoscroll();
+     GhosttyGridRef refAt(cutefish::ui::PointF position, bool* ok) const;
+ 
++    // What goes to the program brings its prompt back into view.
++    void showPrompt();
++    TerminalView* otherPane() const { return m_live ? m_live : m_history; }
++    void holdRendering(bool held);
+     void scrollLines(int lines);
+     void scrollChanged(bool byOutput = false);
+     void syncScroll();
+@@ -181,6 +196,10 @@ private:
+     void reportFocus();
+ 
+     Session* m_session = nullptr;
++    // Split: of the upper pane the lower one, and of the lower the upper one.
++    TerminalView* m_live = nullptr;
++    TerminalView* m_history = nullptr;
++    std::unique_ptr<Terminal::Pane> m_pane;
+     std::vector<cutefish::base::Subscription> m_sessionConnections;
+ 
+     std::string m_colorScheme;
+@@ -203,6 +222,13 @@ private:
+     GhosttyRenderState m_state = nullptr;
+     GhosttyRenderStateRowIterator m_rows = nullptr;
+     GhosttyRenderStateRowCells m_cells = nullptr;
++    // Rows asked for below the viewport.
++    int m_overscan = 1;
++    // Another view took changed rows from the terminal, which marks them once.
++    bool m_missedChanges = false;
++    // Lines of the render state above the view's first.
++    int m_skippedRows = 0;
++    std::pair<int, int> m_paneCursor{-1, -1};
+     bool m_updatePending = false;
+     bool m_held = false;
+     cutefish::base::Timer m_holdTimeout;
+@@ -228,6 +254,7 @@ private:
+     bool m_textHidden = false;
+     bool m_hasBlinkingText = false;
+ 
++    bool m_hadKeyboard = false;
+     bool m_reportedFocus = false;
+     // The last key pressed and not yet released.
+     std::optional<cutefish::ui::KeyEvent> m_pressedKey;
+diff --git a/lib/terminalviewinput.cpp b/lib/terminalviewinput.cpp
+index 8a4249e..6bdee53 100644
+--- a/lib/terminalviewinput.cpp
++++ b/lib/terminalviewinput.cpp
+@@ -104,9 +104,7 @@ bool TerminalView::keyPress(const ui::KeyEvent& event)
+         // program hears does.
+         if (!isModifierKey(event.key))
+             clearSelection();
+-        terminal()->scrollToBottom();
+-        setScrollOffset(0);
+-        scrollChanged();
++        showPrompt();
+         restartCursorBlink();
+     }
+     return true;
+@@ -191,8 +189,7 @@ void TerminalView::textInput(const ui::TextInputEvent& event)
+         clearSelection();
+     if (Terminal* terminal = this->terminal(); terminal && !event.commit.empty()) {
+         terminal->send(event.commit);
+-        terminal->scrollToBottom();
+-        scrollChanged();
++        showPrompt();
+     }
+     m_preedit = cutefish::base::strings::utf8ToUtf32(event.preedit);
+     requestPaint();
+@@ -200,7 +197,10 @@ void TerminalView::textInput(const ui::TextInputEvent& event)
+ 
+ bool TerminalView::programTakesMouse(uint32_t modifiers) const
+ {
+-    return terminal() && terminal()->tracksMouse() && !(modifiers & ui::ShiftModifier);
++    if (!terminal() || !terminal()->tracksMouse() || (modifiers & ui::ShiftModifier))
++        return false;
++    // Over the history in the upper pane there is nothing of the program's.
++    return !m_pane || cellAt(m_lastPointer).second >= terminal()->screenViewportLine();
+ }
+ 
+ bool TerminalView::sendMouse(MouseInput::Action action, int button, ui::PointF position, uint32_t modifiers)
+@@ -217,7 +217,11 @@ bool TerminalView::sendMouse(MouseInput::Action action, int button, ui::PointF p
+     mouse.x = std::max(0.0, position.x * s - gridLeft());
+     mouse.y = std::max(0.0, position.y * s - gridTop());
+     mouse.anyButtonPressed = m_buttons != 0;
+-    return terminal->sendMouse(mouse, double(m_columns * cell.width), double(m_lines * cell.height));
++    // The program knows its screen only, wherever the pane shows it.
++    if (m_pane)
++        mouse.y = std::max(0.0, mouse.y - double(terminal->screenViewportLine() * cell.height));
++    return terminal->sendMouse(mouse, double(m_columns * cell.width),
++                               double((m_pane ? terminal->lines() : m_lines) * cell.height));
+ }
+ 
+ bool TerminalView::scroll(const ui::ScrollEvent& event)
+@@ -393,6 +397,13 @@ void TerminalView::autoscroll()
+         m_autoscroll.stop();
+         return;
+     }
++    // The library's tick scrolls its own viewport; a pane scrolls itself and
++    // takes the selection along to the line that came in.
++    if (m_pane) {
++        scrollLines(m_lastPointer.y < geometry().height / 2 ? -1 : 1);
++        selectionDrag(m_lastPointer);
++        return;
++    }
+     const CellMetrics& cell = m_font.metrics();
+     const double s = m_font.scale();
+     const auto [column, line] = cellAt(m_lastPointer);
+diff --git a/lib/terminalviewpaint.cpp b/lib/terminalviewpaint.cpp
+index 132a46a..d1dd0df 100644
+--- a/lib/terminalviewpaint.cpp
++++ b/lib/terminalviewpaint.cpp
+@@ -28,6 +28,45 @@ void TerminalView::scheduleUpdate()
+     });
+ }
+ 
++// The terminal marks a changed row once, for the first render state that
++// asks. With two panes each takes everything instead, which a changed
++// overscan request makes the library do.
++void TerminalView::captureRenderState()
++{
++    Terminal* terminal = this->terminal();
++    if (!terminal)
++        return;
++    m_skippedRows = m_pane ? terminal->paneSkip() : 0;
++    // The row below the viewport, and a pane's lines past it.
++    int overscan = 1;
++    if (m_pane)
++        overscan = std::max(1, m_skippedRows + m_lines + 1 - terminal->lines());
++    if ((otherPane() || m_missedChanges) && overscan == m_overscan)
++        ++overscan;
++    m_missedChanges = false;
++    if (overscan != m_overscan) {
++        m_overscan = overscan;
++        const GhosttyRenderStateOverscan request{0, uint16_t(overscan)};
++        ghostty_render_state_set(m_state, GHOSTTY_RENDER_STATE_OPT_OVERSCAN, &request);
++    }
++    ghostty_render_state_update(m_state, terminal->handle());
++    if (m_pane) {
++        const int64_t line = terminal->cursorViewportLine();
++        m_paneCursor = line >= 0 && line < m_lines ? std::pair<int, int>{terminal->cursorColumn(), int(line)}
++                                                  : std::pair<int, int>{-1, -1};
++    }
++}
++
++std::pair<int, int> TerminalView::cursorCell() const
++{
++    if (m_pane)
++        return m_paneCursor;
++    GhosttyRenderStateCursor cursor = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
++    ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cursor);
++    return cursor.viewport_has_value ? std::pair<int, int>{cursor.viewport_x, cursor.viewport_y}
++                                     : std::pair<int, int>{-1, -1};
++}
++
+ // Takes what changed in the terminal into the render state and asks for the
+ // rows it touched to be drawn again; paint() only reads the render state.
+ void TerminalView::updateRenderState()
+@@ -37,7 +76,7 @@ void TerminalView::updateRenderState()
+     if (!terminal)
+         return;
+     if (!m_held)
+-        ghostty_render_state_update(m_state, terminal->handle());
++        captureRenderState();
+     scrollChanged(true);
+     if (terminal->tracksMouse() != m_tracksMouse) {
+         m_tracksMouse = !m_tracksMouse;
+@@ -57,15 +96,13 @@ void TerminalView::updateRenderState()
+             if (!rowDirty)
+                 continue;
+             ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &line);
+-            requestPaint(rowRect(line));
++            requestPaint(rowRect(line - m_skippedRows));
+         }
+     }
+ 
+     GhosttyRenderStateCursor cursor = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
+     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cursor);
+-    const std::pair<int, int> position = cursor.viewport_has_value
+-            ? std::pair<int, int>{cursor.viewport_x, cursor.viewport_y}
+-            : std::pair<int, int>{-1, -1};
++    const std::pair<int, int> position = cursorCell();
+     if (cursor.blinking != m_cursorBlinks) {
+         m_cursorBlinks = cursor.blinking;
+         if (!m_cursorBlinks) {
+@@ -187,7 +224,8 @@ void TerminalView::paintRows(ui::Painter& painter)
+     GhosttyRenderStateCursor cursor = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
+     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cursor);
+     const bool focused = hasKeyboard();
+-    const bool showCursor = cursor.visible && cursor.viewport_has_value && m_preedit.empty()
++    const std::pair<int, int> cursorCell = this->cursorCell();
++    const bool showCursor = cursor.visible && cursorCell.second >= 0 && m_preedit.empty()
+             && (!focused || !m_cursorHidden);
+ 
+     PaintFrame frame{painter, {}, {}, {}};
+@@ -202,6 +240,7 @@ void TerminalView::paintRows(ui::Painter& painter)
+     while (ghostty_render_state_row_iterator_next(m_rows)) {
+         int32_t line = 0;
+         ghostty_render_state_row_get(m_rows, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &line);
++        line -= m_skippedRows;
+         const int rowTop = top + line * cell.height;
+         const bool damaged = std::any_of(damageRows.begin(), damageRows.end(), [&](const auto& band) {
+             return rowTop < band.second && rowTop + cell.height > band.first;
+@@ -256,7 +295,7 @@ void TerminalView::paintRows(ui::Painter& painter)
+                 frame.fill(box, background);
+ 
+             ui::Color textColor = foreground;
+-            if (showCursor && line == cursor.viewport_y && column == cursor.viewport_x) {
++            if (showCursor && line == cursorCell.second && column == cursorCell.first) {
+                 const ui::Color color = colors.cursor_has_value ? colorOf(colors.cursor) : foreground;
+                 const GhosttyCursorStyle shape = focused ? cursor.visual_style : GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW;
+                 if (shape == GHOSTTY_CURSOR_STYLE_BLOCK) {
+@@ -366,7 +405,7 @@ std::u32string TerminalView::drawnText(int line) const
+     while (ghostty_render_state_row_iterator_next(rows)) {
+         int32_t y = 0;
+         ghostty_render_state_row_get(rows, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &y);
+-        if (y != line)
++        if (y - m_skippedRows != line)
+             continue;
+         std::u32string text;
+         ghostty_render_state_row_get(rows, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &cells);
+diff --git a/po/cutefish-terminal.pot b/po/cutefish-terminal.pot
+index 07ef67f..b8a516a 100644
+--- a/po/cutefish-terminal.pot
++++ b/po/cutefish-terminal.pot
+@@ -262,6 +262,14 @@ msgstr ""
+ msgid "Actual Size"
+ msgstr ""
+ 
++#: src/terminalwindow.cpp
++msgid "Split Pane"
++msgstr ""
++
++#: src/terminalwindow.cpp
++msgid "Close Split Pane"
++msgstr ""
++
+ #: src/terminalwindow.cpp
+ msgid "Enter Full Screen"
+ msgstr ""
+diff --git a/po/de.po b/po/de.po
+index 804576f..b41c611 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -261,6 +261,14 @@ msgstr "Kleiner"
+ msgid "Actual Size"
+ msgstr "Originalgröße"
+ 
++#: src/terminalwindow.cpp
++msgid "Split Pane"
++msgstr "Bereich teilen"
++
++#: src/terminalwindow.cpp
++msgid "Close Split Pane"
++msgstr "Geteilten Bereich schließen"
++
+ #: src/terminalwindow.cpp
+ msgid "Enter Full Screen"
+ msgstr "Vollbild aktivieren"
+diff --git a/src/findbar.cpp b/src/findbar.cpp
+index 65ca61c..2738d7d 100644
+--- a/src/findbar.cpp
++++ b/src/findbar.cpp
+@@ -72,15 +72,29 @@ FindBar::FindBar(term::TerminalView* terminal)
+     m_next->onClicked = [this] { search(true, true); };
+     m_close->onClicked = [this] { close(); };
+ 
++    connectTerminal();
++    retranslate();
++    updateColors();
++}
++
++FindBar::~FindBar() = default;
++
++void FindBar::connectTerminal()
++{
+     m_findResult = m_terminal->findResult.connect([this](bool found) {
+         m_notFound = !found;
+         updateColors();
+     });
+-    retranslate();
+-    updateColors();
+ }
+ 
+-FindBar::~FindBar() = default;
++void FindBar::setTerminal(term::TerminalView* terminal)
++{
++    if (terminal == m_terminal)
++        return;
++    m_terminal->endFind();
++    m_terminal = terminal;
++    connectTerminal();
++}
+ 
+ void FindBar::setColors(Color background, Color text, bool darkMode, Color error, Color accent)
+ {
+diff --git a/src/findbar.h b/src/findbar.h
+index 538a228..5713d9d 100644
+--- a/src/findbar.h
++++ b/src/findbar.h
+@@ -32,6 +32,9 @@ public:
+     void setColors(cutefish::ui::Color background, cutefish::ui::Color text, bool darkMode,
+                    cutefish::ui::Color error, cutefish::ui::Color accent);
+ 
++    // The pane searched from now on; the one before lets its search go.
++    void setTerminal(term::TerminalView* terminal);
++
+     void open(const std::string& text);
+     void close();
+     void retranslate();
+@@ -46,6 +49,7 @@ protected:
+     void paint(cutefish::ui::Painter& painter) override;
+ 
+ private:
++    void connectTerminal();
+     void search(bool forwards, bool fromSelection);
+     void updateColors();
+ 
+diff --git a/src/terminalpage.cpp b/src/terminalpage.cpp
+index f98f2de..d7be9f3 100644
+--- a/src/terminalpage.cpp
++++ b/src/terminalpage.cpp
+@@ -6,6 +6,7 @@
+ #include <algorithm>
+ #include <cmath>
+ 
++#include "base/event_loop.h"
+ #include "base/i18n.h"
+ #include "base/strings.h"
+ #include "base/url.h"
+@@ -13,6 +14,7 @@
+ #include "ui/drag.h"
+ #include "ui/keys.h"
+ #include "ui/menu.h"
++#include "ui/painter.h"
+ #include "ui/scroll_bar.h"
+ #include "ui/theme.h"
+ #include "ui/window.h"
+@@ -30,52 +32,77 @@ using cutefish::i18n::format;
+ using cutefish::i18n::tr;
+ namespace strings = cutefish::base::strings;
+ 
+-// The terminal's margins inside the page; the top is the header's line.
++// The line between two panes, with room around it to take hold of.
++class SplitDivider : public View
++{
++public:
++    static constexpr double thickness = 9;
++
++    SplitDivider()
++    {
++        setName("tab:divider");
++        setCursorShape(CursorShape::ResizeVertical);
++    }
++
++    void setColor(Color color)
++    {
++        m_color = color;
++        requestPaint();
++    }
++
++    bool acceptsPointer() const override { return true; }
++
++    // To where the divider's top is dragged, in the page.
++    std::function<void(double y)> onDragged;
++
++protected:
++    void paint(Painter& painter) override
++    {
++        painter.fillRect({0, (thickness - 1) / 2, geometry().width, 1}, m_color);
++    }
++    void pointerPress(const PointerEvent& event) override { m_grab = event.position.y; }
++    void pointerMove(const PointerEvent& event) override
++    {
++        if (m_grab >= 0 && onDragged)
++            onDragged(geometry().y + event.position.y - m_grab);
++    }
++    void pointerRelease(const PointerEvent&) override { m_grab = -1; }
++
++private:
++    Color m_color;
++    double m_grab = -1;
++};
++
++// Neither pane gets smaller while the page has room for both.
++static constexpr int kMinimumPaneLines = 3;
+ 
+ TerminalPage::TerminalPage(TerminalWindow* window, const std::string& path, const std::vector<std::string>& command)
+     : m_window(window)
+     , m_command(command)
+     , m_session(std::make_unique<term::Session>())
+-    , m_terminal(addChild<term::TerminalView>())
+-    , m_scrollBar(addChild<ScrollBar>(ScrollBar::Orientation::Vertical))
+ {
+     setName("tab:page");
++    m_live.view = addChild<term::TerminalView>();
++    m_live.bar = addChild<ScrollBar>(ScrollBar::Orientation::Vertical);
++    m_active = m_live.view;
+     // The bar stops above the bottom margin, under the window's rounded corner.
+-    m_scrollBar->setPadding(ScrollBar::inset, ScrollBar::cornerPadding(Theme::current().windowRadius) - margin);
++    m_live.bar->setPadding(ScrollBar::inset, ScrollBar::cornerPadding(Theme::current().windowRadius) - margin);
+     m_session->setInitialWorkingDirectory(path);
+     m_session->setCommand(command);
+ 
+-    m_terminal->setBackgroundOpacity(0);
+-    m_terminal->setSession(m_session.get());
+-
+-    m_terminal->onShortcut = [this](const cutefish::ui::KeyEvent& event) { return handleShortcut(event); };
+-    m_terminal->onContextMenu = [this](double x, double y) { openMenu(x, y); };
+-    m_terminal->onLinkActivated = [this](const std::string& url) { m_window->openLink(url); };
++    m_live.view->setSession(m_session.get());
++    setUpPane(m_live);
+ 
+     m_connections.push_back(m_session->finished.connect([this] { terminalClosed(); }));
+     m_connections.push_back(m_session->titleChanged.connect([this] { titleChanged(); }));
+-    m_connections.push_back(m_terminal->notifyBell.connect([this] { m_window->flashBell(); }));
+-    m_connections.push_back(m_terminal->multilinePasteRequested.connect([this](const std::string& text) {
++    m_connections.push_back(m_live.view->notifyBell.connect([this] { m_window->flashBell(); }));
++    m_connections.push_back(m_live.view->multilinePasteRequested.connect([this](const std::string& text) {
+         // The shell can exit and close the tab while the dialog is open.
+         m_window->confirmPaste(text, [this, alive = std::weak_ptr<bool>(m_alive)] {
+             if (!alive.expired())
+-                m_terminal->confirmPaste();
++                m_live.view->confirmPaste();
+         });
+     }));
+-    m_connections.push_back(m_terminal->scrollbarParamsChanged.connect([this] { updateScrollBar(); }));
+-    m_connections.push_back(m_terminal->sizeChanged.connect([this] { updateScrollBar(); }));
+-    m_connections.push_back(m_terminal->scrollbarValueChanged.connect([this] {
+-        m_scrollActivity.start();
+-        m_scrollBar->setMoving(true);
+-    }));
+-
+-    // Shown while scrolling or under the pointer.
+-    m_scrollActivity.setSingleShot(true);
+-    m_scrollActivity.setInterval(std::chrono::milliseconds(800));
+-    m_scrollActivity.onTimeout = [this] { m_scrollBar->setMoving(false); };
+-    m_scrollBar->onPositionRequested = [this](double position) {
+-        m_terminal->setScrollbarValue(int(std::lround(position)) + m_terminal->scrollbarMinimum());
+-    };
+ 
+     applySettings();
+ }
+@@ -83,8 +110,95 @@ TerminalPage::TerminalPage(TerminalWindow* window, const std::string& path, cons
+ TerminalPage::~TerminalPage()
+ {
+     m_connections.clear();
+-    // The view goes before the session it shows.
+-    takeChild(m_terminal).reset();
++    // The views go before the session they show, the upper one first.
++    m_closedPanes.clear();
++    if (m_history) {
++        m_history->connections.clear();
++        takeChild(m_history->view).reset();
++    }
++    m_live.connections.clear();
++    takeChild(m_live.view).reset();
++}
++
++void TerminalPage::setUpPane(Pane& pane)
++{
++    term::TerminalView* view = pane.view;
++    view->setBackgroundOpacity(0);
++    view->onShortcut = [this](const cutefish::ui::KeyEvent& event) { return handleShortcut(event); };
++    view->onContextMenu = [this, view](double x, double y) {
++        if (m_history)
++            view->setFocus();
++        openMenu(x, y);
++    };
++    view->onLinkActivated = [this](const std::string& url) { m_window->openLink(url); };
++    view->onFocused = [this, view] { setActivePane(view); };
++
++    Pane* shown = &pane;
++    pane.connections.push_back(view->scrollbarParamsChanged.connect([shown] { updateScrollBar(*shown); }));
++    pane.connections.push_back(view->sizeChanged.connect([shown] { updateScrollBar(*shown); }));
++    pane.connections.push_back(view->scrollbarValueChanged.connect([shown] {
++        shown->activity.start();
++        shown->bar->setMoving(true);
++    }));
++    pane.activity.setSingleShot(true);
++    pane.activity.setInterval(std::chrono::milliseconds(800));
++    pane.activity.onTimeout = [shown] { shown->bar->setMoving(false); };
++    pane.bar->onPositionRequested = [view](double position) {
++        view->setScrollbarValue(int(std::lround(position)) + view->scrollbarMinimum());
++    };
++}
++
++void TerminalPage::setActivePane(term::TerminalView* view)
++{
++    if (view == m_active)
++        return;
++    m_active = view;
++    if (m_findBar) {
++        m_findBar->setTerminal(view);
++        requestLayout();
++    }
++}
++
++void TerminalPage::split()
++{
++    if (m_history)
++        return;
++    m_history = std::make_unique<Pane>();
++    m_history->view = addChild<term::TerminalView>();
++    m_history->view->setName("terminal:history");
++    m_history->bar = addChild<ScrollBar>(ScrollBar::Orientation::Vertical);
++    m_divider = addChild<SplitDivider>();
++    m_divider->onDragged = [this](double y) { dragDivider(y); };
++    if (m_findBar)
++        raiseChild(m_findBar);
++    m_splitRatio = 0.5;
++    applySettings(*m_history);
++    // Before the lower pane shrinks: from the line the window shows first.
++    m_history->view->showHistoryOf(*m_live.view);
++    setUpPane(*m_history);
++    m_divider->setColor(m_window->chromeForeground().withAlpha(0.2));
++    requestLayout();
++}
++
++void TerminalPage::closeSplit()
++{
++    if (!m_history)
++        return;
++    const bool focused = m_history->view->hasFocus();
++    setActivePane(m_live.view);
++    if (focused)
++        m_live.view->setFocus();
++    m_history->connections.clear();
++    m_closedPanes.push_back(takeChild(m_history->view));
++    cutefish::base::EventLoop::current()->post([this, alive = std::weak_ptr<bool>(m_alive)] {
++        if (!alive.expired())
++            m_closedPanes.clear();
++    });
++    takeChild(m_history->bar).reset();
++    takeChild(m_divider).reset();
++    m_divider = nullptr;
++    m_history.reset();
++    requestLayout();
+ }
+ 
+ void TerminalPage::setTerminalWindow(TerminalWindow* window)
+@@ -124,20 +238,32 @@ std::string TerminalPage::title() const
+ void TerminalPage::applySettings()
+ {
+     const TerminalSettings& settings = m_window->settings();
+-    m_terminal->setColorScheme(m_window->colorScheme());
+-    m_terminal->setTerminalFont(settings.fontName(), m_window->fontPointSize());
+-    m_terminal->setBlinkingCursor(settings.blinkingCursor());
+-    m_terminal->setCursorShape(settings.cursorShape());
+-    m_terminal->setNotifiesBell(settings.visualBell());
+-    m_terminal->setConfirmMultilinePaste(settings.confirmMultilinePaste());
+-    m_terminal->setLinkColor(m_window->chromeForeground());
+-    m_scrollBar->setDarkMode(m_window->chromeDark());
++    applySettings(m_live);
++    if (m_history) {
++        applySettings(*m_history);
++        m_divider->setColor(m_window->chromeForeground().withAlpha(0.2));
++        // Another font has other lines for the divider to stand between.
++        requestLayout();
++    }
+     m_session->setScrollbackLines(settings.scrollbackLines());
+     if (m_findBar)
+         m_findBar->setColors(m_window->terminalBackground(), m_window->chromeForeground(), m_window->chromeDark(),
+                              m_window->schemeColor(1, accent::red), m_window->schemeColor(4, Theme::current().highlight));
+ }
+ 
++void TerminalPage::applySettings(Pane& pane)
++{
++    const TerminalSettings& settings = m_window->settings();
++    pane.view->setColorScheme(m_window->colorScheme());
++    pane.view->setTerminalFont(settings.fontName(), m_window->fontPointSize());
++    pane.view->setBlinkingCursor(settings.blinkingCursor());
++    pane.view->setCursorShape(settings.cursorShape());
++    pane.view->setNotifiesBell(settings.visualBell());
++    pane.view->setConfirmMultilinePaste(settings.confirmMultilinePaste());
++    pane.view->setLinkColor(m_window->chromeForeground());
++    pane.bar->setDarkMode(m_window->chromeDark());
++}
++
+ void TerminalPage::retranslate()
+ {
+     if (m_menu)
+@@ -150,36 +276,75 @@ void TerminalPage::retranslate()
+ void TerminalPage::startShell()
+ {
+     m_session->start();
+-    m_terminal->setFocus();
++    m_live.view->setFocus();
+ }
+ 
+ void TerminalPage::focusTerminal()
+ {
+-    m_terminal->setFocus();
++    m_active->setFocus();
+ }
+ 
+ void TerminalPage::layout()
+ {
+     const RectF bounds = localRect();
+-    m_terminal->setGeometry({margin, 0, std::max(0.0, bounds.width - 2 * margin),
+-                             std::max(0.0, bounds.height - margin)});
+-    // Overlays the right margin, the terminal's height.
+-    m_scrollBar->setGeometry({bounds.width - ScrollBar::thickness, 0, ScrollBar::thickness,
+-                              std::max(0.0, bounds.height - margin)});
++    const double height = std::max(0.0, bounds.height - margin);
++    double liveTop = 0;
++    if (m_history) {
++        // The upper pane ends with a whole line, and the line over the divider
++        // is never cut through.
++        const double line = lineHeight();
++        const double inset = 2 * term::TerminalView::gridMargin;
++        const double room = std::max(0.0, height - SplitDivider::thickness);
++        const int most = int((room - inset - (kMinimumPaneLines * line + inset)) / line);
++        const int lines = std::clamp(int(std::lround((room * m_splitRatio - inset) / line)),
++                                     std::min(kMinimumPaneLines, std::max(2, most)), std::max(2, most));
++        const double upper = std::ceil(lines * line + inset);
++        liveTop = upper + SplitDivider::thickness;
++        layoutPane(m_live, liveTop, std::max(0.0, height - liveTop));
++        layoutPane(*m_history, 0, upper);
++        m_divider->setGeometry({0, upper, bounds.width, SplitDivider::thickness});
++    } else {
++        layoutPane(m_live, 0, height);
++    }
+     if (m_findBar) {
+         const Theme& theme = Theme::current();
+         const SizeF size = m_findBar->sizeHint();
+-        m_findBar->setGeometry({bounds.width - theme.largeSpacing - size.width, theme.smallSpacing, size.width,
++        // Over the pane it searches.
++        const double top = m_active == m_live.view ? liveTop : 0;
++        m_findBar->setGeometry({bounds.width - theme.largeSpacing - size.width, top + theme.smallSpacing, size.width,
+                                 size.height});
+     }
+-    updateScrollBar();
+ }
+ 
+-void TerminalPage::updateScrollBar()
++// The scroll bar overlays the right margin, the terminal's height.
++void TerminalPage::layoutPane(Pane& pane, double top, double height)
+ {
+-    const int lines = m_terminal->lines();
+-    const int totalLines = lines + m_terminal->scrollbarMaximum() - m_terminal->scrollbarMinimum();
+-    m_scrollBar->setRange(lines, totalLines, m_terminal->scrollbarValue() - m_terminal->scrollbarMinimum());
++    const double width = localRect().width;
++    pane.view->setGeometry({margin, top, std::max(0.0, width - 2 * margin), height});
++    pane.bar->setGeometry({width - ScrollBar::thickness, top, ScrollBar::thickness, height});
++    updateScrollBar(pane);
++}
++
++double TerminalPage::lineHeight() const
++{
++    return m_live.view->cellMetrics().height / (window() ? window()->scale() : 1);
++}
++
++void TerminalPage::dragDivider(double y)
++{
++    const double room = localRect().height - margin - SplitDivider::thickness;
++    if (room <= 0)
++        return;
++    m_splitRatio = std::clamp(y / room, 0.0, 1.0);
++    requestLayout();
++}
++
++void TerminalPage::updateScrollBar(Pane& pane)
++{
++    const term::TerminalView& view = *pane.view;
++    const int lines = view.lines();
++    const int totalLines = lines + view.scrollbarMaximum() - view.scrollbarMinimum();
++    pane.bar->setRange(lines, totalLines, view.scrollbarValue() - view.scrollbarMinimum());
+ }
+ 
+ // Dropped files and links arrive as one shell word each.
+@@ -203,7 +368,7 @@ void TerminalPage::dropUrls(const std::vector<std::string>& urls)
+     }
+     // As a paste: bracketed for a shell that asks, so control characters in
+     // a name are inserted rather than run as editing keys.
+-    m_terminal->pasteText(strings::join(words, " ") + " ");
++    m_active->pasteText(strings::join(words, " ") + " ");
+ }
+ 
+ static bool hasUrls(const DropOffer& offer)
+@@ -253,7 +418,7 @@ uint32_t TerminalPage::drop(const DragEvent& event)
+ 
+     event.offer->read(textType(*event.offer), [this, alive](std::string data) {
+         if (alive.lock())
+-            m_terminal->pasteText(data);
++            m_active->pasteText(data);
+     });
+     return CopyAction;
+ }
+@@ -261,12 +426,12 @@ uint32_t TerminalPage::drop(const DragEvent& event)
+ // Starts from the selection when it is a single line, as a search term would be.
+ void TerminalPage::openFind()
+ {
+-    const std::string selection = m_terminal->hasSelection()
+-            ? std::string(strings::trimmed(m_terminal->selectedText()))
++    const std::string selection = m_active->hasSelection()
++            ? std::string(strings::trimmed(m_active->selectedText()))
+             : std::string();
+     if (!m_findBar) {
+-        m_findBar = addChild<FindBar>(m_terminal);
+-        m_findBar->onClosed = [this] { m_terminal->setFocus(); };
++        m_findBar = addChild<FindBar>(m_active);
++        m_findBar->onClosed = [this] { m_active->setFocus(); };
+         applySettings();
+         requestLayout();
+     }
+@@ -283,17 +448,23 @@ bool TerminalPage::handleShortcut(const cutefish::ui::KeyEvent& event)
+     bool accepted = false;
+ 
+     if (key == key::letter('a') && ctrl && shift) {
+-        m_terminal->selectAll();
++        m_active->selectAll();
+         accepted = true;
+     }
+     if (key == key::letter('c') && ctrl && shift) {
+-        m_terminal->copyClipboard();
++        m_active->copyClipboard();
+         accepted = true;
+     }
+     if (key == key::letter('v') && ctrl && shift) {
+-        m_terminal->pasteClipboard();
++        m_active->pasteClipboard();
+         accepted = true;
+     }
++    // Command+D and Shift+Command+D on a Mac; Alt stands in for the Shift
++    // that Command takes here.
++    if (key == key::letter('d') && ctrl && shift) {
++        alt ? closeSplit() : split();
++        return true;
++    }
+     if (key == key::letter('q') && ctrl && shift) {
+         m_window->close();
+         return true;
+@@ -397,21 +568,21 @@ void TerminalPage::openMenu(double x, double y)
+ {
+     // A right click on a word outside the selection selects that word first,
+     // so Copy and the file and link items act on what was clicked.
+-    if (!m_terminal->isSelectedAt(x, y))
+-        m_terminal->selectWordAt(x, y);
++    if (!m_active->isSelectedAt(x, y))
++        m_active->selectWordAt(x, y);
+ 
+-    const std::string selection = m_terminal->hasSelection()
+-            ? std::string(strings::trimmed(m_terminal->selectedText()))
++    const std::string selection = m_active->hasSelection()
++            ? std::string(strings::trimmed(m_active->selectedText()))
+             : std::string();
+     const bool selectionIsLink = isLink(selection);
+ 
+-    std::string link = m_terminal->linkAt(x, y);
++    std::string link = m_active->linkAt(x, y);
+     if (link.empty() && selectionIsLink)
+         link = selection;
+     m_menuLink = link;
+     m_menuPath = link.empty() ? ProcessHelper::existingPath(selection, m_session->currentDir()) : std::string();
+ 
+-    const PointF position = m_terminal->mapToWindow({x, y});
++    const PointF position = m_active->mapToWindow({x, y});
+     std::weak_ptr<bool> alive = m_alive;
+     Clipboard::requestText([this, alive, position](std::string text) {
+         if (!alive.lock())
+@@ -435,13 +606,13 @@ void TerminalPage::openMenu(double x, double y)
+             m_menu->addItem(tr("Show in File Manager"), [this] { ProcessHelper::showInFileManager(m_menuPath); });
+             m_menu->addSeparator();
+         }
+-        if (m_terminal->hasSelection())
+-            m_menu->addItem(tr("Copy"), [this] { m_terminal->copyClipboard(); });
++        if (m_active->hasSelection())
++            m_menu->addItem(tr("Copy"), [this] { m_active->copyClipboard(); });
+         if (m_menuCanPaste)
+-            m_menu->addItem(tr("Paste"), [this] { m_terminal->pasteClipboard(); });
+-        m_menu->addItem(tr("Select All"), [this] { m_terminal->selectAll(); });
++            m_menu->addItem(tr("Paste"), [this] { m_active->pasteClipboard(); });
++        m_menu->addItem(tr("Select All"), [this] { m_active->selectAll(); });
+         m_menu->addItem(tr("Find…"), [this] { openFind(); });
+-        if (m_terminal->scrollbarMaximum() > 0)
++        if (m_active->scrollbarMaximum() > 0)
+             m_menu->addItem(tr("Clear Scrollback"), [this] { m_session->clearScrollback(); });
+         m_menu->addItem(tr("Reset Terminal"), [this] { m_session->resetTerminal(); });
+         m_menu->addSeparator();
+diff --git a/src/terminalpage.h b/src/terminalpage.h
+index 5cb85f3..8c1a7f8 100644
+--- a/src/terminalpage.h
++++ b/src/terminalpage.h
+@@ -21,11 +21,14 @@ class Menu;
+ class ScrollBar;
+ }
+ 
++class SplitDivider;
++
+ class FindBar;
+ class TerminalWindow;
+ 
+ // One tab: a shell on a pty, its terminal view with the scroll bar over its
+-// right margin, the find bar and the context menu.
++// right margin, the find bar and the context menu. Split, a second view of the
++// same terminal stands over the first for its history.
+ class TerminalPage : public cutefish::ui::View
+ {
+ public:
+@@ -38,7 +41,16 @@ public:
+     ~TerminalPage() override;
+ 
+     term::Session& session() const { return *m_session; }
+-    term::TerminalView* terminal() const { return m_terminal; }
++    // The pane with the prompt, which gives the terminal its size.
++    term::TerminalView* terminal() const { return m_live.view; }
++    // The upper pane, null unless split.
++    term::TerminalView* historyPane() const { return m_history ? m_history->view : nullptr; }
++    // The pane that had the keyboard last.
++    term::TerminalView* activePane() const { return m_active; }
++
++    bool isSplit() const { return m_history != nullptr; }
++    void split();
++    void closeSplit();
+ 
+     // The tab is in this window now, moved there with its shell.
+     void setTerminalWindow(TerminalWindow* window);
+@@ -75,17 +87,38 @@ protected:
+ private:
+     bool handleShortcut(const cutefish::ui::KeyEvent& event);
+     void openMenu(double x, double y);
+-    void updateScrollBar();
++
++    // A view of the terminal and its scroll bar, shown while it scrolls or
++    // under the pointer.
++    struct Pane
++    {
++        term::TerminalView* view = nullptr;
++        cutefish::ui::ScrollBar* bar = nullptr;
++        cutefish::base::Timer activity;
++        std::vector<cutefish::base::Subscription> connections;
++    };
++    void setUpPane(Pane& pane);
++    void applySettings(Pane& pane);
++    static void updateScrollBar(Pane& pane);
++    void layoutPane(Pane& pane, double top, double height);
++    void setActivePane(term::TerminalView* view);
++    void dragDivider(double y);
++    double lineHeight() const;
+ 
+     TerminalWindow* m_window;
+     std::string m_customTitle;
+     std::vector<std::string> m_command;
+     std::unique_ptr<term::Session> m_session;
+-    term::TerminalView* m_terminal;
+-    cutefish::ui::ScrollBar* m_scrollBar;
++    Pane m_live;
++    std::unique_ptr<Pane> m_history;
++    term::TerminalView* m_active;
++    SplitDivider* m_divider = nullptr;
++    // Closed from inside its own key handler, a pane goes once that is done.
++    std::vector<std::unique_ptr<cutefish::ui::View>> m_closedPanes;
++    // The upper pane's share of the height, whatever the window's size.
++    double m_splitRatio = 0.5;
+     FindBar* m_findBar = nullptr;
+     std::unique_ptr<cutefish::ui::Menu> m_menu;
+-    cutefish::base::Timer m_scrollActivity;
+     std::vector<cutefish::base::Subscription> m_connections;
+ 
+     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+diff --git a/src/terminalwindow.cpp b/src/terminalwindow.cpp
+index 42b9275..034fcc6 100644
+--- a/src/terminalwindow.cpp
++++ b/src/terminalwindow.cpp
+@@ -955,17 +955,17 @@ void TerminalWindow::buildMainMenu()
+     Menu* edit = m_mainMenu->addSubmenu(tr("Edit"));
+     const size_t copy = edit->addItem(tr("Copy"), [this] {
+         if (TerminalPage* page = currentPage())
+-            page->terminal()->copyClipboard();
++            page->activePane()->copyClipboard();
+     });
+     edit->setItemKeyEquivalent(copy, "c", ctrlShift);
+     const size_t paste = edit->addItem(tr("Paste"), [this] {
+         if (TerminalPage* page = currentPage())
+-            page->terminal()->pasteClipboard();
++            page->activePane()->pasteClipboard();
+     });
+     edit->setItemKeyEquivalent(paste, "v", ctrlShift);
+     const size_t selectAll = edit->addItem(tr("Select All"), [this] {
+         if (TerminalPage* page = currentPage())
+-            page->terminal()->selectAll();
++            page->activePane()->selectAll();
+     });
+     edit->setItemKeyEquivalent(selectAll, "a", ctrlShift);
+     edit->addSeparator();
+@@ -990,8 +990,8 @@ void TerminalWindow::buildMainMenu()
+     });
+     edit->onAboutToShow = [this, edit, copy, clearScrollback] {
+         TerminalPage* page = currentPage();
+-        edit->setItemEnabled(copy, page && page->terminal()->hasSelection());
+-        edit->setItemEnabled(clearScrollback, page && page->terminal()->scrollbarMaximum() > 0);
++        edit->setItemEnabled(copy, page && page->activePane()->hasSelection());
++        edit->setItemEnabled(clearScrollback, page && page->activePane()->scrollbarMaximum() > 0);
+     };
+ 
+     Menu* view = m_mainMenu->addSubmenu(tr("View"));
+@@ -1002,9 +1002,23 @@ void TerminalWindow::buildMainMenu()
+     const size_t actualSize = view->addItem(tr("Actual Size"), [this] { zoom(0); });
+     view->setItemKeyEquivalent(actualSize, "0", cutefish::ui::ControlModifier);
+     view->addSeparator();
++    const size_t split = view->addItem(tr("Split Pane"), [this] {
++        if (TerminalPage* page = currentPage())
++            page->split();
++    });
++    view->setItemKeyEquivalent(split, "d", ctrlShift);
++    const size_t closeSplit = view->addItem(tr("Close Split Pane"), [this] {
++        if (TerminalPage* page = currentPage())
++            page->closeSplit();
++    });
++    view->setItemKeyEquivalent(closeSplit, "d", ctrlShift | cutefish::ui::AltModifier);
++    view->addSeparator();
+     const size_t fullScreen = view->addItem(tr("Enter Full Screen"), [this] { toggleFullScreen(); });
+     view->setItemKeyEquivalent(fullScreen, "F11", 0);
+-    view->onAboutToShow = [this, view, fullScreen] {
++    view->onAboutToShow = [this, view, split, closeSplit, fullScreen] {
++        TerminalPage* page = currentPage();
++        view->setItemEnabled(split, page && !page->isSplit());
++        view->setItemEnabled(closeSplit, page && page->isSplit());
+         view->setItemText(fullScreen, isFullScreen() ? tr("Exit Full Screen") : tr("Enter Full Screen"));
+     };
+ 
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 7374c86..8aca3a0 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -31,6 +31,7 @@ add_executable(terminal-scenario-tests
+     scenarios/input_test.cpp
+     scenarios/interaction_test.cpp
+     scenarios/menu_test.cpp
++    scenarios/split_test.cpp
+     scenarios/tabs_test.cpp
+     scenarios/title_test.cpp
+     scenarios/view_test.cpp
+diff --git a/tests/layout/layout_test.cpp b/tests/layout/layout_test.cpp
+index fa72f51..8ed5b07 100644
+--- a/tests/layout/layout_test.cpp
++++ b/tests/layout/layout_test.cpp
+@@ -87,6 +87,36 @@ TEST_F(WindowTest, TabLeavingAWindowIsNoLongerHeard)
+     EXPECT_EQ(second->tabCount(), 2);
+ }
+ 
++TEST_F(WindowTest, ASplitMovesToAnotherWindowWithItsTab)
++{
++    Windows windows(m_settings);
++    TerminalWindow* first = windows.create(shell());
++    TerminalWindow* second = windows.create(shell());
++    first->openTab(m_directory.path(), {"/bin/sh", "-c", "seq 200; exec sleep 30"});
++    first->window().grab();
++    TerminalPage* page = first->currentPage();
++    ASSERT_TRUE(waitFor([&] { return page->terminal()->scrollbarMaximum() > 150; }));
++    page->split();
++    first->window().grab();
++    page->historyPane()->setScrollbarValue(50);
++    const int upper = page->historyPane()->lines();
++    const int lower = page->terminal()->lines();
++
++    second->insertTab(first->takeTab(1), 1);
++    second->window().grab();
++    ASSERT_TRUE(page->isSplit());
++    // The tab bar's row is there in both windows.
++    EXPECT_EQ(page->historyPane()->lines(), upper);
++    EXPECT_EQ(page->terminal()->lines(), lower);
++    EXPECT_EQ(page->historyPane()->drawnText(0), U"51");
++    EXPECT_EQ(page->terminal()->scrollbarValue(), page->terminal()->scrollbarMaximum());
++    page->historyPane()->setScrollbarValue(20);
++    EXPECT_EQ(page->historyPane()->drawnText(0), U"21");
++    page->closeSplit();
++    second->window().grab();
++    EXPECT_GT(page->terminal()->lines(), upper + lower);
++}
++
+ TEST_F(WindowTest, CursorBlinksOnlyWithTheKeyboard)
+ {
+     m_settings.setBlinkingCursor(true);
+diff --git a/tests/scenarios/split_test.cpp b/tests/scenarios/split_test.cpp
+new file mode 100644
+index 0000000..1950b5a
+--- /dev/null
++++ b/tests/scenarios/split_test.cpp
+@@ -0,0 +1,427 @@
++// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
++// SPDX-License-Identifier: MIT
++
++#include "scenario.h"
++
++#include <xkbcommon/xkbcommon-keysyms.h>
++
++#include "base/event_loop.h"
++
++namespace ui = cutefish::ui;
++
++namespace {
++
++constexpr uint32_t kSplit = ui::ControlModifier | ui::ShiftModifier;
++constexpr uint32_t kClose = kSplit | ui::AltModifier;
++
++// Lines "line 1" to "line n", then a shell that answers.
++TerminalWindow::Options numbered(const Scenario& scenario, int count)
++{
++    TerminalWindow::Options options = scenario.shell();
++    options.command = {"/bin/sh", "-c",
++                       "i=1; while [ $i -le " + std::to_string(count)
++                               + " ]; do echo \"line $i\"; i=$((i+1)); done; PS1='$ '; export PS1; exec /bin/sh"};
++    return options;
++}
++
++std::string lineOf(const term::TerminalView* view, int line)
++{
++    std::string text;
++    for (const char32_t c : view->drawnText(line))
++        text += c < 0x80 ? char(c) : '?';
++    return text;
++}
++
++// What the view draws, once it has nothing left to take in.
++std::string drawn(const term::TerminalView* view)
++{
++    std::string text;
++    for (int line = 0; line < view->lines(); ++line)
++        text += lineOf(view, line) + "\n";
++    return text;
++}
++
++ui::PointF cellIn(ui::TestDriver& driver, const term::TerminalView* view, int column, int line)
++{
++    const double scale = driver.window().scale();
++    const double margin = std::lround(scale);
++    return view->mapToWindow({(margin + (column + 0.5) * view->cellMetrics().width) / scale,
++                              (margin + (line + 0.5) * view->cellMetrics().height) / scale});
++}
++
++void drag(ui::TestDriver& driver, ui::PointF from, ui::PointF to)
++{
++    ui::TestInput::movePointer(driver.window(), from);
++    ui::TestInput::press(driver.window(), from);
++    ui::TestInput::movePointer(driver.window(), to);
++    ui::TestInput::release(driver.window(), to);
++    driver.layout();
++}
++
++// Takes the divider so that the upper pane has about that share of the height.
++void dragDivider(ui::TestDriver& driver, double share)
++{
++    const ui::View* divider = driver.find("tab:divider");
++    ASSERT_NE(divider, nullptr);
++    const ui::RectF bounds = divider->geometry();
++    const ui::PointF from = divider->mapToWindow({bounds.width / 2, bounds.height / 2});
++    drag(driver, from, {from.x, from.y - bounds.y + share * shownTab(driver)->geometry().height});
++}
++
++class SplitTest : public testing::Test
++{
++protected:
++    ui::TestDriver& open(int lines = 100)
++    {
++        ui::TestDriver& driver = scenario.open(numbered(scenario, lines));
++        EXPECT_TRUE(waitFor([&] {
++            return shows(driver, "line " + std::to_string(lines)) && shows(driver, "$");
++        }));
++        page = shownTab(driver);
++        live = page->terminal();
++        EXPECT_TRUE(waitFor([&] { return drawn(live).find("$") != std::string::npos; }));
++        return driver;
++    }
++    void split(ui::TestDriver& driver)
++    {
++        driver.typeKey(ui::key::letter('d'), kSplit);
++        driver.layout();
++        history = page->historyPane();
++        ASSERT_NE(history, nullptr);
++        settle();
++    }
++    // Everything posted so far has run.
++    void settle()
++    {
++        bool done = false;
++        cutefish::base::EventLoop::current()->post([&] { done = true; });
++        EXPECT_TRUE(waitFor([&] { return done; }));
++    }
++
++    Scenario scenario;
++    TerminalPage* page = nullptr;
++    term::TerminalView* live = nullptr;
++    term::TerminalView* history = nullptr;
++};
++
++}
++
++TEST_F(SplitTest, TheUpperPaneStaysWhereTheWindowWas)
++{
++    ui::TestDriver& driver = open();
++    const int whole = live->lines();
++    EXPECT_EQ(whole, 30);
++    const std::string top = lineOf(live, 0);
++    split(driver);
++    EXPECT_GE(history->lines(), 3);
++    EXPECT_GE(live->lines(), 3);
++    EXPECT_NEAR(history->lines(), live->lines(), 1);
++    EXPECT_EQ(page->session().terminal().lines(), live->lines());
++    EXPECT_EQ(lineOf(history, 0), top);
++    EXPECT_NE(drawn(live).find("line 100"), std::string::npos);
++
++    // Output moves the lower pane only.
++    const std::string before = drawn(history);
++    run(driver, "echo first; echo second; echo out''put");
++    ASSERT_TRUE(waitFor([&] { return drawn(live).find("output") != std::string::npos; }));
++    settle();
++    EXPECT_EQ(drawn(history), before);
++}
++
++TEST_F(SplitTest, EachPaneScrollsByItself)
++{
++    ui::TestDriver& driver = open();
++    split(driver);
++    history->setScrollbarValue(9);
++    settle();
++    EXPECT_EQ(lineOf(history, 0), "line 10");
++    EXPECT_NE(drawn(live).find("line 100"), std::string::npos);
++
++    live->setScrollbarValue(49);
++    settle();
++    EXPECT_EQ(lineOf(live, 0), "line 50");
++    EXPECT_EQ(lineOf(history, 0), "line 10");
++
++    // Typing in the upper pane reaches the shell and brings back its prompt below.
++    history->setFocus();
++    run(driver, "echo ty''ped");
++    ASSERT_TRUE(waitFor([&] { return drawn(live).find("typed") != std::string::npos; }));
++    settle();
++    EXPECT_EQ(lineOf(history, 0), "line 10");
++    EXPECT_EQ(live->scrollbarValue(), live->scrollbarMaximum());
++
++    // The wheel scrolls the pane it turns over.
++    const int value = live->scrollbarValue();
++    ui::ScrollEvent wheel;
++    wheel.value120Y = -120;
++    ui::TestInput::scroll(driver.window(), cellIn(driver, history, 2, 2), wheel);
++    EXPECT_LT(history->scrollbarValue(), 9);
++    EXPECT_EQ(live->scrollbarValue(), value);
++    history->setScrollbarValue(5);
++    EXPECT_EQ(live->scrollbarValue(), value);
++    driver.typeKey(XKB_KEY_Page_Up, ui::ShiftModifier);
++    EXPECT_EQ(history->scrollbarValue(), 0);
++    EXPECT_EQ(live->scrollbarValue(), value);
++}
++
++TEST_F(SplitTest, AnyRatioShowsItsLines)
++{
++    ui::TestDriver& driver = open();
++    split(driver);
++    for (const double share : {0.95, 0.05, 0.6, 0.3}) {
++        SCOPED_TRACE(share);
++        dragDivider(driver, share);
++        // The frame that moves the divider shows both panes right already.
++        EXPECT_EQ(lineOf(live, live->lines() - 1).substr(0, 1), "$");
++        EXPECT_FALSE(lineOf(history, history->lines() - 1).empty());
++        settle();
++        EXPECT_GE(history->lines(), 3);
++        EXPECT_GE(live->lines(), 3);
++        for (const int value : {0, 20, history->scrollbarMaximum()}) {
++            history->setScrollbarValue(value);
++            settle();
++            EXPECT_EQ(history->scrollbarValue(), value);
++            for (int line = 0; line < history->lines() && value + line < 100; ++line)
++                EXPECT_EQ(lineOf(history, line), "line " + std::to_string(value + line + 1)) << value;
++        }
++        // The very end is the line with the prompt.
++        EXPECT_EQ(lineOf(history, history->lines() - 1).substr(0, 1), "$");
++    }
++    dragDivider(driver, 0.95);
++    EXPECT_EQ(live->lines(), 3);
++    dragDivider(driver, 0);
++    EXPECT_EQ(history->lines(), 3);
++}
++
++TEST_F(SplitTest, TheUpperPaneSelectsPastTheTerminalsLines)
++{
++    ui::TestDriver& driver = open();
++    split(driver);
++    dragDivider(driver, 0.95);
++    settle();
++    ASSERT_GT(history->lines(), live->lines() + 10);
++    history->setScrollbarValue(19);
++    settle();
++    const int last = history->lines() - 2;
++    const std::string word = std::to_string(20 + last);
++    clickAt(driver, cellIn(driver, history, 5, last), 2);
++    EXPECT_EQ(history->selectedText(), word);
++    EXPECT_EQ(copied(driver), word);
++
++    drag(driver, cellIn(driver, history, 0, last - 1), cellIn(driver, history, 7, last));
++    EXPECT_EQ(history->selectedText(), "line " + std::to_string(20 + last - 1) + "\nline " + word);
++    EXPECT_EQ(history->scrollbarValue(), 19);
++    EXPECT_EQ(live->scrollbarValue(), live->scrollbarMaximum());
++
++    // At the very end too, where the library's viewport starts below the pane's.
++    dragDivider(driver, 0.05);
++    history->setScrollbarValue(history->scrollbarMaximum());
++    settle();
++    const std::string shown = lineOf(history, 0);
++    ASSERT_TRUE(shown.starts_with("line ")) << shown;
++    clickAt(driver, cellIn(driver, history, 6, 0), 2);
++    EXPECT_EQ("line " + history->selectedText(), shown);
++}
++
++TEST_F(SplitTest, DraggingPastTheUpperPaneScrollsIt)
++{
++    ui::TestDriver& driver = open();
++    split(driver);
++    history->setScrollbarValue(40);
++    settle();
++    const int value = live->scrollbarValue();
++    const ui::PointF from = cellIn(driver, history, 2, 1);
++    ui::TestInput::movePointer(driver.window(), from);
++    ui::TestInput::press(driver.window(), from);
++    ui::TestInput::movePointer(driver.window(), {from.x, 1});
++    EXPECT_TRUE(waitFor([&] { return history->scrollbarValue() < 30; }));
++    ui::TestInput::release(driver.window(), {from.x, 1});
++    EXPECT_NE(history->selectedText().find("line 35\nline 36\n"), std::string::npos) << history->selectedText();
++    EXPECT_EQ(live->scrollbarValue(), value);
++}
++
++TEST_F(SplitTest, FindSearchesThePaneThatHadTheKeyboard)
++{
++    ui::TestDriver& driver = open();
++    split(driver);
++    const int value = live->scrollbarValue();
++    history->setFocus();
++    driver.chooseMenuItem("Edit", "Find…");
++    driver.typeText("line 12");
++    settle();
++    EXPECT_EQ(history->selectedText(), "line 12");
++    EXPECT_NE(drawn(history).find("line 12\n"), std::string::npos);
++    EXPECT_EQ(live->scrollbarValue(), value);
++    driver.typeKey(ui::key::Escape);
++    EXPECT_TRUE(history->hasFocus());
++
++    live->setFocus();
++    const int above = history->scrollbarValue();
++    driver.chooseMenuItem("Edit", "Find…");
++    driver.typeText("line 31");
++    settle();
++    EXPECT_NE(drawn(live).find("line 31\n"), std::string::npos);
++    EXPECT_EQ(history->scrollbarValue(), above);
++
++    // Closing the split leaves the search to the pane that stays.
++    driver.typeKey(ui::key::Escape);
++    history->setFocus();
++    driver.chooseMenuItem("Edit", "Find…");
++    driver.chooseMenuItem("View", "Close Split Pane");
++    settle();
++    driver.typeText("line 77");
++    EXPECT_EQ(live->selectedText(), "line 77");
++}
++
++TEST_F(SplitTest, ClosesFromTheKeyboardAndTheMenu)
++{
++    ui::TestDriver& driver = open();
++    driver.typeKey(ui::key::letter('d'), kClose);
++    EXPECT_FALSE(page->isSplit());
++    split(driver);
++    history->setFocus();
++    driver.typeKey(ui::key::letter('d'), kSplit);
++    EXPECT_EQ(page->historyPane(), history);
++    driver.typeKey(ui::key::letter('d'), kClose);
++    driver.layout();
++    settle();
++    EXPECT_FALSE(page->isSplit());
++    EXPECT_TRUE(driver.findAll<ui::View>("tab:divider").empty());
++    EXPECT_TRUE(live->hasFocus());
++    EXPECT_EQ(live->lines(), 30);
++    run(driver, "echo al''one");
++    EXPECT_TRUE(waitFor([&] { return drawn(live).find("alone") != std::string::npos; }));
++
++    driver.chooseMenuItem("View", "Split Pane");
++    EXPECT_TRUE(page->isSplit());
++    driver.chooseMenuItem("View", "Close Split Pane");
++    EXPECT_FALSE(page->isSplit());
++    // At once again, before the closed pane is gone.
++    driver.chooseMenuItem("View", "Split Pane");
++    driver.layout();
++    settle();
++    history = page->historyPane();
++    ASSERT_NE(history, nullptr);
++    run(driver, "echo ag''ain");
++    EXPECT_TRUE(waitFor([&] { return drawn(live).find("again") != std::string::npos; }));
++    history->setScrollbarValue(0);
++    settle();
++    EXPECT_EQ(lineOf(history, 0), "line 1");
++}
++
++TEST_F(SplitTest, SurvivesResizingZoomAndAnotherTab)
++{
++    ui::TestDriver& driver = open();
++    split(driver);
++    dragDivider(driver, 0.7);
++    history->setScrollbarValue(29);
++    settle();
++    const int upper = history->lines();
++    const int lower = live->lines();
++    const ui::SizeF size = driver.window().size();
++    driver.window().resize({size.width - 200, size.height + 240});
++    driver.layout();
++    settle();
++    EXPECT_GT(history->lines(), upper);
++    EXPECT_GT(live->lines(), lower);
++    EXPECT_NEAR(double(history->lines()) / live->lines(), double(upper) / lower, 0.5);
++    EXPECT_EQ(lineOf(history, 0), "line 30");
++    EXPECT_EQ(page->session().terminal().lines(), live->lines());
++
++    driver.chooseMenuItem("View", "Bigger");
++    driver.layout();
++    settle();
++    EXPECT_EQ(lineOf(history, 0), "line 30");
++    driver.chooseMenuItem("View", "Actual Size");
++    driver.window().resize(size);
++    driver.layout();
++    settle();
++    EXPECT_EQ(history->lines(), upper);
++    EXPECT_EQ(live->lines(), lower);
++    EXPECT_EQ(lineOf(history, 0), "line 30");
++
++    driver.chooseMenuItem("Shell", "New Tab");
++    settle();
++    EXPECT_FALSE(shownTab(driver)->isSplit());
++    EXPECT_TRUE(page->isSplit());
++}
++
++TEST_F(SplitTest, TheShellEndsWhileSplit)
++{
++    ui::TestDriver& driver = open();
++    driver.chooseMenuItem("Shell", "New Tab");
++    TerminalPage* other = shownTab(driver);
++    ASSERT_NE(other, page);
++    driver.chooseMenuItem("View", "Split Pane");
++    driver.layout();
++    other->historyPane()->setFocus();
++    run(driver, "exit");
++    EXPECT_TRUE(waitFor([&] { return tabs(driver).size() == 1; }));
++    EXPECT_EQ(shownTab(driver), page);
++}
++
++// Clearing takes away the lines the upper pane stands at.
++TEST_F(SplitTest, TheHistoryGoesWhileThePaneIsInIt)
++{
++    ui::TestDriver& driver = open();
++    split(driver);
++    history->setScrollbarValue(10);
++    driver.chooseMenuItem("Edit", "Clear Scrollback");
++    settle();
++    EXPECT_EQ(history->scrollbarValue(), 0);
++    EXPECT_NE(drawn(live).find("line 100"), std::string::npos);
++    EXPECT_EQ(lineOf(history, 0), lineOf(live, 0));
++}
++
++TEST_F(SplitTest, AFullScreenProgramShowsInBoth)
++{
++    ui::TestDriver& driver = open();
++    split(driver);
++    history->setScrollbarValue(10);
++    run(driver, "printf '\\033[?1049h\\033[Hfull scr''een'; read x; printf '\\033[?1049l'");
++    ASSERT_TRUE(waitFor([&] { return drawn(live).find("full screen") == 0; }));
++    settle();
++    EXPECT_EQ(lineOf(history, 0), "full screen");
++    run(driver, "");
++    ASSERT_TRUE(waitFor([&] { return drawn(live).find("full screen") == std::string::npos; }));
++    settle();
++    EXPECT_EQ(lineOf(history, 0), "line 11");
++    EXPECT_EQ(live->scrollbarValue(), live->scrollbarMaximum());
++}
++
++// A frame a program holds back (synchronized output) is held in both panes.
++TEST_F(SplitTest, AHeldFrameIsHeldInBoth)
++{
++    ui::TestDriver& driver = open();
++    split(driver);
++    history->setScrollbarValue(history->scrollbarMaximum());
++    settle();
++    run(driver, "clear; printf 'be''fore\\033[?2026h\\rheld back'; sleep 0.3; printf '\\rreleased \\033[?2026l'; read x");
++    ASSERT_TRUE(waitFor([&] { return drawn(live).find("before") != std::string::npos; }));
++    EXPECT_EQ(drawn(live).find("held back"), std::string::npos);
++    EXPECT_EQ(drawn(history).find("held back"), std::string::npos);
++    ASSERT_TRUE(waitFor([&] { return drawn(live).find("released") != std::string::npos; }));
++    settle();
++    EXPECT_EQ(live->scrollbarValue(), live->scrollbarMaximum());
++}
++
++// Going from one pane to the other the program keeps the focus.
++TEST_F(SplitTest, TheProgramHearsOnlyTheWindowsFocus)
++{
++    const std::string path = scenario.directory() + "/received";
++    ui::TestDriver& driver = scenario.open(scenario.recorder(path, "\\033[?1004hready"));
++    ASSERT_TRUE(waitFor([&] { return shows(driver, "ready"); }));
++    page = shownTab(driver);
++    live = page->terminal();
++    settle();
++    split(driver);
++    history->setFocus();
++    live->setFocus();
++    history->setFocus();
++    driver.typeText("x");
++    ASSERT_TRUE(waitFor([&] { return contents(path).find('x') != std::string::npos; }));
++    EXPECT_EQ(contents(path).find("\033[O"), std::string::npos);
++    driver.setKeyboardFocus(false);
++    driver.window().grab();
++    EXPECT_TRUE(waitFor([&] { return contents(path).find("\033[O") != std::string::npos; }));
++}

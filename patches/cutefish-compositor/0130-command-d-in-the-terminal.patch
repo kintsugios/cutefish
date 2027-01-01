@@ -1,0 +1,334 @@
+Command+D and Command+I reach Cutefish's terminal
+
+Command+D splits its window and Shift+Command+D closes the pane again, Command+I
+shows the inspector, as in Terminal on a Mac. Only for the terminal that knows these
+keys: others would take Command+D for an end of file, and their shell would end.
+
+KintsugiOS only: there is no request or pull request for it at Cutefish.
+
+diff --git a/src/accelerators/menu_shortcut.cpp b/src/accelerators/menu_shortcut.cpp
+index 2f8c258..0a015cc 100644
+--- a/src/accelerators/menu_shortcut.cpp
++++ b/src/accelerators/menu_shortcut.cpp
+@@ -24,7 +24,7 @@ struct Resolved {
+ };
+ 
+ Resolved resolve(const std::string &key, uint32_t modifiers, input::ShortcutConvention convention, bool terminal,
+-                 bool bindsCommand, const AcceleratorConfiguration *configuration)
++                 bool bindsCommand, const AcceleratorConfiguration *configuration, bool splitsPanes)
+ {
+     Resolved result;
+     uint32_t keysym = XKB_KEY_NoSymbol;
+@@ -39,7 +39,7 @@ Resolved resolve(const std::string &key, uint32_t modifiers, input::ShortcutConv
+     const bool ctrl = modifiers & ui::ControlModifier;
+     const bool alt = modifiers & ui::AltModifier;
+     const bool shift = modifiers & ui::ShiftModifier;
+-    input::PressedShortcut pressed = input::pressedShortcut(convention, terminal, keysym, ctrl, alt, shift);
++    input::PressedShortcut pressed = input::pressedShortcut(convention, terminal, keysym, ctrl, alt, shift, splitsPanes);
+     // A Command shortcut the compositor takes never reaches the application,
+     // so the Control key is the one to press; Quit is the same either way.
+     // A program that binds Command gets Control as its own Control key, so
+@@ -96,9 +96,10 @@ std::string keyText(const std::string &key, uint32_t keysym, bool symbols)
+ } // namespace
+ 
+ std::string menuShortcutText(const std::string &key, uint32_t modifiers, input::ShortcutConvention convention,
+-                             bool terminal, bool bindsCommand, const AcceleratorConfiguration *configuration)
++                             bool terminal, bool bindsCommand, const AcceleratorConfiguration *configuration, bool splitsPanes)
+ {
+-    const Resolved resolved = resolve(key, modifiers, convention, terminal, bindsCommand, configuration);
++    const Resolved resolved = resolve(key, modifiers, convention, terminal, bindsCommand, configuration,
++                                      splitsPanes);
+     if (resolved.keysym == XKB_KEY_NoSymbol)
+         return {};
+     const input::PressedShortcut &pressed = resolved.pressed;
+@@ -173,10 +174,11 @@ bool menuShortcutCanMatch(uint32_t keysym, uint32_t modifiers)
+ }
+ 
+ MenuShortcutPress::MenuShortcutPress(input::ShortcutConvention convention, bool terminal, bool bindsCommand,
+-                                     const AcceleratorConfiguration *configuration, const PressedKey &key)
++                                     const AcceleratorConfiguration *configuration, const PressedKey &key, bool splitsPanes)
+     : m_convention(convention)
+     , m_terminal(terminal)
+     , m_bindsCommand(bindsCommand)
++    , m_splitsPanes(splitsPanes)
+     , m_configuration(configuration)
+     , m_key(key)
+ {
+@@ -204,7 +206,8 @@ MenuShortcutPress::MenuShortcutPress(input::ShortcutConvention convention, bool
+ 
+ bool MenuShortcutPress::matches(const std::string &key, uint32_t modifiers) const
+ {
+-    const Resolved resolved = resolve(key, modifiers, m_convention, m_terminal, m_bindsCommand, m_configuration);
++    const Resolved resolved = resolve(key, modifiers, m_convention, m_terminal, m_bindsCommand, m_configuration,
++                                      m_splitsPanes);
+     if (resolved.keysym == XKB_KEY_NoSymbol)
+         return false;
+     uint32_t wanted = NoModifier;
+diff --git a/src/accelerators/menu_shortcut.h b/src/accelerators/menu_shortcut.h
+index c036759..7111813 100644
+--- a/src/accelerators/menu_shortcut.h
++++ b/src/accelerators/menu_shortcut.h
+@@ -23,7 +23,8 @@ class AcceleratorConfiguration;
+ // xkb does not know. `terminal` is the menu's window being a terminal,
+ // `bindsCommand` its program binding the Command key itself.
+ std::string menuShortcutText(const std::string &key, uint32_t modifiers, input::ShortcutConvention convention,
+-                             bool terminal, bool bindsCommand, const AcceleratorConfiguration *configuration);
++                             bool terminal, bool bindsCommand, const AcceleratorConfiguration *configuration,
++                             bool splitsPanes = false);
+ 
+ // The keys of one of the compositor's own actions, its first ones, for a menu
+ // entry that performs it; empty while it has none.
+@@ -53,7 +54,7 @@ class MenuShortcutPress
+ {
+ public:
+     MenuShortcutPress(input::ShortcutConvention convention, bool terminal, bool bindsCommand,
+-                      const AcceleratorConfiguration *configuration, const PressedKey &key);
++                      const AcceleratorConfiguration *configuration, const PressedKey &key, bool splitsPanes = false);
+ 
+     bool matches(const std::string &key, uint32_t modifiers) const;
+ 
+@@ -61,6 +62,7 @@ private:
+     input::ShortcutConvention m_convention;
+     bool m_terminal;
+     bool m_bindsCommand;
++    bool m_splitsPanes;
+     const AcceleratorConfiguration *m_configuration;
+     PressedKey m_key;
+     uint32_t m_keypadSymbol = 0;
+diff --git a/src/core/compositor_shell.cpp b/src/core/compositor_shell.cpp
+index 6d569da..29b3a4d 100644
+--- a/src/core/compositor_shell.cpp
++++ b/src/core/compositor_shell.cpp
+@@ -581,6 +581,10 @@ void CompositorShell::initAccelerators()
+         const wm::Window *window = focusedWindow();
+         return window && input::isTerminal(window->applicationId()) && !bindsCommand(window);
+     });
++    translator->setSplitPaneProvider([focusedWindow] {
++        const wm::Window *window = focusedWindow();
++        return window && input::terminalSplitsPanes(window->applicationId());
++    });
+     translator->setCommandBindingProvider([focusedWindow, bindsCommand] {
+         return bindsCommand(focusedWindow());
+     });
+@@ -763,8 +767,9 @@ std::string CompositorShell::shortcutText(const std::string &key, uint32_t modif
+     const wm::Window *window = activeWindow ? m_windowManager.activation()->activeWindow() : nullptr;
+     const bool bindsCommand = window && m_security && m_security->bindsCommandKey(window->processId());
+     const bool terminal = window && input::isTerminal(window->applicationId()) && !bindsCommand;
++    const bool splitsPanes = terminal && input::terminalSplitsPanes(window->applicationId());
+     return accelerators::menuShortcutText(key, modifiers, m_seat.shortcutConvention(), terminal, bindsCommand,
+-                                          m_acceleratorConfiguration.get());
++                                          m_acceleratorConfiguration.get(), splitsPanes);
+ }
+ 
+ std::function<bool(const std::string &, uint32_t)> CompositorShell::shortcutMatcher(uint32_t keysym, uint32_t modifiers,
+@@ -775,9 +780,10 @@ std::function<bool(const std::string &, uint32_t)> CompositorShell::shortcutMatc
+     const wm::Window *window = m_windowManager.activation()->activeWindow();
+     const bool bindsCommand = window && m_security && m_security->bindsCommandKey(window->processId());
+     const bool terminal = window && input::isTerminal(window->applicationId()) && !bindsCommand;
++    const bool splitsPanes = terminal && input::terminalSplitsPanes(window->applicationId());
+     const accelerators::PressedKey key = accelerators::pressedKey(*m_seat.xkbTracker(), keysym, modifiers, evdevCode);
+     auto press = std::make_shared<accelerators::MenuShortcutPress>(
+-            m_seat.shortcutConvention(), terminal, bindsCommand, m_acceleratorConfiguration.get(), key);
++            m_seat.shortcutConvention(), terminal, bindsCommand, m_acceleratorConfiguration.get(), key, splitsPanes);
+     return [press](const std::string &entry, uint32_t entryModifiers) { return press->matches(entry, entryModifiers); };
+ }
+ 
+diff --git a/src/input/key_translator.cpp b/src/input/key_translator.cpp
+index 35482ac..ebe439f 100644
+--- a/src/input/key_translator.cpp
++++ b/src/input/key_translator.cpp
+@@ -153,8 +153,13 @@ bool isTerminal(std::string_view applicationId)
+     return terminals.contains(base::strings::toAsciiLower(applicationId));
+ }
+ 
++bool terminalSplitsPanes(std::string_view applicationId)
++{
++    return base::strings::toAsciiLower(applicationId) == "cutefish-terminal";
++}
++
+ PressedShortcut pressedShortcut(ShortcutConvention convention, bool terminal, uint32_t keysym, bool ctrl, bool alt,
+-                                bool shift)
++                                bool shift, bool splitsPanes)
+ {
+     PressedShortcut pressed {false, ctrl, alt, shift};
+     if (convention != ShortcutConvention::Command)
+@@ -164,6 +169,10 @@ PressedShortcut pressedShortcut(ShortcutConvention convention, bool terminal, ui
+                 != kTerminalCtrlShiftKeys.end();
+         if (ctrl && shift && !alt && ctrlShiftKey)
+             return {true, false, false, false};
++        if (splitsPanes && ctrl && shift && keysym == XKB_KEY_d)
++            return {true, false, false, alt};
++        if (splitsPanes && ctrl && shift && !alt && keysym == XKB_KEY_i)
++            return {true, false, false, false};
+         if (alt && !ctrl && !shift && keysym >= XKB_KEY_1 && keysym <= XKB_KEY_9)
+             return {true, false, false, false};
+         const bool controlCharacter = (keysym >= XKB_KEY_a && keysym <= XKB_KEY_z)
+@@ -387,6 +396,13 @@ bool KeyTranslator::applyRule(Timestamp timestamp, uint32_t code)
+         && std::find(kTerminalCtrlShiftKeys.begin(), kTerminalCtrlShiftKeys.end(), keysym)
+                 != kTerminalCtrlShiftKeys.end()) {
+         kinds = CtrlKind | ShiftKind;
++    } else if ((roles == Command || roles == (Command | Shift)) && keysym == XKB_KEY_d && m_splitsPanes
++               && m_splitsPanes()) {
++        // Command+D splits the window, with Shift it closes the pane, as in Terminal on a Mac.
++        kinds = CtrlKind | ShiftKind | (roles & Shift ? AltKind : NoKind);
++    } else if (roles == Command && keysym == XKB_KEY_i && m_splitsPanes && m_splitsPanes()) {
++        // Command+I shows the inspector.
++        kinds = CtrlKind | ShiftKind;
+     } else if (roles == Command && code >= KEY_1 && code <= KEY_9) {
+         // By position, since some layouts type symbols on the digit row.
+         kinds = AltKind;
+diff --git a/src/input/key_translator.h b/src/input/key_translator.h
+index 548c13e..1b56c7d 100644
+--- a/src/input/key_translator.h
++++ b/src/input/key_translator.h
+@@ -20,6 +20,9 @@ namespace cutefish::input {
+ class XkbTracker;
+ 
+ bool isTerminal(std::string_view applicationId);
++// Whether this terminal splits its window with Ctrl+Shift+D and closes the
++// pane with Ctrl+Alt+Shift+D. Others would send their program an end of file.
++bool terminalSplitsPanes(std::string_view applicationId);
+ 
+ // A shortcut as the user presses it: `command` is the Command key under the
+ // Command convention, `control` the Control key.
+@@ -32,7 +35,7 @@ struct PressedShortcut {
+ 
+ // What the user presses for a client to get `keysym` with these modifiers: KeyTranslator's rules run backwards.
+ PressedShortcut pressedShortcut(ShortcutConvention convention, bool terminal, uint32_t keysym, bool ctrl, bool alt,
+-                                bool shift);
++                                bool shift, bool splitsPanes = false);
+ 
+ // Each key remembers what it was sent as, so its release matches whatever changed in between.
+ class KeyTranslator
+@@ -52,6 +55,12 @@ public:
+     }
+     bool terminalFocused() const { return m_terminal && m_terminal(); }
+ 
++    // Asked only while a terminal has the focus.
++    void setSplitPaneProvider(std::function<bool()> provider)
++    {
++        m_splitsPanes = std::move(provider);
++    }
++
+     void setCommandBindingProvider(std::function<bool()> provider)
+     {
+         m_bindsCommand = std::move(provider);
+@@ -100,6 +109,7 @@ private:
+     DeliverKey m_deliver;
+     ShortcutConvention m_convention = ShortcutConvention::Pc;
+     std::function<bool()> m_terminal;
++    std::function<bool()> m_splitsPanes;
+     std::function<bool()> m_passthrough;
+     std::function<bool()> m_bindsCommand;
+     std::function<bool()> m_pointerButtonsHeld;
+diff --git a/tests/key_translator_test.cpp b/tests/key_translator_test.cpp
+index d8be5d7..67dddb7 100644
+--- a/tests/key_translator_test.cpp
++++ b/tests/key_translator_test.cpp
+@@ -6,6 +6,8 @@
+ 
+ #include <linux/input-event-codes.h>
+ 
++#include <algorithm>
++
+ #include "input/key_translator.h"
+ #include "input/xkb_tracker.h"
+ 
+@@ -46,6 +48,7 @@ protected:
+     XkbTracker keymap;
+     std::vector<Delivered> delivered;
+     bool terminal = false;
++    bool splitsPanes = false;
+     bool passthrough = false;
+     bool buttonsHeld = false;
+     bool bindsCommand = false;
+@@ -60,6 +63,9 @@ protected:
+         translator.setTerminalProvider([this] {
+             return terminal;
+         });
++        translator.setSplitPaneProvider([this] {
++            return splitsPanes;
++        });
+         translator.setPassthroughProvider([this] {
+             return passthrough;
+         });
+@@ -230,6 +236,57 @@ TEST_F(KeyTranslatorTest, TerminalsOpenAndCloseTabsAndPickThemByNumber)
+               take());
+ }
+ 
++TEST_F(KeyTranslatorTest, CutefishsTerminalSplitsItsWindowWithCommandD)
++{
++    terminal = true;
++    splitsPanes = true;
++    press(KEY_LEFTMETA);
++    tap(KEY_D);
++    release(KEY_LEFTMETA);
++    EXPECT_EQ(std::vector<Delivered>({down(KEY_LEFTCTRL), down(KEY_LEFTSHIFT), down(KEY_D),
++                                      up(KEY_D), up(KEY_LEFTSHIFT), up(KEY_LEFTCTRL)}),
++              take());
++
++    press(KEY_LEFTSHIFT);
++    press(KEY_LEFTMETA);
++    take();
++    tap(KEY_D);
++    const std::vector<Delivered> closing = take();
++    const auto has = [&closing](Delivered key) { return std::find(closing.begin(), closing.end(), key) != closing.end(); };
++    EXPECT_TRUE(has(down(KEY_LEFTCTRL)) && has(down(KEY_LEFTALT)) && has(down(KEY_D)) && has(up(KEY_D)));
++    EXPECT_FALSE(has(up(KEY_LEFTSHIFT)));
++    release(KEY_LEFTMETA);
++    release(KEY_LEFTSHIFT);
++
++    // Control+D stays the end of file.
++    take();
++    press(KEY_LEFTCTRL);
++    tap(KEY_D);
++    release(KEY_LEFTCTRL);
++    EXPECT_EQ(std::vector<Delivered>({down(KEY_LEFTCTRL), down(KEY_D), up(KEY_D), up(KEY_LEFTCTRL)}), take());
++}
++
++TEST_F(KeyTranslatorTest, CutefishsTerminalShowsItsInspectorWithCommandI)
++{
++    terminal = true;
++    press(KEY_LEFTMETA);
++    tap(KEY_I);
++    release(KEY_LEFTMETA);
++    EXPECT_TRUE(take().empty());
++
++    splitsPanes = true;
++    press(KEY_LEFTMETA);
++    tap(KEY_I);
++    release(KEY_LEFTMETA);
++    EXPECT_EQ(std::vector<Delivered>({down(KEY_LEFTCTRL), down(KEY_LEFTSHIFT), down(KEY_I),
++                                      up(KEY_I), up(KEY_LEFTSHIFT), up(KEY_LEFTCTRL)}),
++              take());
++
++    const PressedShortcut inspector = pressedShortcut(ShortcutConvention::Command, true, XKB_KEY_i, true, false, true, true);
++    EXPECT_TRUE(inspector.command && !inspector.control && !inspector.alt && !inspector.shift);
++    EXPECT_FALSE(pressedShortcut(ShortcutConvention::Command, true, XKB_KEY_i, true, false, true).command);
++}
++
+ TEST_F(KeyTranslatorTest, TerminalsGetNoOtherCommandControlCharacters)
+ {
+     terminal = true;
+@@ -413,6 +470,8 @@ TEST(IsTerminal, KnownTerminalsAreRecognised)
+     EXPECT_TRUE(isTerminal("org.gnome.Console"));
+     EXPECT_FALSE(isTerminal("google-chrome"));
+     EXPECT_FALSE(isTerminal("code"));
++    EXPECT_TRUE(terminalSplitsPanes("cutefish-terminal"));
++    EXPECT_FALSE(terminalSplitsPanes("foot"));
+ }
+ 
+ TEST(PressedShortcut, FollowsTheTranslationBackwards)
+@@ -433,6 +492,12 @@ TEST(PressedShortcut, FollowsTheTranslationBackwards)
+                       {true, false, false, false}));
+     EXPECT_TRUE(equal(pressedShortcut(ShortcutConvention::Command, true, XKB_KEY_q, true, false, true),
+                       {false, true, false, true}));
++    EXPECT_TRUE(equal(pressedShortcut(ShortcutConvention::Command, true, XKB_KEY_d, true, false, true),
++                      {false, true, false, true}));
++    EXPECT_TRUE(equal(pressedShortcut(ShortcutConvention::Command, true, XKB_KEY_d, true, false, true, true),
++                      {true, false, false, false}));
++    EXPECT_TRUE(equal(pressedShortcut(ShortcutConvention::Command, true, XKB_KEY_d, true, true, true, true),
++                      {true, false, false, true}));
+     EXPECT_TRUE(equal(pressedShortcut(ShortcutConvention::Command, true, XKB_KEY_equal, true, false, false),
+                       {true, false, false, false}));
+ }

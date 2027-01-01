@@ -552,7 +552,12 @@ The terminal is built, too. `patches/terminal/0101` gives it the look of Termina
 macOS 26: the colours of its profiles Clear Dark and Clear Light, following the
 system, the title with the folder, the program and the size, and a login shell.
 Apple's font SF Mono may not be passed on, so new windows use DejaVu Sans Mono, a
-relative of Apple's Menlo. `patches/packaging/0007` brings JetBrains Mono as a
+relative of Apple's Menlo. `0102` splits the window with Command+D into two panes of the
+same session, and `patches/cutefish-compositor/0130` lets the shortcut through.
+`0103` adds Terminal's profiles: Clear, Basic, Homebrew, Pro and the others, each with
+its text, window, tab, shell, keyboard and advanced settings. `.terminal` files from a
+Mac can be imported, and Command+I shows the inspector.
+`patches/packaging/0007` brings JetBrains Mono as a
 second choice for the settings.
 
 Not built: Cutefish's web browser, boot screen, text editor, calendar
