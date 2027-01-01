@@ -1,0 +1,100 @@
+diff --git a/src/shell/dock/dock_settings.h b/src/shell/dock/dock_settings.h
+index 91ad859..e13fca2 100644
+--- a/src/shell/dock/dock_settings.h
++++ b/src/shell/dock/dock_settings.h
+@@ -29,6 +29,7 @@ public:
+         AlwaysShow = 0,
+         AlwaysHide,
+         IntellHide,
++        Absent,
+     };
+ 
+     enum Style {
+diff --git a/src/shell/dock/dock_window.cpp b/src/shell/dock/dock_window.cpp
+index 3d3fe24..1558d9f 100644
+--- a/src/shell/dock/dock_window.cpp
++++ b/src/shell/dock/dock_window.cpp
+@@ -880,6 +880,7 @@ void DockWindow::updateStrut()
+         m_window->setExclusiveZone(edge, thickness, true);
+         break;
+     case DockSettings::AlwaysHide:
++    case DockSettings::Absent:
+         m_window->setExclusiveZone(edge, 0);
+         break;
+     }
+diff --git a/src/wm/dock_layout_manager.cpp b/src/wm/dock_layout_manager.cpp
+index e420aab..b806025 100644
+--- a/src/wm/dock_layout_manager.cpp
++++ b/src/wm/dock_layout_manager.cpp
+@@ -292,6 +292,7 @@ DockVisibilityState DockLayoutManager::computeVisibility(const Window *dock,
+     case DockAutoHideBehavior::Never:
+         return DockVisibilityState::Visible;
+     case DockAutoHideBehavior::Always:
++    case DockAutoHideBehavior::Absent:
+         return DockVisibilityState::AutoHide;
+     case DockAutoHideBehavior::WhenObstructed:
+         return workspace == WorkspaceState::Maximized ? DockVisibilityState::AutoHide
+@@ -306,7 +307,8 @@ DockAutoHideState DockLayoutManager::computeAutoHideState(const Window *dock, co
+     if (entry.visibility != DockVisibilityState::AutoHide)
+         return DockAutoHideState::Shown;
+ 
+-    if (isAwayForSession())
++    if (isAwayForSession()
++        || (m_behavior == DockAutoHideBehavior::Absent && dock->role() == WindowRole::Dock))
+         return DockAutoHideState::Hidden;
+ 
+     if (isLaunchpadShowing(output))
+diff --git a/src/wm/dock_layout_manager.h b/src/wm/dock_layout_manager.h
+index c699936..f43ed76 100644
+--- a/src/wm/dock_layout_manager.h
++++ b/src/wm/dock_layout_manager.h
+@@ -30,6 +30,9 @@ enum class DockAutoHideBehavior {
+     Never,
+     Always,
+     WhenObstructed,
++    // Not there at all, whatever the pointer does: while the installer of a
++    // live stick is open, as on a Mac.
++    Absent,
+ };
+ 
+ enum class DockVisibilityState {
+diff --git a/src/wm/dock_preferences.cpp b/src/wm/dock_preferences.cpp
+index a24e9c1..f08d72c 100644
+--- a/src/wm/dock_preferences.cpp
++++ b/src/wm/dock_preferences.cpp
+@@ -24,6 +24,8 @@ DockAutoHideBehavior behaviorFromSetting(int visibility)
+         return DockAutoHideBehavior::Always;
+     case 2:
+         return DockAutoHideBehavior::WhenObstructed;
++    case 3:
++        return DockAutoHideBehavior::Absent;
+     default:
+         return DockAutoHideBehavior::Never;
+     }
+diff --git a/tests/dock_layout_test.cpp b/tests/dock_layout_test.cpp
+index ddad505..bf92b21 100644
+--- a/tests/dock_layout_test.cpp
++++ b/tests/dock_layout_test.cpp
+@@ -457,6 +457,22 @@ TEST_F(DockLayoutTest, AlwaysHideStaysHiddenWithNothingOnTheDesktop)
+     EXPECT_TRUE(isShown());
+ }
+ 
++// Nothing brings an absent dock out, until the setting does.
++TEST_F(DockLayoutTest, AbsentIsNotRevealed)
++{
++    layout.setBehavior(DockAutoHideBehavior::Absent);
++    finishSlide();
++    EXPECT_FALSE(isShown());
++
++    moveTo(base::PointF(500, 799));
++    waitForReveal();
++    EXPECT_FALSE(isShown());
++
++    layout.setBehavior(DockAutoHideBehavior::Never);
++    finishSlide();
++    EXPECT_TRUE(isShown());
++}
++
+ TEST_F(DockLayoutTest, PointerAtTheEdgeRevealsAfterTheDelay)
+ {
+     layout.setBehavior(DockAutoHideBehavior::Always);
