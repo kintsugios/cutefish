@@ -528,8 +528,15 @@ disk, is cut out; the window talks to the one in `iso-builder`, which keeps all
 data. The window also has pages of our own: Wi-Fi, region, keyboard, where to
 install, programs.
 
-Not built: Cutefish's web browser, boot screen, terminal, text editor, video
-player, calendar, calculator, clock and computer use, and the packages
+Cutefish's calculator, clock and video player are built, too. Videos open in the
+video player by Cutefish's own defaults. `patches/calculator/0101` makes the
+calculator look and count as in macOS: orange operators, grey functions, a key
+that changes the sign, and the number format of the region.
+`patches/packaging/0006` lets `cutefish-core` recommend the three, so systems that
+already run KintsugiOS get them with an update, and each can be removed.
+
+Not built: Cutefish's web browser, boot screen, terminal, text editor, calendar
+and computer use, and the packages
 `cutefish-desktop` and `cutefish-release`. Those two would rename the system and
 add Cutefish's own package source for Debian.
 

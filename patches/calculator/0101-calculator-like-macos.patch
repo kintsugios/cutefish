@@ -1,0 +1,841 @@
+Calculator as on a Mac
+
+macOS has the operators and = in orange, whatever the accent colour is, the
+functions in a light grey above the digits (backspace, AC, %), a key that changes
+the sign in place of 00, and a large result. Option and the minus sign change the
+sign too, and C clears. A negative number after an operator stands in
+parentheses. Numbers have the decimal point and the thousands separator of the
+region.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 8e99ddc..5e42126 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -34,6 +34,7 @@ add_custom_command(OUTPUT ${CALCULATOR_EMBEDDED}
+ add_library(calculator-ui STATIC
+     src/ui/calculatorwindow.cpp
+     src/ui/colors.cpp
++    src/ui/displaytext.cpp
+     src/ui/expressionfield.cpp
+     src/ui/historyview.cpp
+     src/ui/keypad.cpp
+diff --git a/icons/divide.svg b/icons/divide.svg
+index ff31a4c..1086731 100644
+--- a/icons/divide.svg
++++ b/icons/divide.svg
+@@ -1 +1 @@
+-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none"><path d="M4 32H60" stroke="currentColor" stroke-width="5"/><circle cx="32" cy="9" r="4.8" fill="currentColor"/><circle cx="32" cy="55" r="4.8" fill="currentColor"/></svg>
++<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none"><path d="M4 32H60" stroke="currentColor" stroke-width="6.5"/><circle cx="32" cy="9" r="4.8" fill="currentColor"/><circle cx="32" cy="55" r="4.8" fill="currentColor"/></svg>
+diff --git a/icons/equals.svg b/icons/equals.svg
+index 4b65634..38946c4 100644
+--- a/icons/equals.svg
++++ b/icons/equals.svg
+@@ -1 +1 @@
+-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none"><path d="M4 19.2H60M4 44.8H60" stroke="currentColor" stroke-width="5"/></svg>
++<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none"><path d="M4 19.2H60M4 44.8H60" stroke="currentColor" stroke-width="6.5"/></svg>
+diff --git a/icons/minus.svg b/icons/minus.svg
+index 36a524e..872677f 100644
+--- a/icons/minus.svg
++++ b/icons/minus.svg
+@@ -1 +1 @@
+-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none"><path d="M4 32H60" stroke="currentColor" stroke-width="5"/></svg>
++<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none"><path d="M4 32H60" stroke="currentColor" stroke-width="6.5"/></svg>
+diff --git a/icons/multiply.svg b/icons/multiply.svg
+index ccac763..b3dfb3d 100644
+--- a/icons/multiply.svg
++++ b/icons/multiply.svg
+@@ -1 +1 @@
+-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none"><path d="M10 10L54 54M54 10L10 54" stroke="currentColor" stroke-width="5"/></svg>
++<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none"><path d="M10 10L54 54M54 10L10 54" stroke="currentColor" stroke-width="6.5"/></svg>
+diff --git a/icons/plus.svg b/icons/plus.svg
+index cb89e96..f285632 100644
+--- a/icons/plus.svg
++++ b/icons/plus.svg
+@@ -1 +1 @@
+-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none"><path d="M4 32H60M32 4V60" stroke="currentColor" stroke-width="5"/></svg>
++<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none"><path d="M4 32H60M32 4V60" stroke="currentColor" stroke-width="6.5"/></svg>
+diff --git a/icons/plusminus.svg b/icons/plusminus.svg
+new file mode 100644
+index 0000000..7924f29
+--- /dev/null
++++ b/icons/plusminus.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none"><g stroke="currentColor" stroke-width="4.5" stroke-linecap="round"><path d="M17 5V29M5 17H29"/><path d="M50 6L14 58"/><path d="M35 47H59"/></g></svg>
+diff --git a/src/calculator.cpp b/src/calculator.cpp
+index e542de6..be20d3d 100644
+--- a/src/calculator.cpp
++++ b/src/calculator.cpp
+@@ -42,6 +42,40 @@ static std::string_view lastNumber(const std::string& text)
+     return std::string_view(text).substr(start);
+ }
+ 
++// The bytes of the sign at the end, when it belongs to a number and not between
++// two; 0 for none. A result has the ASCII sign.
++static size_t signLength(std::string_view text)
++{
++    for (const std::string_view sign : {std::string_view("−"), std::string_view("-")}) {
++        if (!text.ends_with(sign))
++            continue;
++        const std::string before(text.substr(0, text.size() - sign.size()));
++        if (before.empty() || endsWithOperator(before))
++            return sign.size();
++    }
++    return 0;
++}
++
++void Calculator::negate()
++{
++    std::string number(lastNumber(m_expression));
++    std::string before = m_expression;
++    if (m_expression.ends_with('%')) {
++        before.pop_back();
++        number = std::string(lastNumber(before)) + '%';
++        before.resize(before.size() - (number.size() - 1));
++    } else {
++        before.resize(before.size() - number.size());
++    }
++    if (number.empty())
++        number = "0";
++    if (const size_t sign = signLength(before))
++        before.resize(before.size() - sign);
++    else
++        before += "−";
++    m_expression = before + number;
++}
++
+ void Calculator::press(std::string_view key)
+ {
+     if (key == Clear) {
+@@ -53,9 +87,15 @@ void Calculator::press(std::string_view key)
+     }
+     if (key == Backspace) {
+         m_expression = backspace(m_expression);
++        // No sign stays without its number.
++        m_expression.resize(m_expression.size() - signLength(m_expression));
+         m_showingResult = false;
+         return;
+     }
++    if (key == Negate) {
++        negate();
++        return;
++    }
+     if (key == "=") {
+         if (m_expression.empty() || endsWithOperator(m_expression))
+             return;
+@@ -111,12 +151,19 @@ void Calculator::press(std::string_view key)
+ std::optional<std::string> Calculator::calculate(const std::string& expression)
+ {
+     // The shown result rounds its value; the full value is in ans. A digit
+-    // or a point after it would make it part of another number.
++    // or a point after it would make it part of another number. Negate turns
++    // its sign around.
+     std::string source = expression;
+-    if (!m_shownResult.empty() && expression.size() > m_shownResult.size() && expression.starts_with(m_shownResult)) {
+-        const char next = expression[m_shownResult.size()];
+-        if (!(next >= '0' && next <= '9') && next != '.')
++    const auto goesOnFrom = [&](const std::string& shown) {
++        return expression.starts_with(shown)
++               && (expression.size() == shown.size() || (!isDigit(expression[shown.size()]) && expression[shown.size()] != '.'));
++    };
++    if (!m_shownResult.empty()) {
++        const std::string negated = m_shownResult[0] == '-' ? m_shownResult.substr(1) : "−" + m_shownResult;
++        if (expression != m_shownResult && goesOnFrom(m_shownResult))
+             source = "ans" + expression.substr(m_shownResult.size());
++        else if (goesOnFrom(negated))
++            source = "−ans" + expression.substr(negated.size());
+     }
+ 
+     m_lastResult = m_evaluator.evaluate(source);
+diff --git a/src/calculator.h b/src/calculator.h
+index f5c3236..b0200e4 100644
+--- a/src/calculator.h
++++ b/src/calculator.h
+@@ -21,6 +21,7 @@ public:
+     // The keys: the digits, "00", ".", the operators + − × ÷, "%", "=" and these.
+     static constexpr std::string_view Clear = "CLEAR";
+     static constexpr std::string_view Backspace = "BACKSPACE";
++    static constexpr std::string_view Negate = "NEGATE";
+ 
+     // What a key does to the expression, by what it ends with:
+     // - an operator on an empty expression follows a 0, replaces an operator
+@@ -30,6 +31,7 @@ public:
+     // - a point is 0. where a number starts, and nothing in a number with one;
+     // - % follows a number only, once;
+     // - = needs an expression that does not end with an operator;
++    // - Negate changes the sign of the number at the end, of a 0 where there is none;
+     // - Clear empties the expression, or the history when it is empty.
+     // Keys that do nothing there are ignored.
+     void press(std::string_view key);
+@@ -51,6 +53,8 @@ public:
+     static std::string backspace(const std::string& text);
+ 
+ private:
++    void negate();
++
+     std::string m_expression;
+     // The expression is the result of the last =.
+     bool m_showingResult = false;
+diff --git a/src/ui/calculatorwindow.cpp b/src/ui/calculatorwindow.cpp
+index a79ec22..2930801 100644
+--- a/src/ui/calculatorwindow.cpp
++++ b/src/ui/calculatorwindow.cpp
+@@ -4,6 +4,7 @@
+ #include "calculatorwindow.h"
+ 
+ #include "colors.h"
++#include "displaytext.h"
+ #include "expressionfield.h"
+ #include "historyview.h"
+ #include "keypad.h"
+@@ -26,6 +27,10 @@ using cutefish::i18n::tr;
+ // The keypad key a keyboard key stands for; empty for none.
+ static std::string keypadKey(const KeyEvent& event)
+ {
++    // Option and the minus sign, as on a Mac.
++    if ((event.modifiers & (ControlModifier | AltModifier | SuperModifier)) == AltModifier
++        && event.key == '-')
++        return Keypad::Negate;
+     if (event.modifiers & (ControlModifier | AltModifier | SuperModifier))
+         return {};
+     switch (event.key) {
+@@ -45,8 +50,13 @@ static std::string keypadKey(const KeyEvent& event)
+         return text;
+     if (text == "." || text == ",")
+         return ".";
++    if (text == "c" || text == "C")
++        return Keypad::Clear;
+     if (text == "*" || text == "x" || text == "X")
+         return "×";
++    // What the right Option key and the minus sign type in the layouts of a Mac.
++    if (text == "–")
++        return Keypad::Negate;
+     if (text == "/")
+         return "÷";
+     if (text == "-")
+@@ -169,11 +179,12 @@ void CalculatorWindow::press(const std::string& key)
+ void CalculatorWindow::copy()
+ {
+     if (!m_calculator.expression().empty())
+-        Clipboard::setText(m_calculator.expression());
++        Clipboard::setText(displayText(m_calculator.expression(), {NumberStyle::system().decimalPoint, {}}));
+ }
+ 
+ void CalculatorWindow::paste(const std::string& text)
+ {
++    const std::string decimalPoint = NumberStyle::system().decimalPoint;
+     for (size_t i = 0; i < text.size();) {
+         size_t length = 1;
+         const auto lead = static_cast<unsigned char>(text[i]);
+@@ -188,7 +199,7 @@ void CalculatorWindow::paste(const std::string& text)
+         std::string key;
+         if (character.size() == 1 && character[0] >= '0' && character[0] <= '9')
+             key = character;
+-        else if (character == ".")
++        else if (character == decimalPoint)
+             key = ".";
+         else if (character == "+")
+             key = "+";
+@@ -220,9 +231,14 @@ void CalculatorWindow::clearHistory()
+ void CalculatorWindow::update()
+ {
+     const std::string& expression = m_calculator.expression();
+-    m_root->expression->setText(expression);
+-    if (m_root->history->count() != m_calculator.history().size())
+-        m_root->history->setEntries(m_calculator.history());
++    const NumberStyle style = NumberStyle::system();
++    m_root->expression->setText(displayText(expression, style));
++    if (m_root->history->count() != m_calculator.history().size()) {
++        std::vector<std::string> entries;
++        for (const std::string& entry : m_calculator.history())
++            entries.push_back(displayText(entry, style));
++        m_root->history->setEntries(entries);
++    }
+     // C clears the expression; AC, on an empty one, the history.
+     m_root->keypad->button(Keypad::Clear)->setText(expression.empty() ? "AC" : "C");
+ }
+@@ -327,6 +343,7 @@ void CalculatorWindow::openAbout()
+ void CalculatorWindow::retranslate()
+ {
+     m_window.setTitle(tr("Calculator"));
++    m_root->keypad->button(".")->setText(NumberStyle::system().decimalPoint);
+     buildMainMenu();
+     const bool about = m_about && m_about->isShown();
+     m_about.reset();
+diff --git a/src/ui/calculatorwindow.h b/src/ui/calculatorwindow.h
+index 24ebc93..545ae18 100644
+--- a/src/ui/calculatorwindow.h
++++ b/src/ui/calculatorwindow.h
+@@ -29,7 +29,7 @@ class CalculatorWindow
+ public:
+     static constexpr double HeaderHeight = 40;
+     static constexpr double Width = 280;
+-    static constexpr double ExpressionHeight = 40;
++    static constexpr double ExpressionHeight = 52;
+ 
+     // Fixed: the history's visible rows, the expression and the keypad at the width.
+     static cutefish::ui::SizeF size();
+@@ -42,10 +42,10 @@ public:
+ 
+     // What a keypad key does to the expression; Keypad::Backspace for the glyph key.
+     void press(const std::string& key);
+-    // The expression as shown, to the clipboard.
++    // The expression, with the region's decimal point, to the clipboard.
+     void copy();
+-    // Text as if typed: the characters the keypad has, by the same rules; the
+-    // rest, commas among them, as thousands separators usually are, skipped.
++    // Text as if typed: the characters the keypad has, by the same rules, with
++    // the region's decimal point; the rest, thousands separators among them, skipped.
+     void paste(const std::string& text);
+     void pasteClipboard();
+     void clearHistory();
+diff --git a/src/ui/colors.cpp b/src/ui/colors.cpp
+index 0f83b38..9970e68 100644
+--- a/src/ui/colors.cpp
++++ b/src/ui/colors.cpp
+@@ -12,26 +12,25 @@ void addCalculatorColors(ColorMixer& mixer, const Theme& theme)
+     const bool dark = theme.darkMode;
+     mixer[CalculatorColor::WindowBackground] = (dark ? Color::rgb(0x000000) : Color::rgb(0xE8E8E8)).withAlpha(0.95);
+ 
+-    const Color key = dark ? Color::rgb(0x5A5A5A) : Color::rgb(0xF7F7F7);
++    const Color key = dark ? Color::rgb(0x333336) : Color::rgb(0xFAFAFA);
+     mixer[CalculatorColor::Key] = key;
+-    mixer[CalculatorColor::KeyRim] = dark ? Color::rgb(0x7A7A7A) : Color::rgb(0xFCFCFC);
++    mixer[CalculatorColor::KeyRim] = dark ? Color::rgb(0x4A4A4D) : Color::rgb(0xFFFFFF);
+     mixer[CalculatorColor::KeyHovered] = dark ? key.lighter(1.12) : key.darker(1.03);
+-    mixer[CalculatorColor::KeyPressed] = dark ? key.lighter(1.3) : key.darker(1.08);
++    mixer[CalculatorColor::KeyPressed] = dark ? key.lighter(1.4) : key.darker(1.1);
++    mixer[CalculatorColor::KeyText] = ColorId::Text;
+ 
+-    const Color operatorKey = dark ? Color::rgb(0x272727) : Color::rgb(0xEBEBEB);
+-    mixer[CalculatorColor::OperatorKey] = operatorKey;
+-    mixer[CalculatorColor::OperatorKeyRim] = dark ? Color::rgb(0x3A3A3A) : Color::rgb(0xF5F5F5);
+-    mixer[CalculatorColor::OperatorKeyHovered] = dark ? Color::rgb(0x323232) : operatorKey.darker(1.03);
+-    mixer[CalculatorColor::OperatorKeyPressed] = dark ? Color::rgb(0x404040) : operatorKey.darker(1.08);
+-
+-    mixer[CalculatorColor::AccentKey] = ColorId::Highlight;
+-    mixer[CalculatorColor::AccentKeyRim] = lighter(ColorId::Highlight, 1.2);
+-    mixer[CalculatorColor::AccentKeyHovered] = dark ? lighter(ColorId::Highlight, 1.06) : darker(ColorId::Highlight, 1.05);
+-    mixer[CalculatorColor::AccentKeyPressed] = dark ? lighter(ColorId::Highlight, 1.14) : darker(ColorId::Highlight, 1.14);
++    const Color functionKey = dark ? Color::rgb(0x5C5C60) : Color::rgb(0xD2D2D7);
++    mixer[CalculatorColor::FunctionKey] = functionKey;
++    mixer[CalculatorColor::FunctionKeyRim] = dark ? Color::rgb(0x77777B) : Color::rgb(0xE2E2E6);
++    mixer[CalculatorColor::FunctionKeyHovered] = dark ? functionKey.lighter(1.08) : functionKey.darker(1.03);
++    mixer[CalculatorColor::FunctionKeyPressed] = dark ? functionKey.lighter(1.25) : functionKey.darker(1.1);
+ 
+-    mixer[CalculatorColor::InactiveAccentKey] = dark ? Color::rgb(0x6E6E6E) : Color::rgb(0xB8B8B8);
+-    mixer[CalculatorColor::InactiveAccentKeyRim] = dark ? Color::rgb(0x8A8A8A) : Color::rgb(0xCDCDCD);
++    const Color operatorKey = dark ? Color::rgb(0xFF9F0A) : Color::rgb(0xFF9500);
++    mixer[CalculatorColor::OperatorKey] = operatorKey;
++    mixer[CalculatorColor::OperatorKeyRim] = dark ? Color::rgb(0xFFB84D) : Color::rgb(0xFFB547);
++    mixer[CalculatorColor::OperatorKeyHovered] = operatorKey.darker(1.05);
++    mixer[CalculatorColor::OperatorKeyPressed] = operatorKey.darker(1.2);
++    mixer[CalculatorColor::OperatorKeyText] = Color::rgb(0xFFFFFF);
+ 
+-    mixer[CalculatorColor::KeyShadow] = dark ? Color::rgb(0x000000).withAlpha(0) : Color::rgb(0x000000).withAlpha(0.07);
+-    mixer[CalculatorColor::AccentKeyShadow] = withAlpha(ColorId::Highlight, dark ? 0.3 : 0.35);
++    mixer[CalculatorColor::KeyShadow] = Color::rgb(0x000000).withAlpha(dark ? 0 : 0.07);
+ }
+diff --git a/src/ui/colors.h b/src/ui/colors.h
+index 469aaa9..18049e0 100644
+--- a/src/ui/colors.h
++++ b/src/ui/colors.h
+@@ -18,22 +18,19 @@ enum class CalculatorColor : uint16_t {
+     KeyRim,
+     KeyHovered,
+     KeyPressed,
+-    // AC, %, backspace and the operators.
++    KeyText,
++    // Backspace, AC and %.
++    FunctionKey,
++    FunctionKeyRim,
++    FunctionKeyHovered,
++    FunctionKeyPressed,
++    // ÷ × − + and =: orange whatever the accent colour is, also in an inactive window.
+     OperatorKey,
+     OperatorKeyRim,
+     OperatorKeyHovered,
+     OperatorKeyPressed,
+-    // The = key.
+-    AccentKey,
+-    AccentKeyRim,
+-    AccentKeyHovered,
+-    AccentKeyPressed,
+-    // The = key while the window is inactive.
+-    InactiveAccentKey,
+-    InactiveAccentKeyRim,
++    OperatorKeyText,
+     KeyShadow,
+-    // The glow under the = key.
+-    AccentKeyShadow,
+ };
+ 
+ void addCalculatorColors(cutefish::ui::ColorMixer& mixer, const cutefish::ui::Theme& theme);
+diff --git a/src/ui/displaytext.cpp b/src/ui/displaytext.cpp
+new file mode 100644
+index 0000000..c7d9bc4
+--- /dev/null
++++ b/src/ui/displaytext.cpp
+@@ -0,0 +1,81 @@
++// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "displaytext.h"
++
++#include "base/locale.h"
++
++static constexpr std::string_view kMinus = "−";
++
++static bool isDigit(char c)
++{
++    return c >= '0' && c <= '9';
++}
++
++static bool endsWithOperator(std::string_view text)
++{
++    for (const std::string_view op : {std::string_view("+"), kMinus, std::string_view("×"), std::string_view("÷")}) {
++        if (text.ends_with(op))
++            return true;
++    }
++    return false;
++}
++
++NumberStyle NumberStyle::system()
++{
++    const cutefish::base::Locale& locale = cutefish::base::Locale::system();
++    NumberStyle style{locale.decimalPoint(), {}};
++    // The C locale writes numbers without separators.
++    if (!locale.territory().empty())
++        style.groupSeparator = locale.groupSeparator();
++    return style;
++}
++
++std::string displayText(std::string_view expression, const NumberStyle& style)
++{
++    std::string shown;
++    bool parenthesis = false;
++    size_t i = 0;
++    while (i < expression.size()) {
++        const std::string_view rest = expression.substr(i);
++        const size_t sign = rest.starts_with(kMinus) ? kMinus.size() : rest.starts_with('-') ? 1 : 0;
++        if (sign) {
++            if (endsWithOperator(expression.substr(0, i))) {
++                shown += '(';
++                parenthesis = true;
++            }
++            shown += kMinus;
++            i += sign;
++            continue;
++        }
++        if (!isDigit(rest[0]) && rest[0] != '.') {
++            shown += rest[0];
++            ++i;
++            continue;
++        }
++        size_t end = 0;
++        while (end < rest.size() && isDigit(rest[end]))
++            ++end;
++        for (size_t digit = 0; digit < end; ++digit) {
++            if (digit > 0 && (end - digit) % 3 == 0)
++                shown += style.groupSeparator;
++            shown += rest[digit];
++        }
++        if (end < rest.size() && rest[end] == '.') {
++            shown += style.decimalPoint;
++            ++end;
++            while (end < rest.size() && isDigit(rest[end]))
++                shown += rest[end++];
++        }
++        if (end < rest.size() && rest[end] == '%' && parenthesis) {
++            shown += '%';
++            ++end;
++        }
++        if (parenthesis) {
++            shown += ')';
++            parenthesis = false;
++        }
++        i += end;
++    }
++    return shown;
++}
+diff --git a/src/ui/displaytext.h b/src/ui/displaytext.h
+new file mode 100644
+index 0000000..5743073
+--- /dev/null
++++ b/src/ui/displaytext.h
+@@ -0,0 +1,22 @@
++// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <string>
++#include <string_view>
++
++// How numbers are written: as the region does.
++struct NumberStyle
++{
++    std::string decimalPoint = ".";
++    // Empty for none.
++    std::string groupSeparator;
++
++    static NumberStyle system();
++};
++
++// The calculator's expression, or a history entry, as it is shown: its numbers in
++// the region's style, and a negative number after an operator in parentheses, as
++// in "3×(−5)".
++std::string displayText(std::string_view expression, const NumberStyle& style);
+diff --git a/src/ui/expressionfield.h b/src/ui/expressionfield.h
+index 1493af4..a0a7455 100644
+--- a/src/ui/expressionfield.h
++++ b/src/ui/expressionfield.h
+@@ -17,7 +17,7 @@ class Label;
+ class ExpressionField : public cutefish::ui::View
+ {
+ public:
+-    static constexpr double FontSize = 20;
++    static constexpr double FontSize = 34;
+ 
+     ExpressionField();
+ 
+diff --git a/src/ui/keypad.cpp b/src/ui/keypad.cpp
+index 8576c30..2211db4 100644
+--- a/src/ui/keypad.cpp
++++ b/src/ui/keypad.cpp
+@@ -9,7 +9,6 @@
+ #include "ui/label.h"
+ #include "ui/painter.h"
+ #include "ui/path.h"
+-#include "ui/window.h"
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -37,9 +36,9 @@ struct KeyInfo
+ } // namespace
+ 
+ static const KeyInfo kKeys[] = {
+-    {Keypad::Clear, "AC", nullptr, KeypadButton::Kind::Operator},
+-    {"%", "%", nullptr, KeypadButton::Kind::Operator},
+-    {Keypad::Backspace, nullptr, "backspace", KeypadButton::Kind::Operator},
++    {Keypad::Backspace, nullptr, "backspace", KeypadButton::Kind::Function},
++    {Keypad::Clear, "AC", nullptr, KeypadButton::Kind::Function},
++    {"%", "%", nullptr, KeypadButton::Kind::Function},
+     {"÷", nullptr, "divide", KeypadButton::Kind::Operator},
+     {"7", "7", nullptr, KeypadButton::Kind::Digit},
+     {"8", "8", nullptr, KeypadButton::Kind::Digit},
+@@ -53,19 +52,12 @@ static const KeyInfo kKeys[] = {
+     {"2", "2", nullptr, KeypadButton::Kind::Digit},
+     {"3", "3", nullptr, KeypadButton::Kind::Digit},
+     {"+", nullptr, "plus", KeypadButton::Kind::Operator},
+-    {"00", "00", nullptr, KeypadButton::Kind::Digit},
++    {Keypad::Negate, nullptr, "plusminus", KeypadButton::Kind::Digit},
+     {"0", "0", nullptr, KeypadButton::Kind::Digit},
+     {".", ".", nullptr, KeypadButton::Kind::Digit},
+-    {"=", nullptr, "equals", KeypadButton::Kind::Accent},
++    {"=", nullptr, "equals", KeypadButton::Kind::Operator},
+ };
+ 
+-// The accent shows only while the window is active, as the window controls'.
+-static bool isWindowActive(const View* view)
+-{
+-    const Window* window = view->window();
+-    return !window || window->isActive();
+-}
+-
+ static double diameterForWidth(double width)
+ {
+     return width / (kColumns + (kColumns - 1) * kKeySpacing + 2 * kKeypadMargin);
+@@ -81,15 +73,15 @@ KeypadButton::KeypadButton(const std::string& text, Kind kind, const std::string
+ {
+     if (!glyph.empty()) {
+         m_icon = addChild<Icon>(glyph);
+-        if (glyph == "backspace")
++        if (glyph == "backspace" || glyph == "plusminus")
+             m_glyphScale = 0.38;
+-        m_icon->setColor(kind == Kind::Accent ? ColorId::HighlightedText : ColorId::Text);
++        m_icon->setColor(kind == Kind::Operator ? CalculatorColor::OperatorKeyText : CalculatorColor::KeyText);
+         return;
+     }
+     m_label = addChild<Label>(text);
+     m_label->setTextAlignment(Label::TextAlignment::Center);
+     m_label->setVerticallyCentered(true);
+-    m_label->setColor(kind == Kind::Accent ? ColorId::HighlightedText : ColorId::Text);
++    m_label->setColor(kind == Kind::Operator ? CalculatorColor::OperatorKeyText : CalculatorColor::KeyText);
+ }
+ 
+ void KeypadButton::layout()
+@@ -115,23 +107,18 @@ void KeypadButton::paint(Painter& painter)
+         base = isPressed() ? CalculatorColor::KeyPressed : m_hovered ? CalculatorColor::KeyHovered : CalculatorColor::Key;
+         rim = CalculatorColor::KeyRim;
+         break;
++    case Kind::Function:
++        base = isPressed() ? CalculatorColor::FunctionKeyPressed
++               : m_hovered ? CalculatorColor::FunctionKeyHovered
++                           : CalculatorColor::FunctionKey;
++        rim = CalculatorColor::FunctionKeyRim;
++        break;
+     case Kind::Operator:
+         base = isPressed() ? CalculatorColor::OperatorKeyPressed
+                : m_hovered ? CalculatorColor::OperatorKeyHovered
+                            : CalculatorColor::OperatorKey;
+         rim = CalculatorColor::OperatorKeyRim;
+         break;
+-    case Kind::Accent:
+-        if (!isWindowActive(this)) {
+-            base = CalculatorColor::InactiveAccentKey;
+-            rim = CalculatorColor::InactiveAccentKeyRim;
+-            break;
+-        }
+-        base = isPressed() ? CalculatorColor::AccentKeyPressed
+-               : m_hovered ? CalculatorColor::AccentKeyHovered
+-                           : CalculatorColor::AccentKey;
+-        rim = CalculatorColor::AccentKeyRim;
+-        break;
+     }
+ 
+     // A square of whole device pixels, so the plate comes out round.
+@@ -250,11 +237,6 @@ void Keypad::paint(Painter& painter)
+     for (const KeypadButton* button : m_buttons) {
+         const RectF rect = button->geometry();
+         const double diameter = rect.width;
+-        if (button->kind() == KeypadButton::Kind::Accent && isWindowActive(this))
+-            painter.drawShadow(rect, diameter / 2, diameter * 0.09, color(CalculatorColor::AccentKeyShadow),
+-                               {0, diameter * 0.07});
+-        else
+-            painter.drawShadow(rect, diameter / 2, diameter * 0.1, color(CalculatorColor::KeyShadow),
+-                               {0, diameter * 0.04});
++        painter.drawShadow(rect, diameter / 2, diameter * 0.1, color(CalculatorColor::KeyShadow), {0, diameter * 0.04});
+     }
+ }
+diff --git a/src/ui/keypad.h b/src/ui/keypad.h
+index 47c0c78..101c756 100644
+--- a/src/ui/keypad.h
++++ b/src/ui/keypad.h
+@@ -22,10 +22,10 @@ class KeypadButton : public cutefish::ui::View
+ public:
+     enum class Kind {
+         Digit,
+-        // AC, %, backspace and the operators, on a plate a shade darker.
++        // Backspace, AC and %, on a grey plate.
++        Function,
++        // ÷ × − + and =, on an orange one.
+         Operator,
+-        // The = key.
+-        Accent,
+     };
+ 
+     KeypadButton(const std::string& text, Kind kind, const std::string& glyph = {});
+@@ -68,6 +68,7 @@ public:
+     // C/AC and Backspace for the backspace key, as the calculator takes them.
+     static constexpr const char* Clear = Calculator::Clear.data();
+     static constexpr const char* Backspace = Calculator::Backspace.data();
++    static constexpr const char* Negate = Calculator::Negate.data();
+ 
+     Keypad();
+ 
+diff --git a/tests/layout/layout_test.cpp b/tests/layout/layout_test.cpp
+index b06be7a..5b8e6e2 100644
+--- a/tests/layout/layout_test.cpp
++++ b/tests/layout/layout_test.cpp
+@@ -162,7 +162,7 @@ TEST(LayoutTest, ExpressionStaysOnTheRightEdge)
+             fixture.click(key);
+             EXPECT_DOUBLE_EQ(windowRect(label).right(), end) << scale << " " << fixture.text();
+             const Rect ink = TestInput::inkRect(*label, scale);
+-            EXPECT_NEAR((ink.x + ink.width) / scale, label->geometry().width, 2) << scale << " " << fixture.text();
++            EXPECT_NEAR((ink.x + ink.width) / scale, label->geometry().width, 3.5) << scale << " " << fixture.text();
+         }
+ 
+         // A long expression slides out at the left margin, its end in sight.
+@@ -181,7 +181,11 @@ TEST(LayoutTest, ExpressionStaysOnTheRightEdge)
+         };
+         for (double x = row.x + 1; x < row.x + margin - 1; x += 1 / scale)
+             EXPECT_FALSE(inked(x)) << scale << " " << x;
+-        EXPECT_TRUE(inked(row.x + margin + 2)) << scale;
++        // Within the first digit: between two there may be a gap.
++        bool text = false;
++        for (double x = row.x + margin + 1; x < row.x + margin + 20; x += 1 / scale)
++            text = text || inked(x);
++        EXPECT_TRUE(text) << scale;
+     }
+ }
+ 
+@@ -295,7 +299,7 @@ TEST(LayoutTest, HistoryShowsTwoWholeRows)
+     EXPECT_GE(windowRect(rows->children()[3].get()).y - area.y, spacing - 1);
+ }
+ 
+-TEST(LayoutTest, EqualsKeyGreysWhenInactive)
++TEST(LayoutTest, KeysKeepTheirColoursWhenInactive)
+ {
+     Fixture fixture(1.5);
+     Window& window = fixture.window.window();
+@@ -312,20 +316,20 @@ TEST(LayoutTest, EqualsKeyGreysWhenInactive)
+     fixture.layout();
+     EXPECT_EQ(plate("7"), color(CalculatorColor::Key));
+     EXPECT_EQ(plate("×"), color(CalculatorColor::OperatorKey));
+-    EXPECT_EQ(plate("="), color(CalculatorColor::AccentKey));
++    EXPECT_EQ(plate("="), color(CalculatorColor::OperatorKey));
+     const Color active = background();
+ 
+     TestInput::configure(window, width, height, {.activated = false});
+     fixture.layout();
+     EXPECT_EQ(plate("7"), color(CalculatorColor::Key));
+     EXPECT_EQ(plate("×"), color(CalculatorColor::OperatorKey));
+-    EXPECT_EQ(plate("="), color(CalculatorColor::InactiveAccentKey));
++    EXPECT_EQ(plate("="), color(CalculatorColor::OperatorKey));
+     EXPECT_EQ(background(), active);
+ 
+     TestInput::configure(window, width, height, {.activated = true});
+     fixture.layout();
+     EXPECT_EQ(plate("7"), color(CalculatorColor::Key));
+-    EXPECT_EQ(plate("="), color(CalculatorColor::AccentKey));
++    EXPECT_EQ(plate("="), color(CalculatorColor::OperatorKey));
+ }
+ 
+ TEST(LayoutTest, LayoutIsStable)
+@@ -348,9 +352,11 @@ TEST(LayoutTest, Themes)
+         EXPECT_EQ(background, (dark ? Color{0, 0, 0, 242} : Color{232, 232, 232, 242}));
+         EXPECT_NE(color(CalculatorColor::KeyHovered), color(CalculatorColor::Key));
+         EXPECT_NE(color(CalculatorColor::KeyPressed), color(CalculatorColor::KeyHovered));
++        // The operators are orange, whatever the accent colour is.
++        EXPECT_EQ(color(CalculatorColor::OperatorKey), dark ? Color::rgb(0xFF9F0A) : Color::rgb(0xFF9500));
+         EXPECT_NE(color(CalculatorColor::OperatorKeyHovered), color(CalculatorColor::OperatorKey));
+         EXPECT_NE(color(CalculatorColor::OperatorKeyPressed), color(CalculatorColor::OperatorKeyHovered));
+-        EXPECT_NE(color(CalculatorColor::AccentKeyPressed), color(CalculatorColor::AccentKeyHovered));
++        EXPECT_NE(color(CalculatorColor::FunctionKeyPressed), color(CalculatorColor::FunctionKeyHovered));
+     }
+     Theme::setCurrent(Theme::light());
+ }
+diff --git a/tests/logic/calculator_test.cpp b/tests/logic/calculator_test.cpp
+index d837fe3..77fca03 100644
+--- a/tests/logic/calculator_test.cpp
++++ b/tests/logic/calculator_test.cpp
+@@ -145,3 +145,29 @@ TEST(CalculatorTest, ClearKey)
+     calculator.press(Calculator::Clear);
+     EXPECT_TRUE(calculator.history().empty());
+ }
++
++TEST(CalculatorTest, NegateKey)
++{
++    constexpr std::string_view negate = Calculator::Negate;
++    EXPECT_EQ(typed({"5", negate}), "−5");
++    EXPECT_EQ(typed({"5", negate, negate}), "5");
++    EXPECT_EQ(typed({"5", negate, "2"}), "−52");
++    EXPECT_EQ(typed({negate}), "−0");
++    EXPECT_EQ(typed({negate, "7"}), "−7");
++    EXPECT_EQ(typed({"3", "×", "5", negate}), "3×−5");
++    EXPECT_EQ(typed({"3", "×", negate, "5"}), "3×−5");
++    EXPECT_EQ(typed({"3", "−", "5", negate}), "3−−5");
++    EXPECT_EQ(typed({"3", "−", "5", negate, negate}), "3−5");
++    EXPECT_EQ(typed({"5", "%", negate}), "−5%");
++    EXPECT_EQ(typed({"5", "%", negate, negate}), "5%");
++    // Its sign goes with the last digit.
++    EXPECT_EQ(typed({"3", "×", "5", negate, Calculator::Backspace}), "3×");
++    EXPECT_EQ(typed({"5", negate, Calculator::Backspace}), "");
++    EXPECT_EQ(typed({"3", "−", "5", Calculator::Backspace}), "3−");
++    EXPECT_EQ(typed({"3", "−", "5", negate, "="}), "8");
++    EXPECT_EQ(typed({"2", "−", "5", "=", negate}), "3");
++    // A negated result goes on from its full value.
++    EXPECT_EQ(typed({"1", "÷", "3", "=", negate, "×", "3", "="}), "-1");
++    EXPECT_EQ(typed({"1", "÷", "3", "=", negate, "=", "×", "3", "="}), "-1");
++    EXPECT_EQ(typed({"0", "−", "1", "÷", "3", "=", negate, "×", "3", "="}), "1");
++}
+diff --git a/tests/scenarios/keyboard_test.cpp b/tests/scenarios/keyboard_test.cpp
+index 85f3741..c89d7a0 100644
+--- a/tests/scenarios/keyboard_test.cpp
++++ b/tests/scenarios/keyboard_test.cpp
+@@ -113,3 +113,22 @@ TEST(KeyboardTest, Typing)
+     EXPECT_EQ(driver.text("expression"), "10");
+     EXPECT_EQ(driver.findAll("history:entry").size(), 2u);
+ }
++
++TEST(KeyboardTest, KeysOfAMac)
++{
++    Scenario scenario;
++    TestDriver& driver = scenario.driver;
++    driver.setKeyboardFocus(true);
++    driver.typeText("8");
++    KeyEvent negate = keyEvent('-', 12, "-");
++    negate.modifiers = AltModifier;
++    driver.pressKey(negate);
++    driver.releaseKey(negate);
++    EXPECT_EQ(driver.text("expression"), "−8");
++    // The right Option key types a dash in the layouts of a Mac.
++    driver.pressKey(keyEvent(0xaaa, 53, "–"));
++    driver.releaseKey(keyEvent(0xaaa, 53));
++    EXPECT_EQ(driver.text("expression"), "8");
++    driver.typeText("c");
++    EXPECT_EQ(driver.text("expression"), "");
++}
+diff --git a/tests/scenarios/keypad_test.cpp b/tests/scenarios/keypad_test.cpp
+index fbd21ce..02ea0bd 100644
+--- a/tests/scenarios/keypad_test.cpp
++++ b/tests/scenarios/keypad_test.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
++#include "displaytext.h"
+ #include "scenario.h"
+ 
+ #include "ui/label.h"
+@@ -66,14 +67,20 @@ TEST(KeypadTest, KeypadCalculates)
+     EXPECT_EQ(historyCount(driver), 0u);
+ }
+ 
+-TEST(KeypadTest, DoubleZeroKey)
++TEST(KeypadTest, NegateKey)
+ {
+     Scenario scenario;
+     TestDriver& driver = scenario.driver;
+-    for (const char* key : {"key:3", "key:00", "key:−", "key:1", "key:="})
++    for (const char* key : {"key:3", "key:×", "key:5", "key:NEGATE"})
+         driver.click(key);
+-    EXPECT_EQ(lastHistoryEntry(driver), "300−1 = 299");
+-    EXPECT_EQ(driver.text("expression"), "299");
++    EXPECT_EQ(driver.text("expression"), "3×(−5)");
++    driver.click("key:=");
++    EXPECT_EQ(lastHistoryEntry(driver), "3×(−5) = −15");
++    EXPECT_EQ(driver.text("expression"), "−15");
++    driver.click("key:NEGATE");
++    EXPECT_EQ(driver.text("expression"), "15");
++    // The keys of a Mac: no 00.
++    EXPECT_TRUE(driver.findAll("key:00").empty());
+ }
+ 
+ TEST(KeypadTest, KeypadWorksInEitherTheme)
+@@ -86,3 +93,24 @@ TEST(KeypadTest, KeypadWorksInEitherTheme)
+     }
+     Theme::setCurrent(Theme::light());
+ }
++
++TEST(DisplayTextTest, NumbersAsTheRegionWritesThem)
++{
++    const NumberStyle german{",", "."};
++    EXPECT_EQ(displayText("1234567.25", german), "1.234.567,25");
++    EXPECT_EQ(displayText("123", german), "123");
++    EXPECT_EQ(displayText("0.1234567", german), "0,1234567");
++    EXPECT_EQ(displayText("5.", german), "5,");
++    EXPECT_EQ(displayText("1000×2.5 = 2500", german), "1.000×2,5 = 2.500");
++    EXPECT_EQ(displayText("1234.5", {}), "1234.5");
++}
++
++TEST(DisplayTextTest, NegativeNumbers)
++{
++    EXPECT_EQ(displayText("-5", {}), "−5");
++    EXPECT_EQ(displayText("−5+3", {}), "−5+3");
++    EXPECT_EQ(displayText("3−−5", {}), "3−(−5)");
++    EXPECT_EQ(displayText("3×−5%+1", {}), "3×(−5%)+1");
++    EXPECT_EQ(displayText("3−5", {}), "3−5");
++    EXPECT_EQ(displayText("3−5 = -2", {}), "3−5 = −2");
++}
+diff --git a/tests/scenarios/menu_test.cpp b/tests/scenarios/menu_test.cpp
+index b539d6a..f367164 100644
+--- a/tests/scenarios/menu_test.cpp
++++ b/tests/scenarios/menu_test.cpp
+@@ -77,5 +77,5 @@ TEST(MenuTest, CopyPasteAndClearHistory)
+     EXPECT_EQ(driver.findAll("history:entry").size(), 1u);
+     driver.chooseMenuItem("Edit", "Clear History");
+     EXPECT_EQ(driver.findAll("history:entry").size(), 0u);
+-    EXPECT_EQ(driver.text("expression"), "-2.5");
++    EXPECT_EQ(driver.text("expression"), "−2.5");
+ }

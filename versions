@@ -18,3 +18,7 @@ disk-utility https://github.com/cutefishos/disk-utility 130a2a8ef0c216615308adfc
 cutefish-installer https://github.com/cutefishos/cutefish-installer 1d27859ecd87d3a4296145e7ff66a036a49f8d22
 system-monitor https://github.com/cutefishos/system-monitor 30991b89ad2345632716cc5d8ff7b3cb9a1e3ad1
 preview https://github.com/cutefishos/preview 80fbd6871b882c386d174c3f24b6f2b5a5e70b5b
+# The apps
+calculator https://github.com/cutefishos/calculator 6d8bec4374de6ef94e70b2c11f0b54cc8e8560e4
+clock https://github.com/cutefishos/clock 1c19161b022875a6d1029b365e934e8fd3245286
+video-player https://github.com/cutefishos/video-player 90a5ba39994648c0d2f1c9c855c069bc3dedd512
