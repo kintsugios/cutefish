@@ -55,7 +55,7 @@ Our patches make it fit KintsugiOS:
   written, not even the journal; Btrfs and XFS need our udev rule for it, which is in
   the package. What it can't look into safely, it says.
 - First Aid only checks Btrfs and never runs `btrfs check --repair`.
-- It has its own icon, as the one of the MacTahoe theme shows Apple's logo.
+- It has its own icon, as the one of the icon theme shows Apple's logo.
 
 It calls UDisks2, which asks for the password.
 
@@ -462,8 +462,8 @@ patches numbered from `0101` do what settings can't:
 - **Compositor:** KintsugiOS's logo and the software manager in the menu at the
   left of the menu bar, a lower menu bar, a tighter dock and rounder windows. It
   needs `0001-menu-bar-on-every-screen.patch`.
-- **Services** (`cutefish-core`): GTK programs use the MacTahoe theme when it is
-  installed.
+- **Services** (`cutefish-core`): GTK programs use the theme that the look names in
+  `/usr/share/cutefish/gtk-theme.conf`, when it is installed.
 - **Toolkit:** the colours of the window controls, menus, corners and sidebars. A
   change here compiles Skia and everything after it again, so it is one patch.
 
