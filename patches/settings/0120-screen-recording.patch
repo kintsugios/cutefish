@@ -1,0 +1,340 @@
+Privacy lists the apps that may record the screen without asking
+
+As under Screen & System Audio Recording on a Mac, beside the apps that may control
+the computer. Remove takes the permission back. The list is the portal's, from
+patches/xdg-desktop-portal-cutefish/0004.
+
+KintsugiOS only: there is no request or pull request for it at Cutefish.
+
+diff --git a/po/cutefish-settings.pot b/po/cutefish-settings.pot
+index ce32b41..55875c6 100644
+--- a/po/cutefish-settings.pot
++++ b/po/cutefish-settings.pot
+@@ -2198,6 +2198,18 @@ msgstr ""
+ msgid "Privacy"
+ msgstr ""
+ 
++#: src/pages/privacy/screenrecording.cpp
++msgid "Screen recording"
++msgstr ""
++
++#: src/pages/privacy/screenrecording.cpp
++msgid "No apps are allowed to record the screen without asking."
++msgstr ""
++
++#: src/pages/privacy/screenrecording.cpp
++msgid "An app you always allow can record the display you chose without asking first. Removing it does not end a recording that is already running."
++msgstr ""
++
+ #: src/pages/privacy/privacypage.cpp
+ msgid "Computer control"
+ msgstr ""
+diff --git a/po/de.po b/po/de.po
+index f6c4c06..21155f6 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -2197,6 +2197,18 @@ msgstr "Diese Einstellungen gelten für alle Benutzer dieses Computers."
+ msgid "Privacy"
+ msgstr "Datenschutz"
+ 
++#: src/pages/privacy/screenrecording.cpp
++msgid "Screen recording"
++msgstr "Bildschirmaufnahme"
++
++#: src/pages/privacy/screenrecording.cpp
++msgid "No apps are allowed to record the screen without asking."
++msgstr "Keine App darf den Bildschirm ohne Nachfrage aufnehmen."
++
++#: src/pages/privacy/screenrecording.cpp
++msgid "An app you always allow can record the display you chose without asking first. Removing it does not end a recording that is already running."
++msgstr "Eine App, die Sie immer erlauben, kann den gewählten Bildschirm ohne Nachfrage aufnehmen. Wenn Sie sie entfernen, läuft eine bereits begonnene Aufnahme weiter."
++
+ #: src/pages/privacy/privacypage.cpp
+ msgid "Computer control"
+ msgstr "Computersteuerung"
+diff --git a/src/pages/privacy/privacypage.cpp b/src/pages/privacy/privacypage.cpp
+index 731cae8..575a976 100644
+--- a/src/pages/privacy/privacypage.cpp
++++ b/src/pages/privacy/privacypage.cpp
+@@ -13,6 +13,7 @@
+ #include "base/signal.h"
+ #include "pages/privacy/deviceaccess.h"
+ #include "pages/privacy/diskencryption.h"
++#include "pages/privacy/screenrecording.h"
+ #include "ui/button.h"
+ #include "ui/cell_layout.h"
+ #include "ui/icon.h"
+@@ -162,6 +163,8 @@ public:
+         content()->addChild<DeviceAccess>(dbus::Connection::system());
+         content()->addChild<DiskEncryption>(window);
+ 
++        content()->addChild<ScreenRecording>(dbus::Connection::session());
++
+         Section* section = content()->addChild<Section>(tr("Computer control"));
+         m_unavailable = section->addChild<NoteCard>(
+                 tr("Computer control is managed by the Cutefish compositor, which is not running."));
+diff --git a/src/pages/privacy/screenrecording.cpp b/src/pages/privacy/screenrecording.cpp
+new file mode 100644
+index 0000000..c258645
+--- /dev/null
++++ b/src/pages/privacy/screenrecording.cpp
+@@ -0,0 +1,108 @@
++// SPDX-FileCopyrightText: 2027 KintsugiOS contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "pages/privacy/screenrecording.h"
++
++#include <cstdio>
++#include <functional>
++#include <map>
++
++#include "base/application_registry.h"
++#include "base/desktop_entry.h"
++#include "base/i18n.h"
++#include "ui/button.h"
++#include "ui/icon.h"
++#include "ui/label.h"
++#include "widgets/card.h"
++#include "widgets/listrow.h"
++
++using namespace cutefish::base;
++using namespace cutefish::ui;
++using cutefish::i18n::tr;
++
++namespace settings {
++
++namespace {
++
++constexpr const char* kStore = "org.freedesktop.impl.portal.PermissionStore";
++constexpr const char* kStorePath = "/org/freedesktop/impl/portal/PermissionStore";
++// As in the portal's screencastportal.cpp.
++constexpr const char* kTable = "cutefish";
++constexpr const char* kId = "screen-recording";
++
++using Permissions = std::map<std::string, std::vector<std::string>>;
++
++class RecordingAppRow : public ListRow
++{
++public:
++    RecordingAppRow(const std::string& appId, std::function<void()> remove)
++    {
++        setInteractive(false);
++        const auto entry = ApplicationRegistry::instance().byId(appId);
++        setText(entry && !entry->name.empty() ? entry->name : appId);
++        setLeading<ThemeIcon>(entry && !entry->icon.empty() ? entry->icon : std::string("video-display"), 24);
++        Button* button = addContent<Button>(tr("Remove"));
++        button->setName("recording:remove:" + appId);
++        button->onClicked = std::move(remove);
++    }
++};
++
++} // namespace
++
++ScreenRecording::ScreenRecording(dbus::Connection* bus)
++    : Section(tr("Screen recording"))
++    , m_store(bus, kStore, kStorePath, kStore)
++{
++    m_empty = addChild<NoteCard>(tr("No apps are allowed to record the screen without asking."));
++    m_list = addChild<Card>(Card::Style::List);
++    m_note = addChild<Footnote>(
++            tr("An app you always allow can record the display you chose without asking first. "
++               "Removing it does not end a recording that is already running."));
++    if (bus) {
++        m_changed = m_store.onSignal("Changed", [this](const dbus::Message& message) {
++            if (message.argument<std::string>(0) == kTable)
++                reload();
++        });
++        reload();
++    }
++    // Names and icons come once the registry has read the desktop entries.
++    m_registry = ApplicationRegistry::instance().changed.connect([this] { update(); });
++    update();
++}
++
++void ScreenRecording::reload()
++{
++    m_reload = m_store.callAsync("Lookup", [this](const dbus::Reply& reply) {
++        // Without an entry the store answers with an error: nobody was allowed yet.
++        m_apps.clear();
++        for (const auto& [app, permission] : reply.value<Permissions>().value_or(Permissions())) {
++            if (permission == std::vector<std::string>{"yes"})
++                m_apps.push_back(app);
++        }
++        update();
++    }, std::string(kTable), std::string(kId));
++}
++
++void ScreenRecording::update()
++{
++    m_empty->setVisible(m_apps.empty());
++    m_list->setVisible(!m_apps.empty());
++    m_note->setVisible(!m_apps.empty());
++
++    for (ListRow* row : m_rows)
++        m_list->takeChild(row);
++    m_rows.clear();
++    for (const std::string& app : m_apps)
++        m_rows.push_back(m_list->addChild<RecordingAppRow>(app, [this, app] { forget(app); }));
++}
++
++void ScreenRecording::forget(const std::string& appId)
++{
++    // The store signals the change, which takes the row away.
++    m_forget = m_store.callAsync("DeletePermission", [](const dbus::Reply& reply) {
++        if (reply.isError())
++            fprintf(stderr, "Cannot forget the app: %s\n", reply.error().message.c_str());
++    }, std::string(kTable), std::string(kId), appId);
++}
++
++} // namespace settings
+diff --git a/src/pages/privacy/screenrecording.h b/src/pages/privacy/screenrecording.h
+new file mode 100644
+index 0000000..41545e6
+--- /dev/null
++++ b/src/pages/privacy/screenrecording.h
+@@ -0,0 +1,44 @@
++// SPDX-FileCopyrightText: 2027 KintsugiOS contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <string>
++#include <vector>
++
++#include "base/dbus.h"
++#include "base/signal.h"
++#include "widgets/sections.h"
++
++namespace settings {
++
++class Card;
++class ListRow;
++class NoteCard;
++
++// The apps that may record a display without asking. The desktop portal adds
++// them to the portals' permission store when the user ticks "Always allow",
++// and looks there before it lets one record again.
++class ScreenRecording : public Section
++{
++public:
++    explicit ScreenRecording(cutefish::base::dbus::Connection* bus);
++
++private:
++    void reload();
++    void update();
++    void forget(const std::string& appId);
++
++    cutefish::base::dbus::Proxy m_store;
++    cutefish::base::dbus::Match m_changed;
++    cutefish::base::dbus::PendingCall m_reload;
++    cutefish::base::dbus::PendingCall m_forget;
++    cutefish::base::Subscription m_registry;
++    std::vector<std::string> m_apps;
++    NoteCard* m_empty;
++    Card* m_list;
++    Footnote* m_note;
++    std::vector<ListRow*> m_rows;
++};
++
++} // namespace settings
+diff --git a/tests/scenarios/privacy_test.cpp b/tests/scenarios/privacy_test.cpp
+index 88f0542..405facf 100644
+--- a/tests/scenarios/privacy_test.cpp
++++ b/tests/scenarios/privacy_test.cpp
+@@ -4,9 +4,13 @@
+ #include <gtest/gtest.h>
+ 
+ #include <atomic>
++#include <map>
+ #include <memory>
++#include <string>
++#include <vector>
+ 
+ #include "pages/privacy/deviceaccess.h"
++#include "pages/privacy/screenrecording.h"
+ #include "scenario.h"
+ #include "service_thread.h"
+ #include "ui/switch.h"
+@@ -126,6 +130,82 @@ TEST_F(PrivacyTest, IconsAndSwitchesShareRowCenters)
+     }
+ }
+ 
++namespace {
++
++using Permissions = std::map<std::string, std::vector<std::string>>;
++
++// The permission store with the two apps the user always allows, and one refused.
++struct ScreenRecordingTest : ::testing::Test
++{
++    void SetUp() override
++    {
++        if (!settings::testing::hasSessionBus())
++            GTEST_SKIP() << "no session bus";
++        ASSERT_TRUE(service.start());
++        window.resize({400, 400});
++        window.setContentView(std::make_unique<settings::ScreenRecording>(dbus::Connection::session()));
++        window.show();
++    }
++
++    void TearDown() override
++    {
++        service.stop();
++        if (settings::testing::hasSessionBus())
++            settings::testing::waitForNameGone(kName);
++    }
++
++    static constexpr const char* kName = "org.freedesktop.impl.portal.PermissionStore";
++    // Only the service's thread touches it once that runs.
++    Permissions apps{{"org.example.One", {"yes"}}, {"org.example.Two", {"yes"}}, {"org.example.No", {"no"}}};
++    settings::testing::ServiceThread service{kName, [this](dbus::Connection& bus) {
++        auto object = std::make_shared<dbus::Object>(&bus, "/org/freedesktop/impl/portal/PermissionStore", kName);
++        object->addSignal("Changed", "ssbva{sas}");
++        object->addMethod("Lookup", "ss", "a{sas}v", [this](dbus::MethodCall& call) {
++            std::string table, id;
++            ASSERT_TRUE(call.read(table, id));
++            EXPECT_EQ(table, "cutefish");
++            EXPECT_EQ(id, "screen-recording");
++            if (apps.empty())
++                call.replyError("org.freedesktop.portal.Error.NotFound", "No entry");
++            else
++                call.reply(apps, dbus::Variant(uint8_t(0)));
++        });
++        object->addMethod("DeletePermission", "sss", "", [this, store = object.get()](dbus::MethodCall& call) {
++            std::string table, id, app;
++            ASSERT_TRUE(call.read(table, id, app));
++            apps.erase(app);
++            if (app == "org.example.Two")
++                apps.clear();
++            store->emitSignal("Changed", table, id, false, dbus::Variant(uint8_t(0)), apps);
++            call.reply();
++        });
++        object->publish();
++        return object;
++    }};
++    Window window;
++    TestDriver driver{window, scenarioFailure};
++};
++
++} // namespace
++
++TEST_F(ScreenRecordingTest, ListsTheAllowedAppsAndTakesThePermissionBack)
++{
++    ASSERT_TRUE(TestDriver::waitFor([&] { return driver.showsText("org.example.One"); }));
++    EXPECT_TRUE(driver.showsText("org.example.Two"));
++    EXPECT_FALSE(driver.showsText("org.example.No"));
++    EXPECT_FALSE(driver.showsText("No apps are allowed to record the screen without asking."));
++
++    driver.click("recording:remove:org.example.One");
++    ASSERT_TRUE(TestDriver::waitFor([&] { return !driver.showsText("org.example.One"); }));
++    EXPECT_TRUE(driver.showsText("org.example.Two"));
++
++    // The last one leaves no entry behind, which the store reports as an error.
++    driver.click("recording:remove:org.example.Two");
++    ASSERT_TRUE(TestDriver::waitFor(
++            [&] { return driver.showsText("No apps are allowed to record the screen without asking."); }));
++    EXPECT_FALSE(driver.showsText("org.example.Two"));
++}
++
+ TEST(PrivacySearch, BothDevicesFindThePrivacyPage)
+ {
+     Scenario scenario;

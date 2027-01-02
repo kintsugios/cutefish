@@ -74,7 +74,8 @@ Not submitted yet:
   `cutefish-compositor/0132` is [compositor #225](https://github.com/cutefishos/cutefish-compositor/pull/225), `0133` builds on it
 - a picture at once for a consumer that starts again (`xdg-desktop-portal-cutefish/0003`): same problem as
   [portal #9](https://github.com/cutefishos/xdg-desktop-portal-cutefish/pull/9), which waits a second
-- a change drawn between two captured frames (`cutefish-compositor/0131`): with a test
+- a change drawn between two captured frames (`cutefish-compositor/0131`): [compositor #292](https://github.com/cutefishos/cutefish-compositor/pull/292), drop it once merged
+- "Always allow" for screen recording and its list (`cutefish-core/0106`, `xdg-desktop-portal-cutefish/0004`, `settings/0120`): no request there, KintsugiOS only at first
 - resize edges on other desktops (`cutefish-toolkit/0002`): needs a rebase and a test first
 - the search (`cutefish-compositor/0105`): not as it is, as Cutefish doesn't want it [inside the compositor](https://github.com/cutefishos/cutefish-compositor/pull/89)
 

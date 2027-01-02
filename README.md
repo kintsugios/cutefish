@@ -350,6 +350,11 @@ portal) and the compositor's pull request 225, and our corrections on top:
 - The dialog names the application by its desktop entry. **Always allow** counts for that
   application alone; Settings > Privacy lists those applications and takes the permission
   back. An application that cannot be identified is asked about every time.
+- Recording the screen has its own permission and its own list there. The dialog offers
+  **Always allow this app** for a display, never for a window. Without it, or once the
+  application is removed from the list, it is asked about again
+  (`patches/xdg-desktop-portal-cutefish/0004`). Removing does not end a recording that
+  is already running.
 - Characters come out right on every keyboard layout, and the pointer lands where it
   should at every scale (`patches/xdg-desktop-portal-cutefish/0002`).
 - A consumer that starts again on a still screen gets a picture at once (`0003`), and a

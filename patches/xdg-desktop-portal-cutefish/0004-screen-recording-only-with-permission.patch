@@ -1,0 +1,244 @@
+A lasting permission to record the screen is the user's to give and take back
+
+The portal keeps the applications that may record a display without asking in the
+portals' permission store (table "cutefish", entry "screen-recording"), and only
+when the user ticked "Always allow this app". A restore token alone no longer skips
+the dialog: the frontend writes the token again when a session ends, also after it
+was deleted, so an application removed while it recorded would have kept its
+permission. An application without an ID gets nothing lasting. Applications with a
+token from before are asked about once more.
+
+KintsugiOS only: there is no request or pull request for it at Cutefish.
+
+diff --git a/src/screencastportal.cpp b/src/screencastportal.cpp
+index 8033004..a20099f 100644
+--- a/src/screencastportal.cpp
++++ b/src/screencastportal.cpp
+@@ -28,6 +28,7 @@ static constexpr uint32_t sourceWindow = 2;
+ static constexpr uint32_t cursorHidden = 1;
+ static constexpr uint32_t cursorEmbedded = 2;
+ static constexpr uint32_t persistNone = 0;
++static constexpr uint32_t persistWhileRunning = 1;
+ static constexpr uint32_t persistUntilRevoked = 2;
+ 
+ static const std::string sessionInterface = "org.freedesktop.impl.portal.Session";
+@@ -42,9 +43,24 @@ static std::vector<std::string> restoredMonitors(const Variant &value)
+     return monitors == map.end() ? std::vector<std::string>() : toStringList(monitors->second);
+ }
+ 
+-static Variant restoreData(const std::vector<std::string> &monitors)
++// Whether the data is of a grant that ends with the application. Any other,
++// also one from before this was written down, needs the user's permission.
++static bool restoredWhileRunning(const Variant &value)
+ {
+-    return Variant(RestoreData{"Cutefish", 1, Variant(VariantMap{{"monitors", Variant(monitors)}})});
++    const std::optional<RestoreData> data = value.get<RestoreData>();
++    if (!data)
++        return false;
++    const auto options = std::get<2>(*data).get<VariantMap>();
++    if (!options)
++        return false;
++    const auto persist = options->find("persist_mode");
++    return persist != options->end() && persist->second == Variant(persistWhileRunning);
++}
++
++static Variant restoreData(const std::vector<std::string> &monitors, uint32_t persist)
++{
++    return Variant(RestoreData{"Cutefish", 1, Variant(VariantMap{{"monitors", Variant(monitors)},
++                                                                 {"persist_mode", Variant(persist)}})});
+ }
+ 
+ static int framerateFor(const CaptureOutput &output)
+@@ -60,6 +76,20 @@ static const CaptureOutput *findOutput(const std::vector<CaptureOutput> &outputs
+     return it != outputs.end() ? &*it : nullptr;
+ }
+ 
++// The applications that may record a display without asking, in the portals'
++// permission store; Settings lists them and takes the permission back. The
++// restore tokens cannot be that list: the portal's frontend writes a token
++// again when its session ends, also after it was deleted.
++static constexpr const char *recordingTable = "cutefish";
++static constexpr const char *recordingId = "screen-recording";
++
++static base::dbus::Message storeCall(base::dbus::Connection *bus, const std::string &method)
++{
++    return bus->newMethodCall("org.freedesktop.impl.portal.PermissionStore",
++                              "/org/freedesktop/impl/portal/PermissionStore",
++                              "org.freedesktop.impl.portal.PermissionStore", method);
++}
++
+ static base::dbus::Message permissionsCall(base::dbus::Connection *bus, const std::string &method)
+ {
+     return bus->newMethodCall("org.cutefish.Services", "/org/cutefish/Services/Permissions",
+@@ -161,6 +191,7 @@ public:
+     RemoteSessionHooks hooks;
+     uint32_t types = sourceMonitor;
+     std::vector<std::string> restore;
++    bool restoreWhileRunning = false;
+     std::vector<std::unique_ptr<ScreenCastStream>> streams;
+     StartRequest *request = nullptr;
+     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+@@ -224,16 +255,48 @@ public:
+         // The only thing that skips the chooser is the application's own
+         // restore token naming monitors that still exist. Windows are chosen
+         // afresh every time, their identifiers being good for one lifetime.
+-        if ((session->types & sourceMonitor) && !session->restore.empty()
+-            && std::all_of(session->restore.begin(), session->restore.end(), known)) {
+-            std::vector<CaptureTarget> targets;
+-            for (const std::string &name : session->restore)
+-                targets.push_back({CaptureTarget::Kind::Monitor, name});
+-            startStreams(targets, session->persistMode);
++        if (!(session->types & sourceMonitor) || session->restore.empty()
++            || !std::all_of(session->restore.begin(), session->restore.end(), known)) {
++            ask(parentWindow);
++            return;
++        }
++        if (session->restoreWhileRunning && session->persistMode != persistUntilRevoked) {
++            restore();
++            return;
++        }
++        // A lasting one also needs the user's permission to still be there,
++        // whatever the application asks for this time.
++        if (session->appId.empty()) {
++            ask(parentWindow);
+             return;
+         }
++        base::dbus::Message lookup = storeCall(bus, "GetPermission");
++        lookup.append(std::string(recordingTable), std::string(recordingId), session->appId);
++        pendingLookup = bus->callAsync(lookup, [this, parentWindow](const base::dbus::Reply &reply) {
++            if (finished)
++                return;
++            if (reply.value<std::vector<std::string>>().value_or(std::vector<std::string>())
++                == std::vector<std::string>{"yes"})
++                restore();
++            else
++                ask(parentWindow);
++        });
++    }
++
++    void restore()
++    {
++        std::vector<CaptureTarget> targets;
++        for (const std::string &name : session->restore)
++            targets.push_back({CaptureTarget::Kind::Monitor, name});
++        startStreams(targets, session->persistMode);
++    }
++
++    // The chooser, in front of the application's window.
++    void ask(const std::string &parentWindow)
++    {
+         base::dbus::Message prompt = permissionsCall(bus, "Prompt");
+-        const VariantMap options = screenCastSourceOptions(session->types, outputs, wayland->toplevels());
++        VariantMap options = screenCastSourceOptions(session->types, wayland->outputs(), wayland->toplevels());
++        options["rememberable"] = Variant(session->persistMode == persistUntilRevoked && !session->appId.empty());
+         prompt.append(path, std::string("screen-recording"), session->appId, parentWindow, options);
+         // The user answers in their own time.
+         prompting = true;
+@@ -308,7 +371,16 @@ private:
+         for (const std::string &identifier : windows)
+             targets.push_back({CaptureTarget::Kind::Window, identifier});
+         // A token can only name monitors, so a window choice gets none.
+-        startStreams(targets, windows.empty() ? session->persistMode : persistNone);
++        const auto remember = results.find("remember");
++        const uint32_t persist = screenCastPersistence(session->persistMode, session->appId, windows.empty(),
++                                                       remember != results.end() && remember->second.value<bool>());
++        if (persist == persistUntilRevoked) {
++            base::dbus::Message allow = storeCall(bus, "SetPermission");
++            allow.append(std::string(recordingTable), true, std::string(recordingId), session->appId,
++                         std::vector<std::string>{"yes"});
++            bus->send(allow);
++        }
++        startStreams(targets, persist);
+     }
+ 
+     void startStreams(const std::vector<CaptureTarget> &targets, uint32_t persist)
+@@ -392,7 +464,7 @@ private:
+         VariantMap results{{"streams", Variant(streams)}};
+         results["persist_mode"] = Variant(granted);
+         if (granted != persistNone)
+-            results["restore_data"] = restoreData(monitors);
++            results["restore_data"] = restoreData(monitors, granted);
+         // The session owns the streams from here; a stream ending closes it.
+         for (const auto &stream : pending) {
+             stream->onReady = nullptr;
+@@ -432,6 +504,7 @@ private:
+     WaylandCapture *wayland;
+     PipeWireCore *pipewire;
+     std::unique_ptr<base::dbus::Object> object;
++    base::dbus::PendingCall pendingLookup;
+     base::dbus::PendingCall pendingPrompt;
+     std::vector<std::unique_ptr<ScreenCastStream>> pending;
+     uint32_t granted = persistNone;
+@@ -457,6 +530,18 @@ void ScreenCastSession::close(bool notify)
+     portal->deleteLater(this);
+ }
+ 
++// What the application asked for and the user agreed to. An application that
++// cannot be identified gets nothing lasting: whoever else has no ID would own
++// it as well.
++uint32_t screenCastPersistence(uint32_t requested, const std::string &appId, bool monitors, bool remember)
++{
++    if (!monitors)
++        return persistNone;
++    if (requested == persistUntilRevoked && (appId.empty() || !remember))
++        return persistNone;
++    return requested;
++}
++
+ uint32_t screenCastCursorMode(const VariantMap &options)
+ {
+     // Clients that prefer cursor metadata omit cursor_mode when metadata is
+@@ -565,6 +650,7 @@ void ScreenCastPortal::selectSources(MethodCall &call)
+         const auto restore = options.find("restore_data");
+         session->restore =
+                 restore == options.end() ? std::vector<std::string>() : restoredMonitors(restore->second);
++        session->restoreWhileRunning = restore != options.end() && restoredWhileRunning(restore->second);
+     }
+     call.reply(uint32_t(0), VariantMap());
+ }
+@@ -621,6 +707,7 @@ bool ScreenCastPortal::selectRemoteDevices(const std::string &path, const std::s
+     found->persistMode = persistMode;
+     const auto restore = options.find("restore_data");
+     found->restore = restore == options.end() ? std::vector<std::string>() : restoredMonitors(restore->second);
++    found->restoreWhileRunning = restore != options.end() && restoredWhileRunning(restore->second);
+     return true;
+ }
+ 
+diff --git a/src/screencastportal.h b/src/screencastportal.h
+index dcd49fd..063478f 100644
+--- a/src/screencastportal.h
++++ b/src/screencastportal.h
+@@ -22,6 +22,9 @@ struct CaptureToplevel;
+ cutefish::base::dbus::VariantMap screenCastSourceOptions(
+         uint32_t types, const std::vector<CaptureOutput> &outputs,
+         const std::vector<CaptureToplevel> &toplevels);
++// The persist_mode to grant for a choice of monitors or of a window. Lasting
++// only when the user ticked "Always allow" for an application with an ID.
++uint32_t screenCastPersistence(uint32_t requested, const std::string &appId, bool monitors, bool remember);
+ uint32_t screenCastCursorMode(const cutefish::base::dbus::VariantMap &options);
+ bool screenCastPaintsCursor(uint32_t cursorMode);
+ 
+diff --git a/tests/portal_test.cpp b/tests/portal_test.cpp
+index a559f03..08ef8b6 100644
+--- a/tests/portal_test.cpp
++++ b/tests/portal_test.cpp
+@@ -536,6 +536,19 @@ TEST(ScreenCastPrompt, ChoicesMatchPermissionDialogContract)
+     EXPECT_FALSE(windowOnly.contains("monitors"));
+ }
+ 
++TEST(ScreenCastPrompt, OnlyTheUserMakesAGrantLast)
++{
++    EXPECT_EQ(screenCastPersistence(2, "org.example.App", true, true), 2u);
++    EXPECT_EQ(screenCastPersistence(2, "org.example.App", true, false), 0u);
++    // Nobody to remember it for.
++    EXPECT_EQ(screenCastPersistence(2, "", true, true), 0u);
++    // A window is good for one time.
++    EXPECT_EQ(screenCastPersistence(2, "org.example.App", false, true), 0u);
++    // As long as the application runs, which needs no list in Settings.
++    EXPECT_EQ(screenCastPersistence(1, "org.example.App", true, false), 1u);
++    EXPECT_EQ(screenCastPersistence(0, "org.example.App", true, true), 0u);
++}
++
+ TEST_F(ScreenCastTest, Properties)
+ {
+     const Reply reply = client.call("org.freedesktop.DBus.Properties", "GetAll", kScreenCast);
