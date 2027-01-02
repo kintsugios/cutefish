@@ -1,0 +1,482 @@
+Utilities > Restore Files from Time Travel, for a system that no longer starts
+
+Opens an encrypted disk, lists the snapshots and backups of /home that the package
+kintsugios-time-travel made for the systems on the disks, and brings one back through the
+installer service. Uses the page, progress and result of 0104.
+
+diff --git a/po/de.po b/po/de.po
+index 4f8593b..fd7e4d2 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -719,3 +719,33 @@ msgstr "Das Zurückgehen ist fehlgeschlagen"
+ 
+ msgid "The system could not go back to the earlier state. The details are in {path}."
+ msgstr "Das System konnte nicht zum früheren Stand zurückgehen. Einzelheiten stehen in {path}."
++
++msgid "Restore Files from Time Travel…"
++msgstr "Dateien aus Time Travel wiederherstellen …"
++
++msgid "Restore Files from Time Travel"
++msgstr "Dateien aus Time Travel wiederherstellen"
++
++msgid "Time Travel keeps the files of all users as they were at each snapshot and backup."
++msgstr "Time Travel bewahrt die Dateien aller Benutzer so auf, wie sie bei jedem Schnappschuss und Backup waren."
++
++msgid "No snapshot and no backup was found on this computer."
++msgstr "Auf diesem Computer wurde kein Schnappschuss und kein Backup gefunden."
++
++msgid "Restoring the Files"
++msgstr "Die Dateien werden wiederhergestellt"
++
++msgid "From a backup this can take hours."
++msgstr "Aus einem Backup kann das Stunden dauern."
++
++msgid "The Files Are Back"
++msgstr "Die Dateien sind wieder da"
++
++msgid "Restart the computer to use them. The files from before are kept for a week."
++msgstr "Starte den Computer neu, um sie zu verwenden. Die Dateien von vorher werden eine Woche aufbewahrt."
++
++msgid "The Files Could Not Be Restored"
++msgstr "Die Dateien konnten nicht wiederhergestellt werden"
++
++msgid "The files on this computer are as they were. The details are in {path}."
++msgstr "Die Dateien auf diesem Computer sind, wie sie waren. Die Einzelheiten stehen in {path}."
+diff --git a/src/backend.cpp b/src/backend.cpp
+index f936707..a387599 100644
+--- a/src/backend.cpp
++++ b/src/backend.cpp
+@@ -133,6 +133,15 @@ void Backend::loadEarlierStates(const std::string& language, Rows done)
+     m_statesCall = m_proxy->callAsync("GetEarlierStates", rowsReply(std::move(done)), language);
+ }
+ 
++void Backend::loadEarlierFiles(const std::string& language, Rows done)
++{
++    if (!m_proxy) {
++        done({}, tr("The system bus cannot be reached."));
++        return;
++    }
++    m_statesCall = m_proxy->callAsync("GetEarlierFiles", rowsReply(std::move(done)), language);
++}
++
+ void Backend::loadPrograms(const std::string& language, Rows done)
+ {
+     if (!m_proxy) {
+diff --git a/src/backend.h b/src/backend.h
+index f3a9813..92f5780 100644
+--- a/src/backend.h
++++ b/src/backend.h
+@@ -48,6 +48,8 @@ public:
+     void loadTargets(const std::string& language, Rows done);
+     // Of the systems on the disks, and the locked disks that may have some.
+     void loadEarlierStates(const std::string& language, Rows done);
++    // The snapshots and backups of everybody's files, and the locked disks that may have some.
++    void loadEarlierFiles(const std::string& language, Rows done);
+     void loadKeyboards(const std::string& language, Rows done);
+     void loadPrograms(const std::string& language, Rows done);
+     // Opens an encrypted disk; an error for the user, or nothing.
+@@ -57,7 +59,7 @@ public:
+     // The layout the session types with from now on.
+     void setKeyboardLayout(const std::string& layout);
+ 
+-    // Starts the installation, or with "goBack" the way to an earlier state; an error when it could not start.
++    // Starts the installation, or with "goBack" the way to an earlier state or earlier files; an error when it could not start.
+     void install(const Row& options, std::function<void(std::string error)> done);
+     bool isRunning() const { return m_running; }
+     // The USB sticks the recovery key can be saved on: id, name and size.
+diff --git a/src/installerwindow.cpp b/src/installerwindow.cpp
+index 4b48e21..0fcec74 100644
+--- a/src/installerwindow.cpp
++++ b/src/installerwindow.cpp
+@@ -769,27 +769,40 @@ void InstallerWindow::loadTargets()
+     });
+ }
+ 
+-void InstallerWindow::openEarlierStates()
++void InstallerWindow::openEarlier(bool files)
+ {
+     activate();
+-    if (m_step == Step::Earlier || m_step == Step::Progress || m_step == Step::Recovery || m_busy)
++    if (m_step == Step::Progress || m_step == Step::Recovery || m_busy || (m_step == Step::Earlier && m_earlierFiles == files))
+         return;
+     // A result is no step to come back to.
+-    m_beforeEarlier = m_step == Step::Result ? Step::Language : m_step;
+-    go(Step::Earlier);
++    if (m_step != Step::Earlier)
++        m_beforeEarlier = m_step == Step::Result ? Step::Language : m_step;
++    m_earlierFiles = files;
++    if (m_step == Step::Earlier)
++        loadEarlierStates();
++    else
++        go(Step::Earlier);
+ }
+ 
+ void InstallerWindow::loadEarlierStates()
+ {
++    m_earlier->setPurpose(m_earlierFiles ? TargetPage::Purpose::RestoreFiles : TargetPage::Purpose::GoBack);
+     m_earlier->setLoading();
+     updateButtons();
+-    m_backend.loadEarlierStates(locale(), [this](std::vector<Row> states, std::string error) {
++    const bool files = m_earlierFiles;
++    auto show = [this, files](std::vector<Row> states, std::string error) {
++        if (files != m_earlierFiles)
++            return;
+         if (!error.empty())
+             m_earlier->setError(error);
+         else
+             m_earlier->setTargets(std::move(states), {});
+         updateButtons();
+-    });
++    };
++    if (files)
++        m_backend.loadEarlierFiles(locale(), std::move(show));
++    else
++        m_backend.loadEarlierStates(locale(), std::move(show));
+ }
+ 
+ void InstallerWindow::goBackToState()
+@@ -797,7 +810,7 @@ void InstallerWindow::goBackToState()
+     const Row options {{"goBack", dbus::Variant(valueOf<std::string>(*m_earlier->selected(), "id"))},
+                        {"language", dbus::Variant(locale())}};
+     m_goingBack = true;
+-    m_progress->setGoingBack(true);
++    m_progress->setGoingBack(true, m_earlierFiles);
+     m_progress->setProgress(installer::kStagePrepare, 0);
+     go(Step::Progress);
+     m_backend.install(options, [this](std::string error) {
+@@ -865,11 +878,14 @@ void InstallerWindow::buildMenu()
+     Menu* utilities = m_menu->addSubmenu(tr("Utilities"));
+     const size_t disks = utilities->addItem(tr("Disk Utility"), [this] { openDiskUtility(); });
+     const size_t earlier = utilities->addItem(tr("Go Back to an Earlier State…"), [this] { openEarlierStates(); });
++    // TRANSLATORS: "Time Travel" is the name of the backup, the same in all languages.
++    const size_t files = utilities->addItem(tr("Restore Files from Time Travel…"), [this] { openEarlierFiles(); });
+     utilities->addItem(tr("Terminal"), [] { cutefish::base::Process::startDetached("cutefish-terminal"); });
+     // Not while the installer writes to a disk.
+-    utilities->onAboutToShow = [this, utilities, disks, earlier] {
++    utilities->onAboutToShow = [this, utilities, disks, earlier, files] {
+         utilities->setItemEnabled(disks, m_step != Step::Progress);
+-        utilities->setItemEnabled(earlier, m_step != Step::Progress && m_step != Step::Recovery && !m_busy);
++        for (const size_t item : {earlier, files})
++            utilities->setItemEnabled(item, m_step != Step::Progress && m_step != Step::Recovery && !m_busy);
+     };
+     m_window.setMainMenu(m_menu.get());
+ }
+@@ -1012,9 +1028,9 @@ void InstallerWindow::finished(bool success, const std::string& text)
+ void InstallerWindow::showResult()
+ {
+     if (m_goingBack && m_succeeded)
+-        m_result->setWentBack();
++        m_result->setWentBack(m_earlierFiles);
+     else if (m_goingBack)
+-        m_result->setGoingBackFailed(m_error);
++        m_result->setGoingBackFailed(m_error, m_earlierFiles);
+     else if (m_succeeded)
+         m_result->setSucceeded();
+     else
+diff --git a/src/installerwindow.h b/src/installerwindow.h
+index b5deb65..3d67447 100644
+--- a/src/installerwindow.h
++++ b/src/installerwindow.h
+@@ -98,7 +98,9 @@ public:
+     void loadRegions();
+     void fillOverview();
+     // From the menu, and back to where it was.
+-    void openEarlierStates();
++    void openEarlierStates() { openEarlier(false); }
++    // The same for everybody's files, from Time Travel.
++    void openEarlierFiles() { openEarlier(true); }
+     void updateButtonsForCapture() { updateButtons(); }
+ 
+ private:
+@@ -122,6 +124,7 @@ private:
+     void connectNetwork();
+     void loadKeyboards();
+     void loadTargets();
++    void openEarlier(bool files);
+     void loadEarlierStates();
+     void goBackToState();
+     void loadPrograms();
+@@ -180,6 +183,8 @@ private:
+     Step m_beforeEarlier = Step::Language;
+     // What runs or ran is the way to an earlier state.
+     bool m_goingBack = false;
++    // Not the system but the files go back.
++    bool m_earlierFiles = false;
+     std::vector<Row> m_notices;
+     size_t m_noticeIndex = 0;
+     cutefish::base::Process m_diskUtility;
+diff --git a/src/kintsugiospages.cpp b/src/kintsugiospages.cpp
+index 2895298..42a81f3 100644
+--- a/src/kintsugiospages.cpp
++++ b/src/kintsugiospages.cpp
+@@ -507,13 +507,7 @@ TargetPage::TargetPage(Purpose purpose)
+     : m_purpose(purpose)
+ {
+     setThemeIcon("drive-harddisk");
+-    if (purpose == Purpose::GoBack) {
+-        setTitle(tr("Go Back to an Earlier State"));
+-        setSubtitle(own(tr("Cutefish keeps the system as it was before every update.")));
+-    } else {
+-        setTitle(own(tr("Where Do You Want to Install Cutefish?")));
+-        setSubtitle(tr("Nothing is erased here. Only Disk Utility can do that."));
+-    }
++    setPurpose(purpose);
+     m_row = content()->addChild<View>();
+     m_card = content()->addChild<Card>();
+     m_list = addRows(m_card, ChoiceRow::kTallHeight);
+@@ -547,6 +541,21 @@ TargetPage::TargetPage(Purpose purpose)
+     setLoading();
+ }
+ 
++void TargetPage::setPurpose(Purpose purpose)
++{
++    m_purpose = purpose;
++    if (purpose == Purpose::GoBack) {
++        setTitle(tr("Go Back to an Earlier State"));
++        setSubtitle(own(tr("Cutefish keeps the system as it was before every update.")));
++    } else if (purpose == Purpose::RestoreFiles) {
++        setTitle(tr("Restore Files from Time Travel"));
++        setSubtitle(tr("Time Travel keeps the files of all users as they were at each snapshot and backup."));
++    } else {
++        setTitle(own(tr("Where Do You Want to Install Cutefish?")));
++        setSubtitle(tr("Nothing is erased here. Only Disk Utility can do that."));
++    }
++}
++
+ void TargetPage::setLoading()
+ {
+     setTargets({}, {});
+@@ -639,6 +648,7 @@ void TargetPage::select(int index)
+     else
+         m_text->setText(!m_targets.empty()                 ? tr("Choose one of them.")
+                         : m_purpose == Purpose::GoBack ? tr("No earlier state was found on this computer.")
++                        : m_purpose == Purpose::RestoreFiles ? tr("No snapshot and no backup was found on this computer.")
+                                                          : tr("No disk was found to install on."));
+     requestLayout();
+     if (isLocked())
+diff --git a/src/kintsugiospages.h b/src/kintsugiospages.h
+index fe003b8..98e662c 100644
+--- a/src/kintsugiospages.h
++++ b/src/kintsugiospages.h
+@@ -119,17 +119,19 @@ private:
+ 
+ // Where to install: a system to renew, an empty disk, free space. What can't be
+ // used is there too and says why when it is chosen. Also the earlier states of
+-// the systems on the disks, to go back to one.
++// the systems on the disks and of the files there, to go back to one.
+ class TargetPage : public Page
+ {
+ public:
+     enum class Purpose {
+         Install,
+         GoBack,
++        RestoreFiles,
+     };
+ 
+     explicit TargetPage(Purpose purpose = Purpose::Install);
+ 
++    void setPurpose(Purpose purpose);
+     void setLoading();
+     void setTargets(std::vector<Row> targets, const std::string& preferred);
+     void setError(std::string error);
+diff --git a/src/pages.cpp b/src/pages.cpp
+index c3bb178..be399cd 100644
+--- a/src/pages.cpp
++++ b/src/pages.cpp
+@@ -600,10 +600,12 @@ ProgressPage::ProgressPage()
+     setProgress(installer::kStagePrepare, 0);
+ }
+ 
+-void ProgressPage::setGoingBack(bool goingBack)
++void ProgressPage::setGoingBack(bool goingBack, bool files)
+ {
+     m_goingBack = goingBack;
+-    setTitle(goingBack ? std::string(tr("Going Back to the Earlier State")) : own(tr("Installing Cutefish")));
++    m_files = files;
++    setTitle(!goingBack ? own(tr("Installing Cutefish"))
++                        : std::string(files ? tr("Restoring the Files") : tr("Going Back to the Earlier State")));
+     m_hint->setText(goingBack ? tr("Keep the computer on until this is complete.")
+                               : tr("Keep the computer on until the installation is complete."));
+     setProgress(m_stage, m_fraction);
+@@ -615,7 +617,7 @@ void ProgressPage::setProgress(const std::string& stage, double fraction)
+     m_fraction = fraction;
+     std::string text = tr("Preparing the disk…");
+     if (m_goingBack)
+-        text = tr("This can take a minute.");
++        text = m_files ? tr("From a backup this can take hours.") : tr("This can take a minute.");
+     else if (stage == installer::kStageCopy)
+         text = tr("Copying the system…");
+     else if (stage == installer::kStageConfigure)
+@@ -631,7 +633,7 @@ void ProgressPage::setProgress(const std::string& stage, double fraction)
+ void ProgressPage::takeStateFrom(const ProgressPage& other)
+ {
+     setProgress(other.m_stage, other.m_fraction);
+-    setGoingBack(other.m_goingBack);
++    setGoingBack(other.m_goingBack, other.m_files);
+ }
+ 
+ double ProgressPage::contentHeight() const
+@@ -783,20 +785,22 @@ void ResultPage::setFailed(const std::string& error)
+     showError(error);
+ }
+ 
+-void ResultPage::setWentBack()
++void ResultPage::setWentBack(bool files)
+ {
+     setBadge("check", accent::green);
+-    setTitle(tr("The Earlier State Is Back"));
+-    setSubtitle(own(tr("Restart the computer to start Cutefish as it was then.")));
++    setTitle(files ? tr("The Files Are Back") : tr("The Earlier State Is Back"));
++    setSubtitle(files ? std::string(tr("Restart the computer to use them. The files from before are kept for a week."))
++                      : own(tr("Restart the computer to start Cutefish as it was then.")));
+     m_error->setText({});
+     requestLayout();
+ }
+ 
+-void ResultPage::setGoingBackFailed(const std::string& error)
++void ResultPage::setGoingBackFailed(const std::string& error, bool files)
+ {
+     setBadge("close", accent::red);
+-    setTitle(tr("Going Back Failed"));
+-    setSubtitle(format(tr("The system could not go back to the earlier state. The details are in {path}."),
++    setTitle(files ? tr("The Files Could Not Be Restored") : tr("Going Back Failed"));
++    setSubtitle(format(files ? tr("The files on this computer are as they were. The details are in {path}.")
++                             : tr("The system could not go back to the earlier state. The details are in {path}."),
+                        {{"path", "/var/log/live-installer.log"}}));
+     showError(error);
+ }
+diff --git a/src/pages.h b/src/pages.h
+index b29940d..aa5b11c 100644
+--- a/src/pages.h
++++ b/src/pages.h
+@@ -157,7 +157,7 @@ public:
+     ProgressPage();
+ 
+     // To an earlier state of the system, instead of installing one.
+-    void setGoingBack(bool goingBack);
++    void setGoingBack(bool goingBack, bool files = false);
+     void setProgress(const std::string& stage, double fraction);
+     void takeStateFrom(const ProgressPage& other);
+ 
+@@ -175,6 +175,7 @@ private:
+     std::string m_stage;
+     double m_fraction = 0;
+     bool m_goingBack = false;
++    bool m_files = false;
+ };
+ 
+ // The key that unlocks the disk when the password is forgotten. It is shown this
+@@ -218,8 +219,8 @@ public:
+     void setSucceeded();
+     void setFailed(const std::string& error);
+     // Back at an earlier state of the system, or not.
+-    void setWentBack();
+-    void setGoingBackFailed(const std::string& error);
++    void setWentBack(bool files = false);
++    void setGoingBackFailed(const std::string& error, bool files = false);
+ 
+     double contentHeight() const override;
+ 
+diff --git a/tests/capture.cpp b/tests/capture.cpp
+index 97efa39..fe0a79d 100644
+--- a/tests/capture.cpp
++++ b/tests/capture.cpp
+@@ -211,6 +211,20 @@ int main(int argc, char** argv)
+                                       state("c", "01.01.2027, 21:48", "Automatisch erstellt")}, "a");
+     save("2-earlier");
+ 
++    window.earlierPage()->setPurpose(TargetPage::Purpose::RestoreFiles);
++    const auto files = [&](const char* id, const char* date, const char* place) {
++        return target(id, "state", date, place,
++                      "Die Dateien aller Benutzer werden wieder so, wie sie damals waren. Das System, die Programme und deine "
++                      "Passwörter bleiben, wie sie jetzt sind. Die heutigen Dateien werden eine Woche aufbewahrt: Du kommst "
++                      "auf demselben Weg wieder zu ihnen.");
++    };
++    window.earlierPage()->setTargets({files("a", "02.01.2027, 10:00", "Schnappschuss auf diesem Computer"),
++                                      files("b", "02.01.2027, 09:00", "Backup auf nas.local"),
++                                      files("c", "01.01.2027, 21:00", "Backup auf nas.local")}, "b");
++    save("2-files");
++    window.earlierPage()->setTargets({}, {});
++    save("2-files-none");
++
+     window.showStep(InstallerWindow::Step::Encryption);
+     save("3-encryption-on");
+     window.encryptionPage()->setEncrypted(false);
+@@ -284,6 +298,13 @@ int main(int argc, char** argv)
+     window.progressPage()->setProgress(installer::kStageConfigure, 0.5);
+     window.showStep(InstallerWindow::Step::Progress);
+     save("6-going-back");
++    window.progressPage()->setGoingBack(true, true);
++    save("6-files");
++    window.resultPage()->setWentBack(true);
++    window.showStep(InstallerWindow::Step::Result);
++    save("7-files-back");
++    window.resultPage()->setGoingBackFailed("Das Backup ist nicht erreichbar. Schließe die Backup-Festplatte an oder prüfe das Netzwerk.", true);
++    save("7-files-failed");
+ 
+     // The buttons the steps show along the bottom, one at the left and the
+     // others at the right: each at least 112 wide, 12 apart, with the
+diff --git a/tests/flow_test.cpp b/tests/flow_test.cpp
+index 62513dd..a5a6707 100644
+--- a/tests/flow_test.cpp
++++ b/tests/flow_test.cpp
+@@ -263,6 +263,59 @@ TEST(InstallerWindow, goesBackToAnEarlierState)
+     EXPECT_EQ(window.step(), Step::Earlier);
+ }
+ 
++// The files have a list of their own; what is chosen there goes the same way.
++TEST(InstallerWindow, restoresEarlierFiles)
++{
++    int argc = 1;
++    char name[] = "installer-tests";
++    char* argv[] = {name, nullptr};
++    ui::Application app(argc, argv, ui::Application::Platform::Headless);
++    base::EventLoop& loop = app.loop();
++    const auto open = [&loop] { return base::dbus::Connection::open(base::dbus::Connection::Bus::Session, &loop); };
++    const std::unique_ptr<base::dbus::Connection> services = open();
++    const std::unique_ptr<base::dbus::Connection> bus = open();
++    if (!services || !bus)
++        GTEST_SKIP() << "No session bus";
++
++    std::optional<Row> started;
++    const auto one = [](const char* id) {
++        return std::vector<Row> {{{"id", text(id)}, {"kind", text("state")}, {"title", text("2027-01-02, 10:00")}}};
++    };
++    base::dbus::Object service(services.get(), installer::kPath, installer::kInterface);
++    service.addMethod("GetDefaults", [] { return Row {}; });
++    service.addMethod("GetLocation", [] { return Row {}; });
++    service.addMethod("GetKeyboards", [](const std::string&) { return std::vector<Row> {}; });
++    service.addMethod("GetEarlierStates", [&](const std::string&) { return one("system"); });
++    service.addMethod("GetEarlierFiles", [&](const std::string&) { return one("files"); });
++    service.addMethod("Install", [&started](const Row& options) { started = options; });
++    service.addSignal("Finished", "bs");
++    ASSERT_TRUE(service.publish());
++    ASSERT_TRUE(services->requestName(installer::kService));
++
++    Backend backend(bus.get(), bus.get());
++    InstallerWindow window(backend);
++    window.window().show();
++    // From one list to the other: the answer for the first must not fill the second
++    window.openEarlierStates();
++    window.openEarlierFiles();
++    ASSERT_EQ(window.step(), Step::Earlier);
++    ASSERT_TRUE(runUntil(loop, [&] { return window.earlierPage()->isInstallable(); }));
++    EXPECT_EQ(valueOf<std::string>(*window.earlierPage()->selected(), "id"), "files");
++    ASSERT_TRUE(runUntil(loop, [&] {
++        if (window.step() == Step::Earlier) {
++            window.window().grab();
++            ui::TestInput::click(window.window(), {kWindowWidth - kWindowMargin - 20, kWindowHeight - kWindowMargin - kButtonHeight / 2});
++        }
++        return started.has_value();
++    }));
++    EXPECT_EQ(valueOf<std::string>(*started, "goBack"), "files");
++    service.emitSignal("Finished", false, std::string("gone"));
++    EXPECT_TRUE(runUntil(loop, [&] { return window.step() == Step::Result; }));
++    window.openEarlierStates();
++    EXPECT_TRUE(runUntil(loop, [&] { return window.earlierPage()->isInstallable(); }));
++    EXPECT_EQ(valueOf<std::string>(*window.earlierPage()->selected(), "id"), "system");
++}
++
+ // The menu bar leads to a terminal while the first page is still open: the
+ // keyboard is the one of the language marked there.
+ TEST(InstallerWindow, theKeyboardFollowsTheLanguageAtOnce)
