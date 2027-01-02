@@ -24,7 +24,7 @@ This repository holds no Cutefish sources, only:
 
 ## Build
 
-Every push to `look` builds on GitHub and puts the packages in the release
+Every push to `main` builds on GitHub and puts the packages in the release
 [packages](https://github.com/kintsugios/cutefish/releases/tag/packages). From there
 they are signed and published in [KintsugiOS's package source](https://github.com/kintsugios/apt),
 which is started by hand.
