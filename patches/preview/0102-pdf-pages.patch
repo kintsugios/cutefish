@@ -1,0 +1,3443 @@
+Preview: the pages of a PDF, moved, turned, deleted and added
+
+As in Preview of macOS: pages are selected in the sidebar, several with Ctrl and
+Shift, dragged to another place, into another window or out as a file, turned,
+deleted and added from other files. Undo goes back to the document as it was
+opened. qpdf puts the file together when it is saved, so text, links, forms and
+encryption stay, and what a deleted page said is gone from the file.
+A file written again, by this or by turning a picture, keeps its Finder tags.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index abe1e1f..247a7fa 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -17,18 +17,23 @@ find_package(CutefishPdf REQUIRED)
+ 
+ find_package(PkgConfig REQUIRED)
+ pkg_check_modules(Png REQUIRED IMPORTED_TARGET libpng)
++# Puts PDF files together out of pages; PDFium draws them.
++pkg_check_modules(Qpdf REQUIRED IMPORTED_TARGET libqpdf)
+ 
+ add_library(preview-core STATIC
+     src/imagesequence.cpp
++    src/pageeditor.cpp
+     src/pdfdocument.cpp
++    src/pdfpages.cpp
+     src/pdfworker.cpp
+     src/previewsettings.cpp
++    src/replacefile.cpp
+     src/rotation.cpp
+     src/turnsaver.cpp
+ )
+ target_include_directories(preview-core PUBLIC src)
+ find_package(Threads REQUIRED)
+-target_link_libraries(preview-core PUBLIC Cutefish::Toolkit Cutefish::Pdf Threads::Threads PRIVATE PkgConfig::Png)
++target_link_libraries(preview-core PUBLIC Cutefish::Toolkit Cutefish::Pdf Threads::Threads PRIVATE PkgConfig::Png PkgConfig::Qpdf)
+ 
+ # The glyphs, built in.
+ file(GLOB PREVIEW_ICONS CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/icons/*.svg)
+@@ -51,6 +56,7 @@ add_library(preview-ui STATIC
+     src/views/previewmenus.cpp
+     src/views/previewroot.cpp
+     src/views/previewwindow.cpp
++    src/views/savedialog.cpp
+     src/views/shortcutsdialog.cpp
+     src/views/sidebar.cpp
+     src/views/welcomepage.cpp
+diff --git a/po/de.po b/po/de.po
+index e433b96..849584e 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -376,3 +376,117 @@ msgstr "Löschen"
+ #: cutefish-preview.desktop
+ msgid "Image;Picture;Photo;Viewer;PDF;Document;"
+ msgstr "Bild;Foto;Bildbetrachter;Betrachter;PDF;Dokument;Image;"
++
++#: src/views/previewwindow.cpp
++#, python-brace-format
++msgid "Page {page} of {count} — Edited"
++msgstr "Seite {page} von {count} — Bearbeitet"
++
++#: src/views/previewwindow.cpp
++#, python-brace-format
++msgid "{name} (dragged)"
++msgstr "{name} (gezogen)"
++
++#: src/views/previewwindow.cpp
++msgid "The author of this document does not allow its pages to be changed."
++msgstr "Der Autor dieses Dokuments erlaubt keine Änderungen an den Seiten."
++
++#: src/views/previewwindow.cpp
++#, python-brace-format
++msgid "“{name}” is protected by a password and cannot be inserted."
++msgstr "„{name}“ ist durch ein Passwort geschützt und kann nicht eingefügt werden."
++
++#: src/views/previewwindow.cpp
++msgid "The pages could not be changed: there is not enough space for temporary files."
++msgstr "Die Seiten konnten nicht geändert werden: Für temporäre Dateien ist nicht genug Platz."
++
++#: src/views/previewwindow.cpp
++#, python-brace-format
++msgid "“{name}” could not be read."
++msgstr "„{name}“ konnte nicht gelesen werden."
++
++#: src/views/previewwindow.cpp
++msgid "Page from File"
++msgstr "Seite aus Datei"
++
++#: src/views/previewwindow.cpp
++msgid "Insert"
++msgstr "Einfügen"
++
++#: src/views/previewwindow.cpp
++msgid "Blank Page"
++msgstr "Leere Seite"
++
++#: src/views/previewwindow.cpp
++msgid "Page from File…"
++msgstr "Seite aus Datei …"
++
++#: src/views/previewwindow.cpp
++msgid "Delete"
++msgstr "Löschen"
++
++#: src/views/previewwindow.cpp
++msgid "The file has been changed by another application."
++msgstr "Die Datei wurde von einem anderen Programm geändert."
++
++#: src/views/previewwindow.cpp
++msgid "If you save, those changes are lost."
++msgstr "Wenn Sie speichern, gehen diese Änderungen verloren."
++
++#: src/views/previewwindow.cpp
++msgid "Save Anyway"
++msgstr "Trotzdem speichern"
++
++#: src/views/previewwindow.cpp
++#, python-brace-format
++msgid "Could not save {name}: {reason}"
++msgstr "{name} konnte nicht gespeichert werden: {reason}"
++
++#: src/views/previewwindow.cpp
++msgid "Export as PDF"
++msgstr "Als PDF exportieren"
++
++#: src/views/previewmenus.cpp
++msgid "Export as PDF…"
++msgstr "Als PDF exportieren …"
++
++#: src/views/previewmenus.cpp
++msgid "Revert To"
++msgstr "Zurücksetzen auf"
++
++#: src/views/previewmenus.cpp
++msgid "Last Opened"
++msgstr "Zuletzt geöffnet"
++
++#: src/views/previewmenus.cpp
++msgid "Undo"
++msgstr "Rückgängig"
++
++#: src/views/previewmenus.cpp
++msgid "Redo"
++msgstr "Wiederholen"
++
++#: src/views/previewmenus.cpp
++msgid "Save"
++msgstr "Speichern"
++
++#: src/views/savedialog.cpp
++#, python-brace-format
++msgid "Do you want to save the changes made to “{name}”?"
++msgstr "Möchten Sie die Änderungen an „{name}“ speichern?"
++
++#: src/views/savedialog.cpp
++msgid "Your changes will be lost if you don’t save them."
++msgstr "Ihre Änderungen gehen verloren, wenn Sie sie nicht speichern."
++
++#: src/views/savedialog.cpp
++msgid "Don’t Save"
++msgstr "Nicht speichern"
++
++#: src/views/shortcutsdialog.cpp
++msgid "Delete the selected pages"
++msgstr "Ausgewählte Seiten löschen"
++
++#: src/views/shortcutsdialog.cpp
++msgid "Undo or redo"
++msgstr "Rückgängig oder wiederholen"
+diff --git a/src/application.cpp b/src/application.cpp
+index 3bbba02..2cbc24f 100644
+--- a/src/application.cpp
++++ b/src/application.cpp
+@@ -92,6 +92,19 @@ void Application::releaseWindow(PreviewWindow* window)
+ 
+ void Application::quit()
+ {
++    // Each window with changes asks first, and one that stays ends it here.
++    for (const auto& window : m_windows) {
++        if (window->isEdited()) {
++            window->raise({});
++            window->askToSave([this, asked = window.get()] {
++                const bool last = m_windows.size() == 1;
++                releaseWindow(asked);
++                if (!last)
++                    quit();
++            });
++            return;
++        }
++    }
+     m_turnSaver->finish();
+     // Later: this is called from handlers of the windows quitting closes.
+     base::EventLoop::current()->post([] { ui::Application::instance()->quit(); });
+diff --git a/src/application.h b/src/application.h
+index f3c8fb4..0096704 100644
+--- a/src/application.h
++++ b/src/application.h
+@@ -48,7 +48,7 @@ public:
+     // Destroys a closed window after the event it closed in; the last one
+     // ends the process.
+     void releaseWindow(PreviewWindow* window);
+-    // Once every turn asked for is written.
++    // Once every turn asked for is written and changes are saved, or not.
+     void quit();
+ 
+     void showInFiles(const std::string& path) const;
+diff --git a/src/pageeditor.cpp b/src/pageeditor.cpp
+new file mode 100644
+index 0000000..adbed6e
+--- /dev/null
++++ b/src/pageeditor.cpp
+@@ -0,0 +1,322 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "pageeditor.h"
++#include "replacefile.h"
++#include "turnsaver.h"
++
++#include <algorithm>
++#include <cerrno>
++#include <filesystem>
++#include <utility>
++
++#include <stdlib.h>
++
++using namespace cutefish;
++namespace fs = std::filesystem;
++using pdfpages::Error;
++
++// Readable by the user alone, and gone with the last work that uses it.
++struct PageEditor::Folder
++{
++    Folder()
++    {
++        std::error_code error;
++        std::string pattern = (fs::temp_directory_path(error) / "preview-XXXXXX").string();
++        if (::mkdtemp(pattern.data()))
++            path = pattern;
++    }
++    ~Folder()
++    {
++        std::error_code error;
++        if (!path.empty())
++            fs::remove_all(path, error);
++    }
++    Folder(const Folder&) = delete;
++    Folder& operator=(const Folder&) = delete;
++
++    std::string path;
++};
++
++PageEditor::PageEditor(std::string path, std::string password, int pageCount)
++    : m_path(std::move(path))
++    , m_password(std::move(password))
++    , m_pageCount(pageCount)
++    , m_folder(std::make_shared<Folder>())
++    , m_sources({{m_path, m_password}})
++{
++    State opened;
++    for (int i = 0; i < pageCount; ++i)
++        opened.pages.push_back({0, i});
++    m_saved = m_shown = opened.pages;
++    m_shownFile = m_path;
++    m_states.push_back(std::move(opened));
++}
++
++PageEditor::~PageEditor() = default;
++
++static std::set<int> range(int first, int count)
++{
++    std::set<int> numbers;
++    for (int i = 0; i < count; ++i)
++        numbers.insert(first + i);
++    return numbers;
++}
++
++bool PageEditor::isOriginal(const std::vector<PdfPageRef>& pages) const
++{
++    return pages == m_states.front().pages;
++}
++
++void PageEditor::turn(const std::set<int>& selected, int quarters)
++{
++    std::vector<PdfPageRef> list = pages();
++    for (const int page : selected) {
++        if (page >= 0 && page < int(list.size()))
++            list[size_t(page)].turns = ((list[size_t(page)].turns + quarters) % 4 + 4) % 4;
++    }
++    edit(std::move(list), selected, selected);
++}
++
++void PageEditor::remove(const std::set<int>& selected)
++{
++    std::vector<PdfPageRef> list;
++    for (size_t i = 0; i < pages().size(); ++i) {
++        if (!selected.contains(int(i)))
++            list.push_back(pages()[i]);
++    }
++    if (list.empty() || selected.empty())
++        return;
++    const int next = std::min(*selected.begin(), int(list.size()) - 1);
++    edit(std::move(list), selected, {next});
++}
++
++void PageEditor::move(const std::set<int>& selected, int before)
++{
++    std::vector<PdfPageRef> list;
++    std::vector<PdfPageRef> moved;
++    int at = before;
++    for (size_t i = 0; i < pages().size(); ++i) {
++        if (selected.contains(int(i))) {
++            moved.push_back(pages()[i]);
++            if (int(i) < before)
++                --at;
++        } else {
++            list.push_back(pages()[i]);
++        }
++    }
++    at = std::clamp(at, 0, int(list.size()));
++    list.insert(list.begin() + at, moved.begin(), moved.end());
++    edit(std::move(list), selected, range(at, int(moved.size())));
++}
++
++void PageEditor::insertBlank(int before, ui::SizeF size)
++{
++    std::vector<PdfPageRef> list = pages();
++    const int at = std::clamp(before, 0, int(list.size()));
++    // Numbered, so two of them are two pages.
++    list.insert(list.begin() + at, {-1, m_files++, 0, size.width, size.height});
++    edit(std::move(list), {std::max(0, at - 1)}, {at});
++}
++
++void PageEditor::insertFiles(const std::vector<std::string>& paths, int before)
++{
++    if (isBusy() || paths.empty())
++        return;
++    m_busy = true;
++    struct Result
++    {
++        Error error = Error::None;
++        std::string file;
++        std::vector<std::pair<PdfSource, int>> sources;
++    };
++    const int number = m_files;
++    m_files += int(paths.size());
++    m_job = base::ThreadPool::global().run(
++            [folder = m_folder, paths, number] {
++                Result result;
++                for (size_t i = 0; i < paths.size(); ++i) {
++                    const PdfSource source {folder->path + "/inserted-" + std::to_string(number + int(i)) + ".pdf", {}};
++                    std::error_code error;
++                    fs::copy_file(paths[i], source.path, error);
++                    const pdfpages::Inspection found = error ? pdfpages::Inspection {Error::Unreadable, 0}
++                                                             : pdfpages::inspect(source);
++                    if (found.error != Error::None) {
++                        result.error = found.error;
++                        result.file = paths[i];
++                        break;
++                    }
++                    result.sources.push_back({source, found.pageCount});
++                }
++                return result;
++            },
++            [this, before](Result result) {
++                m_busy = false;
++                if (result.error != Error::None) {
++                    fail(result.error, result.file);
++                    return;
++                }
++                std::vector<PdfPageRef> added;
++                for (const auto& [source, count] : result.sources) {
++                    m_sources.push_back(source);
++                    for (int i = 0; i < count; ++i)
++                        added.push_back({int(m_sources.size()) - 1, i});
++                }
++                std::vector<PdfPageRef> list = pages();
++                const int at = std::clamp(before, 0, int(list.size()));
++                list.insert(list.begin() + at, added.begin(), added.end());
++                edit(std::move(list), {std::max(0, at - 1)}, range(at, int(added.size())));
++            });
++}
++
++void PageEditor::edit(std::vector<PdfPageRef> list, std::set<int> before, std::set<int> after)
++{
++    if (isBusy() || list == pages())
++        return;
++    m_states.resize(m_index + 1);
++    m_states.push_back({std::move(list), std::move(before), after});
++    ++m_index;
++    compose(std::move(after));
++}
++
++void PageEditor::undo()
++{
++    if (isBusy() || !canUndo())
++        return;
++    --m_index;
++    compose(m_states[m_index + 1].before);
++}
++
++void PageEditor::redo()
++{
++    if (isBusy() || !canRedo())
++        return;
++    ++m_index;
++    compose(m_states[m_index].after);
++}
++
++void PageEditor::revert()
++{
++    edit(m_states.front().pages, {}, {});
++}
++
++void PageEditor::compose(std::set<int> selection)
++{
++    m_busy = true;
++    struct Result
++    {
++        Error error = Error::None;
++        std::string original;
++        std::string file;
++    };
++    const bool copies = m_sources.front().path == m_path;
++    const bool original = isOriginal(pages());
++    m_job = base::ThreadPool::global().run(
++            [folder = m_folder, sources = m_sources, list = pages(), number = m_files++, copies, original]() mutable {
++                Result result;
++                if (folder->path.empty())
++                    return Result {Error::Write, {}, {}};
++                if (copies) {
++                    const std::string copy = folder->path + "/original.pdf";
++                    std::error_code error;
++                    fs::copy_file(sources.front().path, copy, fs::copy_options::overwrite_existing, error);
++                    if (error)
++                        return Result {error == std::errc::no_space_on_device ? Error::Write : Error::Unreadable, {}, {}};
++                    sources.front().path = copy;
++                }
++                result.original = sources.front().path;
++                result.file = original ? result.original : folder->path + "/pages-" + std::to_string(number) + ".pdf";
++                if (!original)
++                    result.error = pdfpages::compose(sources, list, result.file);
++                return result;
++            },
++            [this, selection = std::move(selection)](Result result) {
++                if (!result.original.empty())
++                    m_sources.front().path = result.original;
++                if (result.error != Error::None) {
++                    m_busy = false;
++                    fail(result.error, m_path);
++                    return;
++                }
++                Composition composition {result.file, {}, selection};
++                for (const PdfPageRef& page : pages()) {
++                    const auto found = std::find(m_shown.begin(), m_shown.end(), page);
++                    composition.from.push_back(found == m_shown.end() ? -1 : int(found - m_shown.begin()));
++                }
++                m_composedFile = result.file;
++                if (onComposed)
++                    onComposed(composition);
++                else
++                    finished();
++            });
++}
++
++void PageEditor::finished()
++{
++    // The one shown before is of no more use, unless it is a source.
++    if (m_shownFile != m_path && m_shownFile != m_sources.front().path && m_shownFile != m_composedFile) {
++        std::error_code error;
++        fs::remove(m_shownFile, error);
++    }
++    m_shownFile = m_composedFile;
++    m_shown = pages();
++    m_shownIndex = m_index;
++    m_busy = false;
++}
++
++void PageEditor::fail(Error error, const std::string& file)
++{
++    // Back to what is on screen; an edit that failed is no step to redo.
++    if (m_index != m_shownIndex) {
++        if (m_index > m_shownIndex)
++            m_states.resize(m_shownIndex + 1);
++        m_index = m_shownIndex;
++    }
++    if (onFailed)
++        onFailed(error, file);
++}
++
++std::string PageEditor::extract(const std::set<int>& selected, const std::string& name)
++{
++    std::vector<PdfPageRef> list;
++    for (const int page : selected) {
++        if (page >= 0 && page < int(pages().size()))
++            list.push_back(pages()[size_t(page)]);
++    }
++    if (list.empty() || m_folder->path.empty())
++        return {};
++    // In a folder of its own, under the name it arrives with.
++    const fs::path folder = fs::path(m_folder->path) / ("dragged-" + std::to_string(m_files++));
++    std::error_code error;
++    fs::create_directory(folder, error);
++    const std::string file = (folder / name).string();
++    if (error || pdfpages::extract(m_sources, list, file) != Error::None)
++        return {};
++    return file;
++}
++
++void PageEditor::write(const std::string& path, std::function<void(int error)> done)
++{
++    m_writes = true;
++    m_writing = base::ThreadPool::global().run(
++            [folder = m_folder, file = m_shownFile, path] { return replaceFileWith(path, file); },
++            [this, done = std::move(done)](int error) {
++                m_writes = false;
++                done(error);
++            });
++}
++
++void PageEditor::save(std::function<void(int error)> done)
++{
++    write(m_path, [this, list = m_shown, done = std::move(done)](int error) {
++        if (!error) {
++            m_saved = list;
++            m_savedStamp = TurnSaver::fileStamp(m_path);
++        }
++        done(error);
++    });
++}
++
++void PageEditor::exportTo(const std::string& path, std::function<void(int error)> done)
++{
++    write(path, std::move(done));
++}
+diff --git a/src/pageeditor.h b/src/pageeditor.h
+new file mode 100644
+index 0000000..4c10d11
+--- /dev/null
++++ b/src/pageeditor.h
+@@ -0,0 +1,119 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "pdfpages.h"
++
++#include "base/signal.h"
++#include "base/thread_pool.h"
++
++#include <functional>
++#include <memory>
++#include <set>
++#include <string>
++#include <vector>
++
++// The pages of an open PDF being moved, turned, deleted and added. An edit
++// only changes a list of pages, which makes it cheap to undo; each list is put
++// together as a file in a folder of its own, for the window to show, and the
++// user's file is written when they save. The sources are copied there first,
++// so undoing works after saving and after an inserted file is gone.
++//
++// Places are those of the list as it is shown: an edit made while the last
++// one is not on screen yet has to wait, see isBusy().
++class PageEditor
++{
++public:
++    PageEditor(std::string path, std::string password, int pageCount);
++    ~PageEditor();
++
++    PageEditor(const PageEditor&) = delete;
++    PageEditor& operator=(const PageEditor&) = delete;
++
++    const std::string& path() const { return m_path; }
++    const std::string& password() const { return m_password; }
++    const std::vector<PdfPageRef>& pages() const { return m_states[m_index].pages; }
++    // Differs from the file as it was opened or last saved.
++    bool isEdited() const { return pages() != m_saved; }
++    // An edit is on its way to the screen, or the pages into a file.
++    bool isBusy() const { return m_busy || m_writes; }
++
++    // Quarters clockwise.
++    void turn(const std::set<int>& pages, int quarters);
++    // Never all of them: a PDF has a page.
++    void remove(const std::set<int>& pages);
++    // To before the page that is at `before` now, the count for the end.
++    void move(const std::set<int>& pages, int before);
++    void insertBlank(int before, cutefish::ui::SizeF size);
++    // Every page of these files.
++    void insertFiles(const std::vector<std::string>& paths, int before);
++
++    bool canUndo() const { return m_index > 0; }
++    bool canRedo() const { return m_index + 1 < m_states.size(); }
++    void undo();
++    void redo();
++    // As it was opened; can be undone.
++    void revert();
++
++    // These pages as a PDF file, for dragging them out; empty when that fails.
++    std::string extract(const std::set<int>& pages, const std::string& name);
++
++    // The pages as shown to the file, or to another one, which the document
++    // then does not become. done(0 or an errno value).
++    void save(std::function<void(int error)> done);
++    void exportTo(const std::string& path, std::function<void(int error)> done);
++    // The file as the last save left it, see TurnSaver::fileStamp().
++    const std::string& savedStamp() const { return m_savedStamp; }
++
++    struct Composition
++    {
++        std::string file;
++        // For each page its place in what was shown before, or -1 when it
++        // looks different or is new.
++        std::vector<int> from;
++        // What to select.
++        std::set<int> selection;
++    };
++    // A file to show; finished() once it is.
++    std::function<void(const Composition& composition)> onComposed;
++    void finished();
++    // An edit could not be made and is gone again.
++    std::function<void(pdfpages::Error error, const std::string& file)> onFailed;
++
++private:
++    struct Folder;
++    struct State
++    {
++        std::vector<PdfPageRef> pages;
++        // Selected when the edit is undone, and when it is made.
++        std::set<int> before;
++        std::set<int> after;
++    };
++
++    void edit(std::vector<PdfPageRef> pages, std::set<int> before, std::set<int> after);
++    void compose(std::set<int> selection);
++    void fail(pdfpages::Error error, const std::string& file);
++    bool isOriginal(const std::vector<PdfPageRef>& pages) const;
++    void write(const std::string& path, std::function<void(int error)> done);
++
++    std::string m_path;
++    std::string m_password;
++    int m_pageCount;
++    // Shared with the work under way, which may outlast the editor.
++    std::shared_ptr<Folder> m_folder;
++    std::vector<PdfSource> m_sources;
++    std::vector<State> m_states;
++    size_t m_index = 0;
++    std::vector<PdfPageRef> m_saved;
++    // On screen, and the file it is in.
++    size_t m_shownIndex = 0;
++    std::vector<PdfPageRef> m_shown;
++    std::string m_shownFile;
++    std::string m_composedFile;
++    int m_files = 0;
++    bool m_busy = false;
++    bool m_writes = false;
++    std::string m_savedStamp;
++    cutefish::base::Job m_job;
++    cutefish::base::Job m_writing;
++};
+diff --git a/src/pdfdocument.cpp b/src/pdfdocument.cpp
+index 3e66aa7..20eb9b8 100644
+--- a/src/pdfdocument.cpp
++++ b/src/pdfdocument.cpp
+@@ -15,13 +15,14 @@ using Urgency = PdfWorker::Urgency;
+ static constexpr size_t kPagesKept = 64;
+ static constexpr size_t kThumbnailBytes = size_t(64) * 1024 * 1024;
+ 
+-PdfDocument::PdfDocument(std::string path)
++PdfDocument::PdfDocument(std::string path, std::string password)
+     : m_path(std::move(path))
++    , m_password(std::move(password))
+     , m_worker(std::make_unique<PdfWorker>())
+     , m_pages(kPagesKept)
+     , m_thumbnails(kThumbnailBytes)
+ {
+-    m_opening = m_worker->open(m_path, {}, [this](int status) { opened(status); });
++    m_opening = m_worker->open(m_path, m_password, [this](int status) { opened(status); });
+ }
+ 
+ PdfDocument::~PdfDocument() = default;
+@@ -34,6 +35,7 @@ bool PdfDocument::isPdf(const std::string& path)
+ void PdfDocument::unlock(const std::string& password)
+ {
+     m_state = State::Opening;
++    m_password = password;
+     m_opening = m_worker->open(m_path, password, [this](int status) { opened(status); });
+ }
+ 
+@@ -173,6 +175,15 @@ const ui::RasterImage* PdfDocument::anyThumbnail(int page)
+     return entry ? &entry->image : nullptr;
+ }
+ 
++void PdfDocument::takeThumbnails(PdfDocument& other, const std::vector<int>& from)
++{
++    for (size_t page = 0; page < from.size(); ++page) {
++        const Thumbnail* entry = from[page] < 0 ? nullptr : other.m_thumbnails.find(from[page]);
++        if (entry)
++            m_thumbnails.insert(int(page), std::make_unique<Thumbnail>(*entry), entry->image.sizeInBytes());
++    }
++}
++
+ void PdfDocument::keepThumbnailRequests(int first, int last)
+ {
+     std::erase_if(m_thumbnailRequests,
+diff --git a/src/pdfdocument.h b/src/pdfdocument.h
+index c06a1cc..77b8caf 100644
+--- a/src/pdfdocument.h
++++ b/src/pdfdocument.h
+@@ -45,7 +45,7 @@ public:
+         Ready,
+     };
+ 
+-    explicit PdfDocument(std::string path);
++    explicit PdfDocument(std::string path, std::string password = {});
+     ~PdfDocument();
+ 
+     PdfDocument(const PdfDocument&) = delete;
+@@ -55,6 +55,8 @@ public:
+     static bool isPdf(const std::string& path);
+ 
+     const std::string& path() const { return m_path; }
++    // The one that opened it; empty when it needs none.
++    const std::string& password() const { return m_password; }
+     State state() const { return m_state; }
+     void unlock(const std::string& password);
+ 
+@@ -74,6 +76,9 @@ public:
+     const cutefish::ui::RasterImage* thumbnail(int page, cutefish::base::Size box);
+     // The page's thumbnail in whatever box it came, as a stand-in.
+     const cutefish::ui::RasterImage* anyThumbnail(int page);
++    // The thumbnails of a document with the same pages in other places, for
++    // the pages that look the same: for each page here its place there, or -1.
++    void takeThumbnails(PdfDocument& other, const std::vector<int>& from);
+     // Thumbnails asked for pages outside these are not drawn after all.
+     void keepThumbnailRequests(int first, int last);
+ 
+@@ -135,6 +140,7 @@ private:
+     PageData& data(int page);
+ 
+     std::string m_path;
++    std::string m_password;
+     std::unique_ptr<PdfWorker> m_worker;
+     State m_state = State::Opening;
+     std::vector<cutefish::ui::SizeF> m_sizes;
+diff --git a/src/pdfpages.cpp b/src/pdfpages.cpp
+new file mode 100644
+index 0000000..908121f
+--- /dev/null
++++ b/src/pdfpages.cpp
+@@ -0,0 +1,192 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "pdfpages.h"
++
++#include <qpdf/QPDF.hh>
++#include <qpdf/QPDFAcroFormDocumentHelper.hh>
++#include <qpdf/QPDFExc.hh>
++#include <qpdf/QPDFPageDocumentHelper.hh>
++#include <qpdf/QPDFPageLabelDocumentHelper.hh>
++#include <qpdf/QPDFPageObjectHelper.hh>
++#include <qpdf/QPDFWriter.hh>
++
++#include <map>
++#include <memory>
++#include <set>
++
++namespace pdfpages {
++
++// Thrown for what is wrong with a source, apart from qpdf's own errors.
++struct Failure
++{
++    Error error;
++};
++
++static std::shared_ptr<QPDF> openSource(const PdfSource& source)
++{
++    const std::shared_ptr<QPDF> pdf = QPDF::create();
++    pdf->setSuppressWarnings(true);
++    try {
++        pdf->processFile(source.path.c_str(), source.password.empty() ? nullptr : source.password.c_str());
++        // Reads the page tree, so a file without a usable one fails here.
++        pdf->getAllPages();
++    } catch (const QPDFExc& error) {
++        throw Failure {error.getErrorCode() == qpdf_e_password ? Error::Password : Error::Unreadable};
++    } catch (const std::exception&) {
++        throw Failure {Error::Unreadable};
++    }
++    return pdf;
++}
++
++static QPDFPageObjectHelper blankPage(QPDF& pdf, const PdfPageRef& page)
++{
++    QPDFObjectHandle object = QPDFObjectHandle::newDictionary();
++    object.replaceKey("/Type", QPDFObjectHandle::newName("/Page"));
++    object.replaceKey("/MediaBox",
++                      QPDFObjectHandle::newArray(QPDFObjectHandle::Rectangle(0, 0, page.width, page.height)));
++    object.replaceKey("/Resources", QPDFObjectHandle::newDictionary());
++    return QPDFPageObjectHelper(pdf.makeIndirectObject(object));
++}
++
++// Adds the pages at the end of `target`. Pages of the source `own`, which is
++// `target` itself, go back in as they were.
++static void addPages(QPDF& target, const std::vector<PdfSource>& sources, const std::vector<PdfPageRef>& pages, int own,
++                     const std::vector<QPDFPageObjectHelper>& ownPages, std::map<int, std::shared_ptr<QPDF>>& opened)
++{
++    QPDFPageDocumentHelper document(target);
++    QPDFAcroFormDocumentHelper form(target);
++    std::map<int, std::vector<QPDFPageObjectHelper>> pagesOf;
++    std::map<int, std::unique_ptr<QPDFAcroFormDocumentHelper>> forms;
++    for (const PdfPageRef& ref : pages) {
++        if (ref.source < 0) {
++            document.addPage(blankPage(target, ref), false);
++        } else if (ref.source == own) {
++            document.addPage(ownPages.at(size_t(ref.page)), false);
++        } else {
++            std::shared_ptr<QPDF>& source = opened[ref.source];
++            if (!source) {
++                source = openSource(sources.at(size_t(ref.source)));
++                QPDFPageDocumentHelper helper(*source);
++                helper.pushInheritedAttributesToPage();
++                pagesOf[ref.source] = helper.getAllPages();
++                forms[ref.source] = std::make_unique<QPDFAcroFormDocumentHelper>(*source);
++            }
++            const QPDFPageObjectHelper& from = pagesOf[ref.source].at(size_t(ref.page));
++            document.addPage(from, false);
++            // Form fields with names of their own in the document.
++            form.fixCopiedAnnotations(target.getAllPages().back(), from.getObjectHandle(), *forms[ref.source]);
++        }
++        if (ref.turns % 4 != 0)
++            QPDFPageObjectHelper(target.getAllPages().back()).rotatePage(ref.turns * 90, true);
++    }
++}
++
++static Error write(QPDF& pdf, const std::string& target)
++{
++    try {
++        QPDFWriter writer(pdf, target.c_str());
++        writer.write();
++    } catch (const std::exception&) {
++        return Error::Write;
++    }
++    return Error::None;
++}
++
++Inspection inspect(const PdfSource& source)
++{
++    try {
++        return {Error::None, int(openSource(source)->getAllPages().size())};
++    } catch (const Failure& failure) {
++        return {failure.error, 0};
++    }
++}
++
++Error compose(const std::vector<PdfSource>& sources, const std::vector<PdfPageRef>& pages, const std::string& target)
++{
++    try {
++        const std::shared_ptr<QPDF> pdf = openSource(sources.at(0));
++        if (pdf->isEncrypted() && !pdf->ownerPasswordMatched() && !pdf->allowModifyAssembly())
++            return Error::Restricted;
++
++        QPDFPageDocumentHelper document(*pdf);
++        document.pushInheritedAttributesToPage();
++        const std::vector<QPDFPageObjectHelper> own = document.getAllPages();
++
++        // Page numbers of the document's own go with their pages.
++        std::vector<QPDFObjectHandle> labels;
++        QPDFPageLabelDocumentHelper numbering(*pdf);
++        const bool labelled = numbering.hasPageLabels();
++        if (labelled) {
++            for (const PdfPageRef& ref : pages)
++                labels.push_back(ref.source == 0 ? numbering.getLabelForPage(ref.page) : QPDFObjectHandle::newNull());
++        }
++
++        std::set<int> kept;
++        for (const PdfPageRef& ref : pages) {
++            if (ref.source == 0)
++                kept.insert(ref.page);
++        }
++        // Fields of the pages left out, unless a page that stays shows them too.
++        QPDFAcroFormDocumentHelper form(*pdf);
++        if (form.hasAcroForm()) {
++            std::set<QPDFObjGen> gone;
++            std::set<QPDFObjGen> staying;
++            for (size_t i = 0; i < own.size(); ++i) {
++                for (const QPDFAnnotationObjectHelper& widget : form.getWidgetAnnotationsForPage(own[i])) {
++                    const QPDFObjGen field = form.getFieldForAnnotation(widget).getObjectHandle().getObjGen();
++                    (kept.contains(int(i)) ? staying : gone).insert(field);
++                }
++            }
++            for (const QPDFObjGen& field : staying)
++                gone.erase(field);
++            if (!gone.empty())
++                form.removeFormFields(gone);
++        }
++
++        for (const QPDFPageObjectHelper& page : own)
++            document.removePage(page);
++        std::map<int, std::shared_ptr<QPDF>> opened;
++        addPages(*pdf, sources, pages, 0, own, opened);
++
++        // An outline or a link still pointing at a page left out would keep it
++        // in the file, where it could be read.
++        for (size_t i = 0; i < own.size(); ++i) {
++            if (!kept.contains(int(i)))
++                pdf->replaceObject(own[i].getObjectHandle().getObjGen(), QPDFObjectHandle::newNull());
++        }
++
++        if (labelled) {
++            QPDFObjectHandle numbers = QPDFObjectHandle::newArray();
++            for (size_t i = 0; i < labels.size(); ++i) {
++                numbers.appendItem(QPDFObjectHandle::newInteger(static_cast<long long>(i)));
++                numbers.appendItem(labels[i].isDictionary() ? labels[i] : QPDFObjectHandle::newDictionary());
++            }
++            QPDFObjectHandle tree = QPDFObjectHandle::newDictionary();
++            tree.replaceKey("/Nums", numbers);
++            pdf->getRoot().replaceKey("/PageLabels", tree);
++        }
++        return write(*pdf, target);
++    } catch (const Failure& failure) {
++        return failure.error;
++    } catch (const std::exception&) {
++        return Error::Unreadable;
++    }
++}
++
++Error extract(const std::vector<PdfSource>& sources, const std::vector<PdfPageRef>& pages, const std::string& target)
++{
++    try {
++        const std::shared_ptr<QPDF> pdf = QPDF::create();
++        pdf->setSuppressWarnings(true);
++        pdf->emptyPDF();
++        std::map<int, std::shared_ptr<QPDF>> opened;
++        addPages(*pdf, sources, pages, -2, {}, opened);
++        return write(*pdf, target);
++    } catch (const Failure& failure) {
++        return failure.error;
++    } catch (const std::exception&) {
++        return Error::Unreadable;
++    }
++}
++
++} // namespace pdfpages
+diff --git a/src/pdfpages.h b/src/pdfpages.h
+new file mode 100644
+index 0000000..705cfc5
+--- /dev/null
++++ b/src/pdfpages.h
+@@ -0,0 +1,66 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "ui/geometry.h"
++
++#include <string>
++#include <vector>
++
++// A PDF file pages come from.
++struct PdfSource
++{
++    std::string path;
++    std::string password;
++};
++
++// A page of an edited document: one of a source, or a blank one.
++struct PdfPageRef
++{
++    // The place among the sources, the document itself being the first; -1
++    // for a blank page.
++    int source = 0;
++    int page = 0;
++    // Quarters clockwise on top of the page's own, 0 to 3.
++    int turns = 0;
++    // A blank page's size in points, and what tells it from the others.
++    double width = 0;
++    double height = 0;
++
++    bool operator==(const PdfPageRef&) const = default;
++};
++
++// Making PDF files out of the pages of others, with qpdf: text, images, links,
++// forms and annotations stay what they are, nothing is drawn again. On any
++// thread; the sources are only read.
++namespace pdfpages {
++
++enum class Error {
++    None,
++    // Missing, damaged beyond reading, or not a PDF.
++    Unreadable,
++    // Protected by a password, and none or a wrong one was given.
++    Password,
++    // The document's author allows no change of its pages.
++    Restricted,
++    // The new file could not be written.
++    Write,
++};
++
++struct Inspection
++{
++    Error error = Error::None;
++    int pageCount = 0;
++};
++Inspection inspect(const PdfSource& source);
++
++// The first source with these pages in place of its own, in this order. What
++// belongs to the document stays: its title and author, outline, forms and its
++// encryption. Pages left out are gone from the file with their form fields.
++// Each page of the first source at most once.
++Error compose(const std::vector<PdfSource>& sources, const std::vector<PdfPageRef>& pages, const std::string& target);
++
++// A new document of these pages alone.
++Error extract(const std::vector<PdfSource>& sources, const std::vector<PdfPageRef>& pages, const std::string& target);
++
++} // namespace pdfpages
+diff --git a/src/replacefile.cpp b/src/replacefile.cpp
+new file mode 100644
+index 0000000..59d014e
+--- /dev/null
++++ b/src/replacefile.cpp
+@@ -0,0 +1,120 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "replacefile.h"
++
++#include <cerrno>
++#include <filesystem>
++#include <vector>
++
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <sys/xattr.h>
++#include <unistd.h>
++
++namespace fs = std::filesystem;
++
++// Read before there are other threads: asking for it means setting it.
++static const mode_t kNewFileMode = [] {
++    const mode_t mask = ::umask(0);
++    ::umask(mask);
++    return mode_t(0666 & ~mask);
++}();
++
++std::string realFile(const std::string& path)
++{
++    std::error_code error;
++    const fs::path real = fs::canonical(path, error);
++    return error ? path : real.string();
++}
++
++// What the folder's file system does not take is left out.
++static void copyAttributes(const std::string& from, int to)
++{
++    const ssize_t size = ::listxattr(from.c_str(), nullptr, 0);
++    if (size <= 0)
++        return;
++    std::string names(size_t(size), '\0');
++    const ssize_t listed = ::listxattr(from.c_str(), names.data(), names.size());
++    for (size_t at = 0; listed > 0 && at < size_t(listed);) {
++        const std::string name = names.c_str() + at;
++        at += name.size() + 1;
++        const ssize_t length = ::getxattr(from.c_str(), name.c_str(), nullptr, 0);
++        if (length < 0)
++            continue;
++        std::string value(size_t(length), '\0');
++        const ssize_t read = ::getxattr(from.c_str(), name.c_str(), value.data(), value.size());
++        if (read >= 0)
++            (void)::fsetxattr(to, name.c_str(), value.data(), size_t(read), 0);
++    }
++}
++
++static int writeAll(int fd, const char* data, size_t size)
++{
++    while (size > 0) {
++        const ssize_t n = ::write(fd, data, size);
++        if (n < 0 && errno != EINTR)
++            return errno;
++        if (n > 0) {
++            data += n;
++            size -= size_t(n);
++        }
++    }
++    return 0;
++}
++
++int replaceFile(const std::string& path, const std::function<int(int fd)>& write)
++{
++    const fs::path file(realFile(path));
++    struct stat st;
++    const bool exists = ::stat(file.c_str(), &st) == 0;
++    if (!exists && errno != ENOENT)
++        return errno;
++    std::string temporary = (file.parent_path() / ("." + file.filename().string() + ".XXXXXX")).string();
++    const int fd = ::mkostemp(temporary.data(), O_CLOEXEC);
++    if (fd < 0)
++        return errno;
++    int error = write(fd);
++    if (!error && exists)
++        copyAttributes(file.string(), fd);
++    const mode_t mode = exists ? st.st_mode & 07777 : kNewFileMode;
++    // After the attributes: an access list among them would change it.
++    if (!error && ::fchmod(fd, mode) != 0)
++        error = errno;
++    if (!error && ::fsync(fd) != 0)
++        error = errno;
++    if (::close(fd) != 0 && !error)
++        error = errno;
++    if (!error && ::rename(temporary.c_str(), file.c_str()) != 0)
++        error = errno;
++    if (error)
++        ::unlink(temporary.c_str());
++    return error;
++}
++
++int replaceFile(const std::string& path, const std::string& bytes)
++{
++    return replaceFile(path, [&bytes](int fd) { return writeAll(fd, bytes.data(), bytes.size()); });
++}
++
++int replaceFileWith(const std::string& path, const std::string& source)
++{
++    const int in = ::open(source.c_str(), O_RDONLY | O_CLOEXEC);
++    if (in < 0)
++        return errno;
++    const int error = replaceFile(path, [in](int fd) {
++        std::vector<char> buffer(size_t(1) << 20);
++        for (;;) {
++            const ssize_t n = ::read(in, buffer.data(), buffer.size());
++            if (n < 0 && errno == EINTR)
++                continue;
++            if (n < 0)
++                return errno;
++            if (n == 0)
++                return 0;
++            if (const int failed = writeAll(fd, buffer.data(), size_t(n)))
++                return failed;
++        }
++    });
++    ::close(in);
++    return error;
++}
+diff --git a/src/replacefile.h b/src/replacefile.h
+new file mode 100644
+index 0000000..4f8ba63
+--- /dev/null
++++ b/src/replacefile.h
+@@ -0,0 +1,19 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <functional>
++#include <string>
++
++// The file a path names, through any symbolic links: that is what is
++// replaced, in its own folder.
++std::string realFile(const std::string& path);
++
++// Replaces the file by a new one in its folder, renamed over it once it is
++// complete, with the old one's permissions and extended attributes, where the
++// Finder tags are. A file that is not there is made. write(descriptor) writes
++// the content and returns 0 or an errno value, as this does; any thread.
++int replaceFile(const std::string& path, const std::function<int(int fd)>& write);
++// With these bytes, or with the content of another file.
++int replaceFile(const std::string& path, const std::string& bytes);
++int replaceFileWith(const std::string& path, const std::string& source);
+diff --git a/src/rotation.cpp b/src/rotation.cpp
+index e0a70e4..3b9b2a7 100644
+--- a/src/rotation.cpp
++++ b/src/rotation.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
+ #include "rotation.h"
++#include "replacefile.h"
+ 
+ #include "base/file.h"
+ 
+@@ -33,15 +34,6 @@ bool turnsType(const std::string& mimeType)
+     return mimeType == "image/jpeg" || mimeType == "image/png";
+ }
+ 
+-// The file a path names, through any symbolic links: that is what is
+-// replaced, in its own folder.
+-static std::string realFile(const std::string& path)
+-{
+-    std::error_code error;
+-    const fs::path real = fs::canonical(path, error);
+-    return error ? path : real.string();
+-}
+-
+ bool canTurn(const std::string& path, const std::string& mimeType)
+ {
+     const std::string file = realFile(path);
+@@ -61,37 +53,6 @@ int turnedOrientation(int orientation, int quarterTurns)
+     return orientation;
+ }
+ 
+-// Replaces the file with these bytes through a new file in its folder,
+-// renamed over it, with its permissions.
+-static int replaceFile(const std::string& path, const std::string& bytes)
+-{
+-    struct stat st;
+-    if (::stat(path.c_str(), &st) != 0)
+-        return errno;
+-    const fs::path file(path);
+-    std::string temporary = (file.parent_path() / ("." + file.filename().string() + ".XXXXXX")).string();
+-    const int fd = ::mkstemp(temporary.data());
+-    if (fd < 0)
+-        return errno;
+-    int error = ::fchmod(fd, st.st_mode & 07777) == 0 ? 0 : errno;
+-    for (size_t written = 0; !error && written < bytes.size();) {
+-        const ssize_t n = ::write(fd, bytes.data() + written, bytes.size() - written);
+-        if (n < 0 && errno != EINTR)
+-            error = errno;
+-        else if (n > 0)
+-            written += size_t(n);
+-    }
+-    if (!error && ::fsync(fd) != 0)
+-        error = errno;
+-    if (::close(fd) != 0 && !error)
+-        error = errno;
+-    if (!error && ::rename(temporary.c_str(), path.c_str()) != 0)
+-        error = errno;
+-    if (error)
+-        ::unlink(temporary.c_str());
+-    return error;
+-}
+-
+ // Byte order of the TIFF structure inside an Exif segment.
+ struct Tiff
+ {
+diff --git a/src/views/pdfpage.cpp b/src/views/pdfpage.cpp
+index 9861ac6..8f72e04 100644
+--- a/src/views/pdfpage.cpp
++++ b/src/views/pdfpage.cpp
+@@ -6,6 +6,7 @@
+ #include "passworddialog.h"
+ #include "pdfview.h"
+ 
++#include "base/event_loop.h"
+ #include "base/i18n.h"
+ #include "ui/cell_layout.h"
+ #include "ui/dialog_window.h"
+@@ -15,6 +16,7 @@
+ 
+ #include <algorithm>
+ #include <filesystem>
++#include <utility>
+ 
+ using namespace cutefish;
+ using cutefish::i18n::format;
+@@ -67,6 +69,8 @@ void PdfPage::load(const std::string& path)
+     m_path = path;
+     m_view->setDocument(nullptr);
+     m_subscriptions.clear();
++    m_incomingChanged = {};
++    m_incoming.reset();
+     m_password.reset();
+     if (m_document && onDocumentReplaced)
+         onDocumentReplaced();
+@@ -81,6 +85,8 @@ void PdfPage::clear()
+     closeCards();
+     m_view->setDocument(nullptr);
+     m_subscriptions.clear();
++    m_incomingChanged = {};
++    m_incoming.reset();
+     m_password.reset();
+     if (m_document && onDocumentReplaced)
+         onDocumentReplaced();
+@@ -89,6 +95,54 @@ void PdfPage::clear()
+     updateMessage();
+ }
+ 
++void PdfPage::replaceDocument(const std::string& file, std::vector<int> from, int page, std::function<void(bool read)> done)
++{
++    m_incoming = std::make_unique<PdfDocument>(file, m_document->password());
++    m_incomingChanged = m_incoming->stateChanged.connect([this, from = std::move(from), page, done = std::move(done)] {
++        if (m_incoming->state() == PdfDocument::State::Opening)
++            return;
++        // Not from inside the signal of the document that is moved.
++        base::EventLoop::current()->post([this, alive = std::weak_ptr<char>(m_alive), incoming = m_incoming.get(), from,
++                                          page, done] {
++            if (alive.expired() || m_incoming.get() != incoming)
++                return;
++            m_incomingChanged = {};
++            const bool read = m_incoming->state() == PdfDocument::State::Ready;
++            if (read)
++                takeIncoming(from, page);
++            else
++                m_incoming.reset();
++            done(read);
++        });
++    });
++}
++
++void PdfPage::takeIncoming(const std::vector<int>& from, int page)
++{
++    const bool fitted = m_view->isFitted();
++    const double zoom = m_view->zoom();
++    const ui::PointF position = m_view->scrollPosition();
++    m_incoming->takeThumbnails(*m_document, from);
++    m_subscriptions.clear();
++    // Until the view and the sidebar have the new one.
++    const std::unique_ptr<PdfDocument> old = std::exchange(m_document, std::move(m_incoming));
++    m_subscriptions.push_back(m_document->stateChanged.connect([this] { stateChanged(); }));
++    m_subscriptions.push_back(m_document->searchChanged.connect([this] { searchChanged(); }));
++    m_view->setDocument(m_document.get());
++    if (!fitted)
++        m_view->zoomTo(zoom, m_view->center(), false);
++    m_view->setScrollPosition(position);
++    if (page >= 0)
++        m_view->goToPage(std::min(page, m_document->pageCount() - 1));
++    if (m_find->isVisible() && !m_find->text().empty())
++        m_document->setSearch(m_find->text(), m_view->currentPage());
++    if (m_goToPage->isVisible())
++        closeCards();
++    updateMessage();
++    if (onDocumentEdited)
++        onDocumentEdited();
++}
++
+ void PdfPage::setTopInset(double inset)
+ {
+     if (inset == m_view->topInset())
+diff --git a/src/views/pdfpage.h b/src/views/pdfpage.h
+index d8e6c22..0eda7cd 100644
+--- a/src/views/pdfpage.h
++++ b/src/views/pdfpage.h
+@@ -37,6 +37,12 @@ public:
+     void load(const std::string& path);
+     void clear();
+     void retranslate();
++    // Another file in place of the document shown, which has the same pages
++    // moved, turned, fewer or more: what is on screen stays until the new one
++    // is read, then the zoom and the place do, or `page` is gone to unless it
++    // is -1. `from` as in PdfDocument::takeThumbnails(). done(whether it could
++    // be read); path() stays.
++    void replaceDocument(const std::string& file, std::vector<int> from, int page, std::function<void(bool read)> done);
+ 
+     // Null before load().
+     PdfDocument* document() const { return m_document.get(); }
+@@ -64,6 +70,8 @@ public:
+     std::function<void()> onStateChanged;
+     // The document is about to go, for a new one or none.
+     std::function<void()> onDocumentReplaced;
++    // replaceDocument() put the new one up; the old one is about to go.
++    std::function<void()> onDocumentEdited;
+ 
+ protected:
+     void layout() override;
+@@ -71,12 +79,17 @@ protected:
+ private:
+     void stateChanged();
+     void searchChanged();
++    void takeIncoming(const std::vector<int>& from, int page);
+     void closeCards();
+     void updateMessage();
+ 
+     std::string m_path;
+     std::unique_ptr<PdfDocument> m_document;
+     std::vector<cutefish::base::Subscription> m_subscriptions;
++    // On its way in place of the document.
++    std::unique_ptr<PdfDocument> m_incoming;
++    cutefish::base::Subscription m_incomingChanged;
++    std::shared_ptr<char> m_alive = std::make_shared<char>();
+     PdfView* m_view;
+     FindCard* m_find;
+     GoToPageCard* m_goToPage;
+diff --git a/src/views/previewmenus.cpp b/src/views/previewmenus.cpp
+index b538270..2d0e0c9 100644
+--- a/src/views/previewmenus.cpp
++++ b/src/views/previewmenus.cpp
+@@ -60,25 +60,49 @@ void PreviewWindow::buildMainMenu()
+     file->addSeparator();
+     const size_t closeWindow = file->addItem(tr("Close Window"), [this] { close(); });
+     file->setItemKeyEquivalent(closeWindow, "w", ctrl);
++    const size_t saveRow = file->addItem(tr("Save"), [this] { save(); });
++    file->setItemKeyEquivalent(saveRow, "s", ctrl);
++    const size_t exportRow = file->addItem(tr("Export as PDF…"), [this] { exportDialog(); });
++    const size_t revertRow = exportRow + 1;
++    ui::Menu* revertTo = file->addSubmenu(tr("Revert To"));
++    // TRANSLATORS: in the menu "Revert To": the document as it was when it was opened.
++    revertTo->addItem(tr("Last Opened"), [this] { revert(); });
+     file->addSeparator();
+     const size_t show = file->addItem(tr("Show in Files"), [this] { showInFiles(); });
+     const size_t trash = file->addItem(tr("Move to Trash"), [this] { moveToTrash(); });
+-    file->onAboutToShow = [this, file, recentRow, show, trash] {
++    file->onAboutToShow = [this, file, pdf, recentRow, saveRow, exportRow, revertRow, show, trash] {
++        file->setItemEnabled(saveRow, isEdited());
++        file->setItemEnabled(exportRow, pdf());
++        file->setItemEnabled(revertRow, canUndo());
+         file->setItemEnabled(recentRow, !m_application.settings().recentFiles().empty());
+         file->setItemEnabled(show, !isWelcome());
+         file->setItemEnabled(trash, !isWelcome());
+         // The trash key differs between the two shortcut conventions, as in Files.
+-        if (ui::commandKeys())
++        // For a PDF it deletes pages.
++        if (!isWelcome() && m_kind == DocumentKind::Pdf)
++            file->setItemKeyEquivalent(trash, {}, 0);
++        else if (ui::commandKeys())
+             file->setItemKeyEquivalent(trash, "BackSpace", ui::ControlModifier);
+         else
+             file->setItemKeyEquivalent(trash, "Delete", 0);
+     };
+ 
+     ui::Menu* edit = m_mainMenu->addSubmenu(tr("Edit"));
++    const size_t undoRow = edit->addItem(tr("Undo"), [this] { undo(); });
++    edit->setItemKeyEquivalent(undoRow, "z", ctrl);
++    const size_t redoRow = edit->addItem(tr("Redo"), [this] { redo(); });
++    edit->setItemKeyEquivalent(redoRow, "z", ctrl | shift);
++    edit->addSeparator();
+     const size_t copyRow = edit->addItem(tr("Copy"), [this] { copy(); });
+     edit->setItemKeyEquivalent(copyRow, "c", ctrl);
+     const size_t selectAll = edit->addItem(tr("Select All"), [this] { this->selectAll(); });
+     edit->setItemKeyEquivalent(selectAll, "a", ctrl);
++    const size_t remove = edit->addItem(tr("Delete"), [this] { deletePages(); });
++    edit->addSeparator();
++    const size_t insertRow = remove + 2;
++    ui::Menu* insert = edit->addSubmenu(tr("Insert"));
++    insert->addItem(tr("Blank Page"), [this] { insertBlankPage(); });
++    insert->addItem(tr("Page from File…"), [this] { insertPagesDialog(); });
+     edit->addSeparator();
+     const size_t find = edit->addItem(tr("Find…"), [this] { showFind(); });
+     edit->setItemKeyEquivalent(find, "f", ctrl);
+@@ -86,7 +110,16 @@ void PreviewWindow::buildMainMenu()
+     edit->setItemKeyEquivalent(findNext, "g", ctrl);
+     const size_t findPrevious = edit->addItem(tr("Find Previous"), [this] { this->findNext(true); });
+     edit->setItemKeyEquivalent(findPrevious, "g", ctrl | shift);
+-    edit->onAboutToShow = [this, edit, image, pdf, copyRow, selectAll, find, findNext, findPrevious] {
++    edit->onAboutToShow = [this, edit, image, pdf, undoRow, redoRow, copyRow, selectAll, remove, insertRow, find,
++                           findNext, findPrevious] {
++        edit->setItemEnabled(undoRow, canUndo());
++        edit->setItemEnabled(redoRow, canRedo());
++        edit->setItemEnabled(remove, canDeletePages());
++        if (ui::commandKeys())
++            edit->setItemKeyEquivalent(remove, "BackSpace", ui::ControlModifier);
++        else
++            edit->setItemKeyEquivalent(remove, "Delete", 0);
++        edit->setItemEnabled(insertRow, pdf());
+         edit->setItemEnabled(copyRow, image() || (pdf() && m_root->pdf->view()->hasSelection()));
+         // Text and search are a PDF's.
+         for (const size_t row : {selectAll, find, findNext, findPrevious})
+@@ -198,10 +231,17 @@ void PreviewWindow::bindShortcuts()
+     window.addShortcut(ctrl | ui::AltModifier, ui::key::letter('g'), [this] { showGoToPage(); });
+     window.addShortcut(ctrl, ui::key::letter('l'), [this] { rotate(-1); });
+     window.addShortcut(ctrl, ui::key::letter('r'), [this] { rotate(1); });
+-    window.addShortcut(none, ui::key::Delete, [this] { moveToTrash(); });
++    window.addShortcut(none, ui::key::Delete, [this] { deleteKey(); });
++    window.addShortcut(none, ui::key::BackSpace, [this] {
++        if (m_kind == DocumentKind::Pdf)
++            deletePages();
++    });
++    window.addShortcut(ctrl, ui::key::letter('z'), [this] { undo(); });
++    window.addShortcut(ctrl | shift, ui::key::letter('z'), [this] { redo(); });
++    window.addShortcut(ctrl, ui::key::letter('s'), [this] { save(); });
+     window.addShortcut(ctrl, ui::key::BackSpace, [this] {
+         if (ui::commandKeys())
+-            moveToTrash();
++            deleteKey();
+     });
+     window.addShortcut(ctrl, ui::key::letter('o'), [this] { openDialog(); });
+     window.addShortcut(ctrl, ui::key::letter('w'), [this] { close(); });
+diff --git a/src/views/previewroot.cpp b/src/views/previewroot.cpp
+index bd4c3e6..52cba69 100644
+--- a/src/views/previewroot.cpp
++++ b/src/views/previewroot.cpp
+@@ -131,7 +131,6 @@ void PreviewWindow::HeaderRow::layout()
+     }
+     // The window shows only whole device pixels of a fractional width.
+     double right = (std::floor(geometry().width * scale) - std::round(kHeaderInset * scale)) / scale;
+-    // Rotate for an image, search for a PDF, in one place.
+     if (tools->isVisible()) {
+         right = snap(right - plateWidth(tools));
+         place(tools, right, top);
+@@ -213,6 +212,11 @@ PreviewWindow::Root::Root(PreviewWindow& owner)
+     };
+ }
+ 
++bool PreviewWindow::Root::canDrop(const ui::DropOffer& offer) const
++{
++    return !Sidebar::dragsPages(offer) && FileDropArea::canDrop(offer);
++}
++
+ double PreviewWindow::Root::sidebarWidth() const
+ {
+     const double widest = std::max(Sidebar::kMinimumWidth,
+diff --git a/src/views/previewroot.h b/src/views/previewroot.h
+index 892ca8a..c5bcfd6 100644
+--- a/src/views/previewroot.h
++++ b/src/views/previewroot.h
+@@ -109,6 +109,8 @@ protected:
+     void layout() override;
+     void paint(cutefish::ui::Painter& painter) override;
+     void hoverMove(const cutefish::ui::PointerEvent& event) override;
++    // Not pages dragged out of a sidebar: those go into one, or out.
++    bool canDrop(const cutefish::ui::DropOffer& offer) const override;
+ 
+ private:
+     PreviewWindow& m_owner;
+diff --git a/src/views/previewwindow.cpp b/src/views/previewwindow.cpp
+index 89ed420..8fcbd04 100644
+--- a/src/views/previewwindow.cpp
++++ b/src/views/previewwindow.cpp
+@@ -5,12 +5,14 @@
+ #include "application.h"
+ #include "imagepage.h"
+ #include "imagesequence.h"
++#include "pageeditor.h"
+ #include "pdfdocument.h"
+ #include "pdfpage.h"
+ #include "pdfview.h"
+ #include "previewroot.h"
+ #include "rotation.h"
+ #include "turnsaver.h"
++#include "savedialog.h"
+ #include "shortcutsdialog.h"
+ #include "sidebar.h"
+ #include "welcomepage.h"
+@@ -27,6 +29,7 @@
+ #include "ui/application.h"
+ #include "ui/clipboard.h"
+ #include "ui/color_provider.h"
++#include "ui/dialog_window.h"
+ #include "ui/file_chooser.h"
+ #include "ui/header_button.h"
+ #include "ui/image.h"
+@@ -84,6 +87,11 @@ PreviewWindow::PreviewWindow(Application& application)
+     page->viewer()->onContextMenuRequested = [this](ui::PointF position) { openContextMenu(position); };
+     m_root->pdf->onStateChanged = [this] { pdfStateChanged(); };
+     m_root->pdf->onDocumentReplaced = [this] { m_root->sidebar->setDocument(nullptr); };
++    m_root->pdf->onDocumentEdited = [this] {
++        *m_jump = PdfRequest();
++        m_root->sidebar->updateDocument(m_root->pdf->document());
++        updateHeader();
++    };
+     PdfView* pages = m_root->pdf->view();
+     pages->onCurrentPageChanged = [this] { updateHeader(); };
+     pages->onContextMenuRequested = [this](ui::PointF position, const std::string& uri) {
+@@ -91,6 +99,19 @@ PreviewWindow::PreviewWindow(Application& application)
+     };
+     pages->onOpenUri = [this](const std::string& uri) { m_application.openUri(uri, m_window.get()); };
+     m_root->sidebar->onActivated = [this](int index) { goTo(index); };
++    m_root->sidebar->onContextMenuRequested = [this](ui::PointF position) { openPagesContextMenu(position); };
++    m_root->sidebar->onPagesMoved = [this](const std::set<int>& moved, int before) { movePages(moved, before); };
++    m_root->sidebar->onFilesDropped = [this](const std::vector<std::string>& paths, int before) {
++        insertFiles(paths, before);
++    };
++    m_root->sidebar->pagesFile = [this](const std::set<int>& dragged) {
++        PageEditor* pagesEditor = editor();
++        if (!pagesEditor || pagesEditor->isBusy())
++            return std::string();
++        const std::string name = std::filesystem::path(m_root->pdf->path()).stem().string();
++        // TRANSLATORS: the name of a PDF file made of pages dragged out of {name}; the extension is added.
++        return pagesEditor->extract(dragged, format(tr("{name} (dragged)"), {{"name", name}}) + ".pdf");
++    };
+     m_root->sidebar->onDestinationActivated = [this](const pdf::Destination& destination) {
+         PdfDocument* document = m_root->pdf->document();
+         if (!document)
+@@ -267,6 +288,7 @@ void PreviewWindow::show(const std::vector<std::string>& paths)
+     m_sequenceConnections.push_back(m_sequence->currentWritten.connect([this] { currentWritten(); }));
+     m_kind = paths.size() == 1 && PdfDocument::isPdf(paths.front()) ? DocumentKind::Pdf : DocumentKind::Image;
+     m_opened = std::set<std::string>(paths.begin(), paths.end());
++    forgetEdits();
+     m_mapPending = !m_mapped;
+     if (m_kind == DocumentKind::Pdf) {
+         // Until the document says how many pages it has.
+@@ -303,6 +325,9 @@ void PreviewWindow::raise(const std::string& activationToken)
+ 
+ void PreviewWindow::sequenceChanged()
+ {
++    // The file went, the changes to it are still here to be saved.
++    if (m_sequence->isEmpty() && isEdited() && !m_trashing)
++        return;
+     if (m_sequence->isEmpty()) {
+         // Not from inside the sequence's own signal.
+         base::EventLoop::current()->post([this, alive = std::weak_ptr<bool>(m_alive)] {
+@@ -312,6 +337,8 @@ void PreviewWindow::sequenceChanged()
+             m_sequence.reset();
+             // The next file sizes the window again, as the first one did.
+             m_sized = false;
++            m_trashing = false;
++            forgetEdits();
+             m_kind = DocumentKind::Image;
+             m_root->image->clear();
+             m_root->pdf->clear();
+@@ -423,7 +450,7 @@ void PreviewWindow::updateHeader()
+                                   {{"index", std::to_string(index + 1)}, {"count", std::to_string(count())}}));
+     row->showsPage = pdf && m_root->pdf->isReady();
+     // TRANSLATORS: after a PDF's name on the header's line: the page most in sight and the number of pages.
+-    row->page->setText(format(tr("Page {page} of {count}"),
++    row->page->setText(format(isEdited() ? tr("Page {page} of {count} — Edited") : tr("Page {page} of {count}"),
+                               {{"page", std::to_string(index + 1)}, {"count", std::to_string(count())}}));
+     row->title->setVisible(document);
+     row->title->setText(shownName());
+@@ -431,7 +458,7 @@ void PreviewWindow::updateHeader()
+     row->zoomIn->setVisible(document);
+     row->zoomOut->setEnabled(zoomable);
+     row->zoomIn->setEnabled(zoomable);
+-    row->rotate->setVisible(document && !pdf);
++    row->rotate->setVisible(document);
+     row->rotate->setEnabled(canRotate());
+     row->search->setVisible(pdf);
+     row->search->setEnabled(pdf && m_root->pdf->isReady());
+@@ -677,6 +704,8 @@ void PreviewWindow::setShowsContents(bool contents)
+ 
+ bool PreviewWindow::canRotate() const
+ {
++    if (!isWelcome() && m_kind == DocumentKind::Pdf)
++        return m_root->pdf->isReady();
+     const ShownFile& file = m_root->image->shown();
+     return !isWelcome() && m_kind == DocumentKind::Image && m_root->image->showsImage() && !file.info.animated
+             && rotation::canTurn(file.path, file.mimeType);
+@@ -687,6 +716,10 @@ void PreviewWindow::rotate(int delta)
+ {
+     if (!canRotate())
+         return;
++    if (m_kind == DocumentKind::Pdf) {
++        edit([this, delta] { editor()->turn(selectedPages(), delta); });
++        return;
++    }
+     const ShownFile& file = m_root->image->shown();
+     ImageViewer* viewer = m_root->image->viewer();
+     viewer->setQuarterTurns(viewer->quarterTurns() + delta);
+@@ -701,16 +734,14 @@ void PreviewWindow::turnWritten(const std::string& path, int error)
+     if (std::find(paths.begin(), paths.end(), path) == paths.end())
+         return;
+     if (error) {
+-        if (!m_toast)
+-            m_toast = std::make_unique<ui::Toast>(m_window.get());
+         const std::string name = std::filesystem::path(path).filename().string();
+         if (error == rotation::kUnreadable) {
+-            m_toast->show(format(tr("Could not rotate {name}: it cannot be read as a JPEG or PNG image"),
+-                                 {{"name", name}}));
++            showToast(format(tr("Could not rotate {name}: it cannot be read as a JPEG or PNG image"),
++                             {{"name", name}}));
+         } else {
+             // TRANSLATORS: {reason} is the system's error text, such as "Permission denied".
+-            m_toast->show(format(tr("Could not rotate {name}: {reason}"),
+-                                 {{"name", name}, {"reason", std::strerror(error)}}));
++            showToast(format(tr("Could not rotate {name}: {reason}"),
++                             {{"name", name}, {"reason", std::strerror(error)}}));
+         }
+     }
+     m_root->sidebar->refresh();
+@@ -724,6 +755,14 @@ void PreviewWindow::currentWritten()
+ {
+     const std::string path = m_sequence->currentPath();
+     if (m_kind == DocumentKind::Pdf) {
++        // Our own write, whose pages are on screen already.
++        if (m_saving || (m_editor && m_editor->savedStamp() == TurnSaver::fileStamp(path)))
++            return;
++        if (isEdited() || isEditing()) {
++            m_conflict = true;
++            return;
++        }
++        forgetEdits();
+         m_root->pdf->load(path);
+         return;
+     }
+@@ -747,8 +786,10 @@ void PreviewWindow::moveToTrash()
+         return;
+     files::Task* task = files::trash({files::Url::fromLocalFile(path)});
+     task->whenFinished([this, path, alive = std::weak_ptr<bool>(m_alive)](files::Task* finished) {
+-        if (!alive.expired() && m_sequence && finished->state() == files::Task::State::Succeeded)
++        if (!alive.expired() && m_sequence && finished->state() == files::Task::State::Succeeded) {
++            m_trashing = true;
+             m_sequence->remove(path);
++        }
+     });
+ }
+ 
+@@ -778,7 +819,322 @@ void PreviewWindow::openDialog()
+ 
+ void PreviewWindow::close()
+ {
+-    m_application.releaseWindow(this);
++    askToSave([this] { m_application.releaseWindow(this); });
++}
++
++bool PreviewWindow::isEdited() const
++{
++    return m_kind == DocumentKind::Pdf && m_editor && m_editor->isEdited();
++}
++
++bool PreviewWindow::isEditing() const
++{
++    return !m_edits.empty() || (m_editor && m_editor->isBusy());
++}
++
++PageEditor* PreviewWindow::editor()
++{
++    if (isWelcome() || m_kind != DocumentKind::Pdf || !m_root->pdf->isReady())
++        return nullptr;
++    if (m_editor)
++        return m_editor.get();
++    const PdfDocument* document = m_root->pdf->document();
++    m_editor = std::make_unique<PageEditor>(m_root->pdf->path(), document->password(), document->pageCount());
++    m_editor->onComposed = [this](const PageEditor::Composition& composition) {
++        // Pages that stay where they are, turned at most, stay in view.
++        bool moved = int(composition.from.size()) != m_root->pdf->document()->pageCount();
++        for (size_t i = 0; i < composition.from.size(); ++i)
++            moved = moved || (composition.from[i] >= 0 && composition.from[i] != int(i));
++        const int page = moved && !composition.selection.empty() ? *composition.selection.begin() : -1;
++        m_root->pdf->replaceDocument(composition.file, composition.from, page,
++                                     [this, selection = composition.selection](bool read) {
++            m_editor->finished();
++            if (!read)
++                showToast(std::string(tr("This document could not be opened.")));
++            m_root->sidebar->setSelection(selection);
++            updateHeader();
++            nextEdit();
++        });
++    };
++    m_editor->onFailed = [this](pdfpages::Error error, const std::string& file) {
++        const std::string name = std::filesystem::path(file).filename().string();
++        switch (error) {
++        case pdfpages::Error::Restricted:
++            showToast(std::string(tr("The author of this document does not allow its pages to be changed.")));
++            break;
++        case pdfpages::Error::Password:
++            showToast(format(tr("“{name}” is protected by a password and cannot be inserted."), {{"name", name}}));
++            break;
++        case pdfpages::Error::Write:
++            showToast(std::string(tr("The pages could not be changed: there is not enough space for temporary files.")));
++            break;
++        case pdfpages::Error::Unreadable:
++        case pdfpages::Error::None:
++            showToast(format(tr("“{name}” could not be read."), {{"name", name}}));
++            break;
++        }
++        updateHeader();
++        nextEdit();
++    };
++    return m_editor.get();
++}
++
++void PreviewWindow::forgetEdits()
++{
++    m_edits.clear();
++    m_editor.reset();
++    m_conflict = false;
++    m_saving = false;
++}
++
++void PreviewWindow::edit(std::function<void()> change)
++{
++    if (!editor())
++        return;
++    if (isEditing()) {
++        m_edits.push_back(std::move(change));
++        return;
++    }
++    change();
++    updateHeader();
++}
++
++void PreviewWindow::nextEdit()
++{
++    while (!m_edits.empty() && m_editor && !m_editor->isBusy()) {
++        const std::function<void()> change = std::move(m_edits.front());
++        m_edits.pop_front();
++        change();
++    }
++}
++
++std::set<int> PreviewWindow::selectedPages() const
++{
++    if (m_sidebarShown && !m_root->sidebar->showsContents() && !m_root->sidebar->selection().empty())
++        return m_root->sidebar->selection();
++    return {currentIndex()};
++}
++
++// Only what the sidebar shows as selected goes with a key.
++bool PreviewWindow::canDeletePages() const
++{
++    return !isWelcome() && m_kind == DocumentKind::Pdf && m_root->pdf->isReady() && m_sidebarShown
++            && !m_root->sidebar->showsContents() && int(selectedPages().size()) < count();
++}
++
++void PreviewWindow::deletePages()
++{
++    if (canDeletePages() || isEditing()) {
++        edit([this] {
++            if (canDeletePages())
++                m_editor->remove(selectedPages());
++        });
++    }
++}
++
++void PreviewWindow::deleteKey()
++{
++    if (m_kind == DocumentKind::Pdf)
++        deletePages();
++    else
++        moveToTrash();
++}
++
++void PreviewWindow::insertBlankPage()
++{
++    edit([this] {
++        const int page = *selectedPages().rbegin();
++        m_editor->insertBlank(page + 1, m_root->pdf->document()->pageSizes()[size_t(page)]);
++    });
++}
++
++void PreviewWindow::insertFiles(const std::vector<std::string>& paths, int before)
++{
++    edit([this, paths, before] { m_editor->insertFiles(paths, before); });
++}
++
++void PreviewWindow::movePages(const std::set<int>& pages, int before)
++{
++    edit([this, pages, before] { m_editor->move(pages, before); });
++}
++
++void PreviewWindow::insertPagesDialog()
++{
++    if (!editor())
++        return;
++    m_chooser = std::make_unique<ui::FileChooser>(m_window.get());
++    m_chooser->setMode(ui::FileChooser::Mode::OpenFiles);
++    m_chooser->setTitle(tr("Page from File"));
++    m_chooser->setAcceptLabel(tr("Insert"));
++    ui::FileChooser::Filter documents;
++    documents.name = tr("PDF Documents");
++    documents.mimeTypes = {"application/pdf"};
++    m_chooser->setFilters({documents});
++    m_chooser->setCurrentFolder(std::filesystem::path(m_root->pdf->path()).parent_path().string());
++    m_chooser->onAccepted = [this](const std::vector<std::string>& paths, const std::string&) {
++        edit([this, paths] { m_editor->insertFiles(paths, *selectedPages().rbegin() + 1); });
++    };
++    m_chooser->open();
++}
++
++bool PreviewWindow::canUndo() const
++{
++    return m_kind == DocumentKind::Pdf && m_editor && m_editor->canUndo();
++}
++
++bool PreviewWindow::canRedo() const
++{
++    return m_kind == DocumentKind::Pdf && m_editor && m_editor->canRedo();
++}
++
++void PreviewWindow::undo()
++{
++    if (m_editor)
++        edit([this] { m_editor->undo(); });
++}
++
++void PreviewWindow::redo()
++{
++    if (m_editor)
++        edit([this] { m_editor->redo(); });
++}
++
++void PreviewWindow::revert()
++{
++    if (m_editor)
++        edit([this] { m_editor->revert(); });
++}
++
++void PreviewWindow::save()
++{
++    saveChanges([](bool) {});
++}
++
++// With the edits before it, and after asking when another program wrote the
++// file since.
++void PreviewWindow::saveChanges(std::function<void(bool saved)> done)
++{
++    if (!isEdited() && !isEditing()) {
++        done(true);
++        return;
++    }
++    edit([this, done = std::move(done)] {
++        if (!isEdited()) {
++            done(true);
++            return;
++        }
++        if (!m_conflict) {
++            writeChanges(done);
++            return;
++        }
++        m_conflictDialog = std::make_unique<ui::ConfirmDialog>(
++                m_window.get(), std::string(tr("The file has been changed by another application.")),
++                std::string(tr("If you save, those changes are lost.")));
++        m_conflictDialog->setConfirmText(tr("Save Anyway"));
++        m_conflictDialog->setDestructive(true);
++        m_conflictDialog->onAccepted = [this, done] { writeChanges(done); };
++        m_conflictDialog->onRejected = [done] { done(false); };
++        m_conflictDialog->show();
++    });
++}
++
++void PreviewWindow::writeChanges(std::function<void(bool saved)> done)
++{
++    m_saving = true;
++    m_editor->save([this, done = std::move(done)](int error) {
++        m_saving = false;
++        if (error) {
++            const std::string name = std::filesystem::path(m_root->pdf->path()).filename().string();
++            // TRANSLATORS: {reason} is the system's error text, such as "Permission denied".
++            showToast(format(tr("Could not save {name}: {reason}"), {{"name", name}, {"reason", std::strerror(error)}}));
++        } else {
++            m_conflict = false;
++            // It had gone from the disk and is back.
++            if (m_sequence && m_sequence->isEmpty())
++                followFile(m_root->pdf->path());
++        }
++        updateHeader();
++        const std::weak_ptr<bool> alive = m_alive;
++        done(error == 0);
++        // Saved to be closed, the window may be gone.
++        if (!alive.expired())
++            nextEdit();
++    });
++}
++
++void PreviewWindow::followFile(const std::string& path)
++{
++    m_sequenceConnections.clear();
++    m_sequence = ImageSequence::files({path});
++    m_sequenceConnections.push_back(m_sequence->changed.connect([this] { sequenceChanged(); }));
++    m_sequenceConnections.push_back(m_sequence->currentWritten.connect([this] { currentWritten(); }));
++}
++
++void PreviewWindow::exportDialog()
++{
++    if (!editor())
++        return;
++    const std::filesystem::path path(m_root->pdf->path());
++    m_chooser = std::make_unique<ui::FileChooser>(m_window.get());
++    m_chooser->setMode(ui::FileChooser::Mode::SaveFile);
++    m_chooser->setTitle(tr("Export as PDF"));
++    ui::FileChooser::Filter documents;
++    documents.name = tr("PDF Documents");
++    documents.mimeTypes = {"application/pdf"};
++    m_chooser->setFilters({documents});
++    m_chooser->setCurrentFolder(path.parent_path().string());
++    m_chooser->setCurrentFile(path.string());
++    m_chooser->onAccepted = [this](const std::vector<std::string>& paths, const std::string&) {
++        if (paths.empty())
++            return;
++        std::filesystem::path target(paths.front());
++        if (!PdfDocument::isPdf(target.string()))
++            target += ".pdf";
++        if (target == m_root->pdf->path()) {
++            save();
++            return;
++        }
++        edit([this, target] {
++            m_editor->exportTo(target.string(), [this, target](int error) {
++                if (error)
++                    showToast(format(tr("Could not save {name}: {reason}"),
++                                     {{"name", target.filename().string()}, {"reason", std::strerror(error)}}));
++                nextEdit();
++            });
++        });
++    };
++    m_chooser->open();
++}
++
++void PreviewWindow::askToSave(std::function<void()> proceed)
++{
++    if (!isEdited()) {
++        proceed();
++        return;
++    }
++    if (m_saveDialog && m_saveDialog->window()) {
++        m_saveDialog->window()->activate();
++        return;
++    }
++    m_saveDialog = std::make_unique<SaveDialog>(m_window.get(), shownName());
++    m_saveDialog->onSave = [this, proceed] {
++        saveChanges([proceed](bool saved) {
++            if (saved)
++                proceed();
++        });
++    };
++    m_saveDialog->onDiscard = [this, proceed] {
++        forgetEdits();
++        proceed();
++    };
++    m_saveDialog->show();
++}
++
++void PreviewWindow::showToast(std::string message)
++{
++    if (!m_toast)
++        m_toast = std::make_unique<ui::Toast>(m_window.get());
++    m_toast->show(std::move(message));
+ }
+ 
+ void PreviewWindow::openContextMenu(ui::PointF position)
+@@ -804,6 +1160,21 @@ void PreviewWindow::openPdfContextMenu(ui::PointF position, const std::string& u
+     m_contextMenu->popup(m_window.get(), position);
+ }
+ 
++void PreviewWindow::openPagesContextMenu(ui::PointF position)
++{
++    m_contextMenu = std::make_unique<ui::Menu>();
++    m_contextMenu->addItem(tr("Rotate Left"), [this] { rotate(-1); });
++    m_contextMenu->addItem(tr("Rotate Right"), [this] { rotate(1); });
++    m_contextMenu->addSeparator();
++    ui::Menu* insert = m_contextMenu->addSubmenu(tr("Insert"));
++    insert->addItem(tr("Blank Page"), [this] { insertBlankPage(); });
++    insert->addItem(tr("Page from File…"), [this] { insertPagesDialog(); });
++    m_contextMenu->addSeparator();
++    const size_t remove = m_contextMenu->addItem(tr("Delete"), [this] { deletePages(); });
++    m_contextMenu->setItemEnabled(remove, canDeletePages());
++    m_contextMenu->popup(m_window.get(), position);
++}
++
+ void PreviewWindow::showAbout()
+ {
+     if (!m_about) {
+diff --git a/src/views/previewwindow.h b/src/views/previewwindow.h
+index ad333e5..6ec2128 100644
+--- a/src/views/previewwindow.h
++++ b/src/views/previewwindow.h
+@@ -10,6 +10,8 @@
+ #include "base/timer.h"
+ #include "ui/geometry.h"
+ 
++#include <deque>
++#include <functional>
+ #include <memory>
+ #include <set>
+ #include <string>
+@@ -18,6 +20,7 @@
+ namespace cutefish::ui {
+ class AboutDialog;
+ class Animation;
++class ConfirmDialog;
+ class FileChooser;
+ class Menu;
+ class Toast;
+@@ -28,8 +31,10 @@ struct ImageInfo;
+ 
+ class Application;
+ class ImagePage;
++class PageEditor;
+ class PdfPage;
+ class PdfRequest;
++class SaveDialog;
+ class ShortcutsDialog;
+ class ImageSequence;
+ class Sidebar;
+@@ -87,15 +92,39 @@ public:
+     void findNext(bool backwards);
+     void showGoToPage();
+     void setShowsContents(bool contents);
+-    // A JPEG or PNG that may be written, still.
++    // A JPEG or PNG that may be written, still; or a PDF.
+     bool canRotate() const;
+-    // Quarters clockwise; -1 turns left.
++    // Quarters clockwise; -1 turns left. Of a PDF the selected pages.
+     void rotate(int delta);
+     void showInFiles();
+     void moveToTrash();
+     void openDialog();
++    // Asks first when there are changes not saved.
+     void close();
+ 
++    // A PDF's pages, changed in the window until they are saved.
++    bool isEdited() const;
++    // Those picked in the sidebar, else the one in view.
++    std::set<int> selectedPages() const;
++    bool canDeletePages() const;
++    void deletePages();
++    void insertBlankPage();
++    void insertPagesDialog();
++    void insertFiles(const std::vector<std::string>& paths, int before);
++    void movePages(const std::set<int>& pages, int before);
++    bool canUndo() const;
++    bool canRedo() const;
++    void undo();
++    void redo();
++    void save();
++    void exportDialog();
++    void revert();
++    // proceed() once nothing is left to save, or the user lets it go.
++    void askToSave(std::function<void()> proceed);
++    SaveDialog* saveDialog() const { return m_saveDialog.get(); }
++    // An edit is on its way to the screen, or another one waits for it.
++    bool isEditing() const;
++
+     ImagePage* imagePage() const;
+     PdfPage* pdfPage() const;
+     Sidebar* sidebar() const;
+@@ -140,6 +169,18 @@ private:
+     void updateBackground();
+     void openContextMenu(cutefish::ui::PointF position);
+     void openPdfContextMenu(cutefish::ui::PointF position, const std::string& uri);
++    void openPagesContextMenu(cutefish::ui::PointF position);
++    // Runs at once, or when the edits before it are on screen.
++    void edit(std::function<void()> change);
++    void nextEdit();
++    PageEditor* editor();
++    void forgetEdits();
++    void saveChanges(std::function<void(bool saved)> done);
++    void writeChanges(std::function<void(bool saved)> done);
++    void followFile(const std::string& path);
++    void showToast(std::string message);
++    // The key for deleting: pages of a PDF, an image file.
++    void deleteKey();
+     // The name of what is shown, for the header and the title.
+     std::string shownName() const;
+     void showAbout();
+@@ -161,6 +202,15 @@ private:
+     std::unique_ptr<ImageSequence> m_sequence;
+     DocumentKind m_kind = DocumentKind::Image;
+     std::unique_ptr<PdfRequest> m_jump;
++    // From the first edit of a PDF on.
++    std::unique_ptr<PageEditor> m_editor;
++    std::deque<std::function<void()>> m_edits;
++    bool m_saving = false;
++    // The file changed on disk under changes not saved.
++    bool m_conflict = false;
++    bool m_trashing = false;
++    std::unique_ptr<SaveDialog> m_saveDialog;
++    std::unique_ptr<cutefish::ui::ConfirmDialog> m_conflictDialog;
+     std::vector<cutefish::base::Subscription> m_sequenceConnections;
+     // The files opened that the window has not displayed yet, for the
+     // recent files.
+diff --git a/src/views/savedialog.cpp b/src/views/savedialog.cpp
+new file mode 100644
+index 0000000..2de1a3f
+--- /dev/null
++++ b/src/views/savedialog.cpp
+@@ -0,0 +1,78 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "savedialog.h"
++
++#include "base/i18n.h"
++#include "ui/cell_layout.h"
++#include "ui/color_provider.h"
++#include "ui/dialog_window.h"
++#include "ui/keys.h"
++#include "ui/label.h"
++#include "ui/window.h"
++
++using namespace cutefish;
++using cutefish::i18n::format;
++using cutefish::i18n::tr;
++
++// As wide as the toolkit's alerts, which have room for two buttons only.
++static constexpr double kWidth = 300;
++
++SaveDialog::SaveDialog(ui::Window* parent, const std::string& name)
++    : m_dialog(std::make_unique<ui::DialogWindow>(parent, std::string(), kWidth))
++{
++    m_dialog->setCloseVisible(false);
++    ui::Window* window = m_dialog->window();
++    window->setBackgroundColor(ui::ColorId::AlertBackground);
++    window->addShortcut(ui::NoModifier, ui::key::Escape, [this] { finish(onCancel); });
++    window->addShortcut(ui::NoModifier, ui::key::Return, [this] { finish(onSave); });
++    window->onCloseRequested = [this] { finish(onCancel); };
++
++    auto* content = m_dialog->setContent<ui::ColumnLayout>();
++    content->setSpacing(8);
++    // The header has neither a title nor a button.
++    content->setPadding({0, -20, 0, 0});
++    auto* title = content->addChild<ui::Label>(
++            format(tr("Do you want to save the changes made to “{name}”?"), {{"name", name}}));
++    title->setWeight(700);
++    title->setWrap(true);
++    title->setLayoutHints({.fillWidth = true});
++    auto* text = content->addChild<ui::Label>(tr("Your changes will be lost if you don’t save them."));
++    text->setWrap(true);
++    ui::LayoutHints textHints {.fillWidth = true};
++    textHints.margins.bottom = 8;
++    text->setLayoutHints(textHints);
++
++    const auto add = [&](std::string label, const char* identifier, const std::function<void()>& answer) {
++        auto* button = content->addChild<ui::DialogButton>(std::move(label));
++        button->setName(identifier);
++        button->setLayoutHints({.fillWidth = true});
++        button->onClicked = [this, &answer] { finish(answer); };
++        return button;
++    };
++    add(tr("Save"), "save", onSave)->setPrimary(true);
++    add(tr("Don’t Save"), "discard", onDiscard);
++    add(tr("Cancel"), "cancel", onCancel);
++}
++
++SaveDialog::~SaveDialog() = default;
++
++void SaveDialog::show()
++{
++    m_dialog->show();
++}
++
++ui::Window* SaveDialog::window() const
++{
++    return m_dialog->window();
++}
++
++void SaveDialog::finish(const std::function<void()>& answer)
++{
++    if (!m_dialog->window())
++        return;
++    m_dialog->close();
++    // May end in this dialog's window going, and the dialog with it.
++    const std::function<void()> call = answer;
++    if (call)
++        call();
++}
+diff --git a/src/views/savedialog.h b/src/views/savedialog.h
+new file mode 100644
+index 0000000..f1df01a
+--- /dev/null
++++ b/src/views/savedialog.h
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <functional>
++#include <memory>
++#include <string>
++
++namespace cutefish::ui {
++class DialogWindow;
++class Window;
++}
++
++// Before an edited document closes: save the changes, drop them, or stay.
++class SaveDialog
++{
++public:
++    SaveDialog(cutefish::ui::Window* parent, const std::string& name);
++    ~SaveDialog();
++
++    void show();
++    // Null once closed.
++    cutefish::ui::Window* window() const;
++
++    std::function<void()> onSave;
++    std::function<void()> onDiscard;
++    // Cancelled, as Escape does.
++    std::function<void()> onCancel;
++
++private:
++    void finish(const std::function<void()>& answer);
++
++    std::unique_ptr<cutefish::ui::DialogWindow> m_dialog;
++};
+diff --git a/src/views/shortcutsdialog.cpp b/src/views/shortcutsdialog.cpp
+index 85817a1..00d217f 100644
+--- a/src/views/shortcutsdialog.cpp
++++ b/src/views/shortcutsdialog.cpp
+@@ -194,6 +194,10 @@ void ShortcutsDialog::show()
+             {trNoop("Next or previous match"), "Ctrl+G, Ctrl+Shift+G"},
+             {trNoop("Select all"), "Ctrl+A"},
+             {trNoop("Copy"), "Ctrl+C"},
++            {trNoop("Rotate left or right"), "Ctrl+L, Ctrl+R"},
++            {trNoop("Delete the selected pages"), trash},
++            {trNoop("Undo or redo"), "Ctrl+Z, Ctrl+Shift+Z"},
++            {trNoop("Save"), "Ctrl+S"},
+         }},
+         {trNoop("Zoom"), {
+             {trNoop("Zoom in or out"), "Ctrl+= Ctrl+-"},
+diff --git a/src/views/sidebar.cpp b/src/views/sidebar.cpp
+index 42f20b5..420593d 100644
+--- a/src/views/sidebar.cpp
++++ b/src/views/sidebar.cpp
+@@ -4,8 +4,11 @@
+ #include "sidebar.h"
+ #include "pdfdocument.h"
+ 
++#include "base/url.h"
++#include "ui/bitmap.h"
+ #include "ui/cell_layout.h"
+ #include "ui/color_provider.h"
++#include "ui/drag.h"
+ #include "ui/icon.h"
+ #include "ui/image_view.h"
+ #include "ui/label.h"
+@@ -16,6 +19,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <utility>
+ 
+ using namespace cutefish;
+ using ui::rounding::centeredStart;
+@@ -35,6 +39,41 @@ static constexpr double kNumberFontSize = 11;
+ static constexpr double kOutlineRowHeight = 28;
+ static constexpr double kOutlineIndent = 14;
+ static constexpr double kChevronSize = 12;
++// As far as the Files views let the pointer go before a press is a drag.
++static constexpr double kStartDragDistance = 10;
++// A drag this near to the list's top or bottom scrolls it, this far a second.
++static constexpr double kDragScrollEdge = 36;
++static constexpr double kDragScrollSpeed = 560;
++static constexpr auto kDragScrollInterval = std::chrono::milliseconds(16);
++static constexpr const char* kUriList = "text/uri-list";
++
++struct Sidebar::DraggedPages
++{
++    // Tells it from whatever else a drag of this process may carry.
++    static constexpr uint32_t kMagic = 0x50616765;
++    uint32_t magic = kMagic;
++    const Sidebar* from;
++    std::set<int> pages;
++};
++
++// Where the dragged pages go: a line with a ring at its start, as the Files
++// lists have it.
++class Sidebar::DropLine : public ui::View
++{
++public:
++    static constexpr double kHeight = 8;
++
++protected:
++    void paint(ui::Painter& painter) override
++    {
++        const ui::Color accent = ui::Theme::current().highlight;
++        const double middle = kHeight / 2;
++        painter.drawRoundedRect({kHeight / 2, middle - 1, geometry().width - kHeight / 2, 2}, {1}, accent);
++        painter.drawRoundedRect({0, 0, kHeight, kHeight}, {kHeight / 2}, accent);
++        painter.drawRoundedRect({2, 2, kHeight - 4, kHeight - 4}, {kHeight / 2 - 2},
++                                ui::Theme::current().background);
++    }
++};
+ 
+ // The Files sidebar's: one and a half small spacings, on whole device pixels.
+ static double plateInset(const ui::View* view)
+@@ -61,6 +100,55 @@ static void paintPlate(ui::Painter& painter, const ui::View* view, bool pressed,
+                             {ui::Theme::current().mediumRadius, 0, corners}, fill);
+ }
+ 
++class Sidebar::DragImage : public ui::View
++{
++public:
++    static constexpr double kWidth = 88;
++    static constexpr double kMaximumHeight = 120;
++    // The count sticks out of the page's top right corner.
++    static constexpr double kBadge = 20;
++
++    DragImage(const ui::RasterImage* image, ui::SizeF page, size_t count)
++        : m_image(image)
++    {
++        const double scale = std::min(kWidth / page.width, kMaximumHeight / page.height);
++        m_page = {0, kBadge / 2, std::round(page.width * scale), std::round(page.height * scale)};
++        m_count = addChild<ui::Label>(std::to_string(count));
++        m_count->setVisible(count > 1);
++        m_count->setFontSize(12);
++        m_count->setWeight(700);
++        m_count->setColor(ui::Color {255, 255, 255, 255});
++        m_count->setTextAlignment(ui::Label::TextAlignment::Center);
++        const ui::SizeF text = m_count->sizeHint();
++        m_badge = {0, 0, std::max(kBadge, std::ceil(text.width) + 12), kBadge};
++        m_badge.x = m_page.right() - kBadge / 2;
++        setGeometry({0, 0, m_badge.right(), m_page.bottom()});
++        m_count->setGeometry({m_badge.x, centeredStart(kBadge, text.height), m_badge.width, text.height});
++    }
++
++protected:
++    void paint(ui::Painter& painter) override
++    {
++        const double line = 1 / painter.scale();
++        painter.drawRoundedRect(m_page, {3}, ui::Color {0, 0, 0, 60});
++        const ui::RectF inner = m_page.adjusted(line, line, -line, -line);
++        painter.save();
++        painter.clipRoundedRect(inner, 3, ui::Corners::Circular);
++        painter.fillRect(inner, {255, 255, 255, 215});
++        if (m_image)
++            painter.drawImage(m_image->skImage(), inner);
++        painter.restore();
++        if (m_count->isVisible())
++            painter.drawRoundedRect(m_badge, {kBadge / 2}, ui::Color {255, 59, 48, 255});
++    }
++
++private:
++    const ui::RasterImage* m_image;
++    ui::RectF m_page;
++    ui::RectF m_badge;
++    ui::Label* m_count;
++};
++
+ // One thumbnail on the selection's rounded plate: a file's, or a page's
+ // with its number under it.
+ class Sidebar::Row : public ui::View
+@@ -99,11 +187,12 @@ protected:
+         const ui::RectF area = thumbnailArea();
+         m_thumbnail->setGeometry(area);
+         const ui::SizeF number = m_number->sizeHint();
+-        m_number->setColor(m_row == m_sidebar.m_current ? ui::ColorRecipe(ui::ColorId::HighlightedText)
++        m_number->setColor(m_sidebar.isSelected(m_row) ? ui::ColorRecipe(ui::ColorId::HighlightedText)
+                                                         : ui::ColorRecipe(ui::ColorId::DisabledText));
+         m_number->setGeometry({inset, area.bottom() + kNumberGap, std::max(0.0, geometry().width - 2 * inset),
+                                std::ceil(number.height)});
+-        if (m_sidebar.m_document)
++        // A row kept for reuse may be of a page that is gone.
++        if (m_sidebar.m_document && m_row >= 0 && m_row < m_sidebar.m_document->pageCount())
+             requestThumbnail();
+     }
+ 
+@@ -115,7 +204,7 @@ protected:
+         // a file row keeps the controls' circular ones.
+         const ui::Corners corners = document && theme.continuousCorners ? ui::Corners::Continuous
+                                                                          : ui::Corners::Circular;
+-        paintPlate(painter, this, m_pressed, m_row == m_sidebar.m_current, true, corners);
++        paintPlate(painter, this, m_pressed, m_sidebar.isSelected(m_row), true, corners);
+         if (!document || m_row < 0 || m_row >= document->pageCount())
+             return;
+         const ui::RectF rect = pageRect(painter.scale());
+@@ -135,19 +224,51 @@ protected:
+ 
+     void pointerPress(const ui::PointerEvent& event) override
+     {
++        if (event.button == ui::MouseButton::Right && m_sidebar.m_document) {
++            if (!m_sidebar.isSelected(m_row)) {
++                m_sidebar.select(m_row, ui::NoModifier);
++                if (m_sidebar.onActivated)
++                    m_sidebar.onActivated(m_row);
++            }
++            if (m_sidebar.onContextMenuRequested)
++                m_sidebar.onContextMenuRequested(mapToWindow(event.position));
++            return;
++        }
+         if (event.button != ui::MouseButton::Left)
+             return;
++        m_press = event.position;
++        m_modifiers = event.modifiers & (ui::ControlModifier | ui::ShiftModifier);
++        // The keys add to the selection and leave the page in view.
++        if (m_sidebar.m_document && m_modifiers) {
++            m_sidebar.select(m_row, m_modifiers);
++            return;
++        }
+         m_pressed = true;
+         requestPaint();
+     }
+ 
++    void pointerMove(const ui::PointerEvent& event) override
++    {
++        if (!m_pressed || !m_sidebar.m_document
++            || (std::abs(event.position.x - m_press.x) < kStartDragDistance
++                && std::abs(event.position.y - m_press.y) < kStartDragDistance))
++            return;
++        m_pressed = false;
++        requestPaint();
++        m_sidebar.startPageDrag(this);
++    }
++
+     void pointerRelease(const ui::PointerEvent& event) override
+     {
+         if (!m_pressed)
+             return;
+         m_pressed = false;
+         requestPaint();
+-        if (localRect().contains(event.position) && m_sidebar.onActivated)
++        if (!localRect().contains(event.position))
++            return;
++        if (m_sidebar.m_document)
++            m_sidebar.select(m_row, ui::NoModifier);
++        if (m_sidebar.onActivated)
+             m_sidebar.onActivated(m_row);
+     }
+ 
+@@ -203,6 +324,8 @@ private:
+     Sidebar& m_sidebar;
+     ui::ImageView* m_thumbnail;
+     ui::Label* m_number;
++    ui::PointF m_press;
++    uint32_t m_modifiers = 0;
+     int m_row = -1;
+     bool m_pressed = false;
+ };
+@@ -235,6 +358,9 @@ public:
+ protected:
+     void layout() override
+     {
++        // A row kept for reuse, of an outline that is gone.
++        if (m_row >= m_sidebar.m_outlineRows.size())
++            return;
+         const ui::Theme& theme = ui::Theme::current();
+         const double height = geometry().height;
+         const double x = plateInset(this) + kThumbnailGap + m_sidebar.m_outlineRows[m_row].depth * kOutlineIndent;
+@@ -296,6 +422,10 @@ Sidebar::Sidebar(double headerHeight)
+     m_outline->setMargins({0, kSmallSpacing, 0, 0});
+     m_outline->createItem = [this] { return std::make_unique<OutlineRow>(*this); };
+     m_outline->bindItem = [](ui::View* item, size_t row) { static_cast<OutlineRow*>(item)->bind(row); };
++    m_dropLine = addChild<DropLine>();
++    m_dropLine->setVisible(false);
++    m_dragScroll.setInterval(kDragScrollInterval);
++    m_dragScroll.onTimeout = [this] { scrollWhileDragging(); };
+ }
+ 
+ Sidebar::~Sidebar() = default;
+@@ -320,6 +450,9 @@ void Sidebar::setDocument(PdfDocument* document)
+     m_open.clear();
+     m_outlineRows.clear();
+     m_showsContents = false;
++    m_selection.clear();
++    m_selectionAnchor = 0;
++    setDropPlace(-1);
+     if (document) {
+         m_subscriptions.push_back(document->thumbnailChanged.connect([this](int page) {
+             if (ui::View* row = m_list->itemForRow(size_t(page)))
+@@ -335,6 +468,8 @@ void Sidebar::setDocument(PdfDocument* document)
+             m_pageAspect = std::max(m_pageAspect, page.height / page.width);
+     }
+     updateRowHeight();
++    if (document && m_current >= 0 && m_current < document->pageCount())
++        m_selection = {m_current};
+     m_list->setRowCount(document ? size_t(document->pageCount()) : 0);
+     m_list->reload();
+     outlineChanged();
+@@ -345,8 +480,239 @@ size_t Sidebar::count() const
+     return m_list->rowCount();
+ }
+ 
++bool Sidebar::isSelected(int row) const
++{
++    return m_document ? m_selection.contains(row) : row == m_current;
++}
++
++// The numbers' colour follows, set as the rows lay out.
++void Sidebar::rowsChanged()
++{
++    for (size_t row = 0; row < m_list->rowCount(); ++row) {
++        if (ui::View* view = m_list->itemForRow(row)) {
++            view->requestLayout();
++            view->requestPaint();
++        }
++    }
++}
++
++void Sidebar::setSelection(const std::set<int>& pages)
++{
++    m_selection.clear();
++    for (const int page : pages) {
++        if (page >= 0 && page < int(count()))
++            m_selection.insert(page);
++    }
++    if (m_selection.empty() && m_current >= 0 && m_current < int(count()))
++        m_selection.insert(m_current);
++    m_selectionAnchor = m_selection.empty() ? 0 : *m_selection.begin();
++    rowsChanged();
++}
++
++// One page, with Ctrl one more or less, with Shift all from the last one on.
++void Sidebar::select(int row, uint32_t modifiers)
++{
++    if (modifiers & ui::ShiftModifier) {
++        if (!(modifiers & ui::ControlModifier))
++            m_selection.clear();
++        for (int i = std::min(row, m_selectionAnchor); i <= std::max(row, m_selectionAnchor); ++i)
++            m_selection.insert(i);
++    } else if (modifiers & ui::ControlModifier) {
++        if (!m_selection.contains(row))
++            m_selection.insert(row);
++        else if (m_selection.size() > 1)
++            m_selection.erase(row);
++        m_selectionAnchor = row;
++    } else {
++        m_selection = {row};
++        m_selectionAnchor = row;
++    }
++    rowsChanged();
++}
++
++void Sidebar::updateDocument(PdfDocument* document)
++{
++    const bool contents = m_showsContents;
++    const ui::PointF position = m_list->scrollPosition();
++    setDocument(document);
++    m_list->setScrollPosition(position);
++    // The new document's outline is read after its pages.
++    m_showsContents = contents;
++    m_list->setVisible(!contents);
++    m_outline->setVisible(contents);
++    m_current = -1;
++}
++
++ui::Bitmap Sidebar::dragImage(int page, double scale) const
++{
++    DragImage image(m_document->anyThumbnail(page), m_document->pageSizes()[size_t(page)], m_selection.size());
++    return image.grab(scale);
++}
++
++bool Sidebar::startPageDrag(Row* row)
++{
++    if (!isSelected(row->row()))
++        select(row->row(), ui::NoModifier);
++    auto dragged = std::make_shared<DraggedPages>();
++    dragged->from = this;
++    dragged->pages = m_selection;
++
++    ui::DragSource source;
++    source.mimeTypes = {kUriList};
++    // Made once, when a target first asks; a sidebar of ours never does.
++    source.data = [this, dragged, file = std::make_shared<std::optional<std::string>>(),
++                   alive = std::weak_ptr<int>(m_lifetime)](const std::string&) {
++        if (!*file)
++            *file = !alive.expired() && pagesFile ? pagesFile(dragged->pages) : std::string();
++        return (*file)->empty() ? std::string() : base::url::fromLocalFile(**file) + "\r\n";
++    };
++    source.actions = ui::CopyAction | ui::MoveAction;
++    source.context = dragged.get();
++    source.onFinished = [dragged](ui::DropAction) {};
++    const double scale = window() && window()->scale() > 0 ? window()->scale() : 1;
++    source.icon = dragImage(row->row(), scale);
++    source.iconScale = scale;
++    source.hotSpot = {std::min(DragImage::kWidth, source.icon.width() / scale) / 2, source.icon.height() / scale - 20};
++    return row->startDrag(std::move(source));
++}
++
++bool Sidebar::dragsPages(const ui::DropOffer& offer)
++{
++    const ui::DragSource* source = offer.localSource();
++    return source && source->context
++            && static_cast<const DraggedPages*>(source->context)->magic == DraggedPages::kMagic;
++}
++
++bool Sidebar::canDrop(const ui::DropOffer& offer) const
++{
++    return m_document && !m_showsContents && offer.hasMimeType(kUriList);
++}
++
++void Sidebar::dragEnter(const ui::DragEvent& event)
++{
++    m_drag = std::make_shared<int>(-1);
++    m_dragFiles.reset();
++    if (dragsPages(*event.offer)
++        && static_cast<const DraggedPages*>(event.offer->localSource()->context)->from == this)
++        return;
++    event.offer->read(kUriList, [this, drag = std::weak_ptr<int>(m_drag)](std::string data) {
++        const std::shared_ptr<int> current = drag.lock();
++        if (!current)
++            return;
++        m_dragFiles.emplace();
++        for (const std::string& url : base::url::parseUriList(data)) {
++            const std::optional<std::string> path = base::url::toLocalFile(url);
++            if (path && PdfDocument::isPdf(*path))
++                m_dragFiles->push_back(*path);
++        }
++        // Dropped before the list arrived: inserted now.
++        if (*current >= 0 && !m_dragFiles->empty() && onFilesDropped)
++            onFilesDropped(*m_dragFiles, *current);
++    });
++}
++
++uint32_t Sidebar::dragUpdate(const ui::DragEvent& event)
++{
++    const ui::DragSource* local = dragsPages(*event.offer) ? event.offer->localSource() : nullptr;
++    const auto* pages = local ? static_cast<const DraggedPages*>(local->context) : nullptr;
++    const bool own = pages && pages->from == this;
++    // Refused once the list shows no PDF; taken until then.
++    if (!own && m_dragFiles && m_dragFiles->empty()) {
++        setDropPlace(-1);
++        return ui::NoAction;
++    }
++    m_dragY = event.position.y;
++    setDropPlace(placeAt(m_dragY));
++    if (!m_dragScroll.isActive())
++        m_dragScroll.start();
++    if (own)
++        return ui::MoveAction;
++    return event.offer->sourceActions() & ui::CopyAction ? ui::CopyAction : ui::MoveAction;
++}
++
++void Sidebar::dragLeave()
++{
++    m_drag = std::make_shared<int>(-1);
++    m_dragFiles.reset();
++    setDropPlace(-1);
++}
++
++uint32_t Sidebar::drop(const ui::DragEvent& event)
++{
++    const int place = placeAt(event.position.y);
++    setDropPlace(-1);
++    if (dragsPages(*event.offer)) {
++        const auto* pages = static_cast<const DraggedPages*>(event.offer->localSource()->context);
++        if (pages->from == this) {
++            if (onPagesMoved)
++                onPagesMoved(pages->pages, place);
++            return ui::MoveAction;
++        }
++    }
++    const uint32_t taken = event.offer->sourceActions() & ui::CopyAction ? ui::CopyAction : ui::MoveAction;
++    if (!m_dragFiles) {
++        // The list is on its way; the read reports it.
++        *m_drag = place;
++        return taken;
++    }
++    const std::vector<std::string> files = std::exchange(m_dragFiles, std::nullopt).value();
++    m_drag = std::make_shared<int>(-1);
++    if (files.empty())
++        return ui::NoAction;
++    if (onFilesDropped)
++        onFilesDropped(files, place);
++    return taken;
++}
++
++int Sidebar::placeAt(double y) const
++{
++    const double step = m_list->rowHeight() + kRowSpacing;
++    const double content = y - m_list->geometry().y + m_list->scrollPosition().y - kSmallSpacing;
++    return std::clamp(int(std::round(content / step)), 0, int(count()));
++}
++
++void Sidebar::setDropPlace(int place)
++{
++    if (place < 0)
++        m_dragScroll.stop();
++    m_dropPlace = place;
++    m_dropLine->setVisible(place >= 0);
++    if (place < 0)
++        return;
++    const double inset = plateInset(this);
++    const double step = m_list->rowHeight() + kRowSpacing;
++    const double y = m_list->geometry().y + kSmallSpacing + place * step - kRowSpacing / 2 - m_list->scrollPosition().y;
++    m_dropLine->setGeometry({inset, std::max(m_list->geometry().y, y - DropLine::kHeight / 2),
++                             std::max(0.0, geometry().width - 2 * inset), DropLine::kHeight});
++    m_dropLine->requestPaint();
++}
++
++void Sidebar::scrollWhileDragging()
++{
++    const double top = m_list->geometry().y;
++    const double bottom = m_list->geometry().bottom();
++    const double into = m_dragY < top + kDragScrollEdge ? m_dragY - (top + kDragScrollEdge)
++            : m_dragY > bottom - kDragScrollEdge        ? m_dragY - (bottom - kDragScrollEdge)
++                                                        : 0;
++    if (into == 0 || m_dropPlace < 0)
++        return;
++    const double speed = std::clamp(into / kDragScrollEdge, -1.0, 1.0) * kDragScrollSpeed;
++    const double furthest = std::max(0.0, m_list->contentSize().height - m_list->geometry().height);
++    const ui::PointF position = m_list->scrollPosition();
++    m_list->setScrollPosition(
++            {position.x, std::clamp(position.y + speed * kDragScrollInterval.count() / 1000, 0.0, furthest)});
++    setDropPlace(placeAt(m_dragY));
++}
++
+ void Sidebar::setCurrent(int index)
+ {
++    // Scrolled away from the pages picked: the selection follows the page in
++    // view again.
++    if (m_document && index >= 0 && !m_selection.contains(index)) {
++        m_selection = {index};
++        m_selectionAnchor = index;
++        rowsChanged();
++    }
+     // The number's colour follows, set as the row lays out.
+     if (m_current >= 0) {
+         if (ui::View* row = m_list->itemForRow(size_t(m_current))) {
+diff --git a/src/views/sidebar.h b/src/views/sidebar.h
+index 8ba91d4..056eafa 100644
+--- a/src/views/sidebar.h
++++ b/src/views/sidebar.h
+@@ -4,9 +4,12 @@
+ #pragma once
+ 
+ #include "base/signal.h"
++#include "base/timer.h"
+ #include "ui/view.h"
+ 
+ #include <functional>
++#include <memory>
++#include <optional>
+ #include <set>
+ #include <string>
+ #include <vector>
+@@ -17,6 +20,8 @@ struct OutlineItem;
+ }
+ 
+ namespace cutefish::ui {
++class Bitmap;
++class DropOffer;
+ class ListView;
+ }
+ 
+@@ -25,7 +30,10 @@ class PdfDocument;
+ // Thumbnails of the window's items down its left edge, in the material and
+ // selection style of the Files sidebar; the current one is selected and
+ // kept in view. For a PDF the items are its pages, numbered, and a document
+-// with an outline gets Thumbnails and Contents at the top.
++// with an outline gets Thumbnails and Contents at the top. Pages are selected
++// as files are, several with Ctrl and Shift, and dragged to another place, into
++// another window or out as a PDF file; PDF files dropped between them are
++// inserted.
+ class Sidebar : public cutefish::ui::View
+ {
+ public:
+@@ -43,6 +51,12 @@ public:
+     // sidebar's use of it.
+     void setDocument(PdfDocument* document);
+     void setCurrent(int index);
++    // A document's: the current page, or those the user picked.
++    const std::set<int>& selection() const { return m_selection; }
++    void setSelection(const std::set<int>& pages);
++    // The same document with its pages edited: the place in the list, and the
++    // outline when it shows, stay.
++    void updateDocument(PdfDocument* document);
+     // Thumbnails read again, of files written since.
+     void refresh();
+     // While its width is being dragged, page thumbnails draw what they have,
+@@ -68,13 +82,37 @@ public:
+ 
+     std::function<void(int index)> onActivated;
+     std::function<void(const cutefish::pdf::Destination& destination)> onDestinationActivated;
++    // A right press on a page, which is selected by then.
++    std::function<void(cutefish::ui::PointF windowPosition)> onContextMenuRequested;
++    // Pages of the document dropped before the page at `before`, the count
++    // for the end, and PDF files dropped there.
++    std::function<void(const std::set<int>& pages, int before)> onPagesMoved;
++    std::function<void(const std::vector<std::string>& paths, int before)> onFilesDropped;
++    // The pages as a PDF file, for a target outside the sidebar; empty for none.
++    std::function<std::string(const std::set<int>& pages)> pagesFile;
++    // The page before which a drag in progress would drop; -1 for none.
++    int dropPlace() const { return m_dropPlace; }
++    // What follows the pointer as pages are dragged: the one grabbed, small
++    // enough to see where it goes, and how many there are.
++    cutefish::ui::Bitmap dragImage(int page, double scale) const;
++    // A drag of a document's pages, in whatever window of the process.
++    static bool dragsPages(const cutefish::ui::DropOffer& offer);
+ 
+ protected:
+     void layout() override;
+     void paint(cutefish::ui::Painter& painter) override;
++    bool canDrop(const cutefish::ui::DropOffer& offer) const override;
++    void dragEnter(const cutefish::ui::DragEvent& event) override;
++    uint32_t dragUpdate(const cutefish::ui::DragEvent& event) override;
++    void dragLeave() override;
++    uint32_t drop(const cutefish::ui::DragEvent& event) override;
+ 
+ private:
+     class Row;
++    class DropLine;
++    class DragImage;
++    // What a drag of pages carries, for the sidebars of this process.
++    struct DraggedPages;
+     class OutlineRow;
+ 
+     struct OutlineEntry
+@@ -83,6 +121,14 @@ private:
+         int depth;
+     };
+ 
++    bool isSelected(int row) const;
++    void select(int row, uint32_t modifiers);
++    void rowsChanged();
++    bool startPageDrag(Row* row);
++    // The gap nearest to a height of the sidebar, as the page after it.
++    int placeAt(double y) const;
++    void setDropPlace(int place);
++    void scrollWhileDragging();
+     void outlineChanged();
+     void flattenOutline();
+     void keepVisibleThumbnails();
+@@ -101,6 +147,19 @@ private:
+     std::set<const cutefish::pdf::OutlineItem*> m_open;
+     bool m_showsContents = false;
+     int m_current = -1;
++    std::set<int> m_selection;
++    // Where a selection with Shift starts.
++    int m_selectionAnchor = 0;
++    DropLine* m_dropLine;
++    int m_dropPlace = -1;
++    double m_dragY = 0;
++    cutefish::base::Timer m_dragScroll;
++    // The offer's PDF files once read; unset while the read is pending.
++    std::optional<std::vector<std::string>> m_dragFiles;
++    // Each drag's read reports only to that drag: the place it was dropped at
++    // when that came first, else -1.
++    std::shared_ptr<int> m_drag = std::make_shared<int>(-1);
++    std::shared_ptr<int> m_lifetime = std::make_shared<int>(0);
+     // A page thumbnail's box, for the document's rows: the width less the
+     // plate's and the page's insets, and the height of the page tallest for
+     // its width, at most one and a half widths.
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index c04c0d7..2758812 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -18,9 +18,10 @@ gtest_discover_tests(preview-core-tests)
+ 
+ add_executable(preview-ui-tests
+     main.cpp
++    pages_test.cpp
+     pdf_test.cpp
+     ui_test.cpp
+ )
+-target_link_libraries(preview-ui-tests PRIVATE preview-ui GTest::gtest)
++target_link_libraries(preview-ui-tests PRIVATE preview-ui GTest::gtest PkgConfig::Qpdf)
+ target_compile_definitions(preview-ui-tests PRIVATE PREVIEW_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+ gtest_discover_tests(preview-ui-tests)
+diff --git a/tests/pages_test.cpp b/tests/pages_test.cpp
+new file mode 100644
+index 0000000..22472af
+--- /dev/null
++++ b/tests/pages_test.cpp
+@@ -0,0 +1,545 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "application.h"
++#include "pageeditor.h"
++#include "pdfdocument.h"
++#include "pdfpage.h"
++#include "pdfpages.h"
++#include "pdfview.h"
++#include "previewsettings.h"
++#include "previewwindow.h"
++#include "replacefile.h"
++#include "savedialog.h"
++#include "sidebar.h"
++#include "testutil.h"
++#include "waitfor.h"
++
++#include "base/url.h"
++#include "ui/application.h"
++#include "ui/bitmap.h"
++#include "ui/drag.h"
++#include "ui/keys.h"
++#include "ui/test_input.h"
++#include "ui/window.h"
++
++#include <gtest/gtest.h>
++
++#include <qpdf/Buffer.hh>
++#include <qpdf/QPDF.hh>
++#include <qpdf/QPDFAcroFormDocumentHelper.hh>
++#include <qpdf/QPDFPageLabelDocumentHelper.hh>
++#include <qpdf/QPDFWriter.hh>
++
++#include <sys/stat.h>
++#include <sys/xattr.h>
++
++using namespace cutefish::ui;
++using namespace std::chrono_literals;
++using pdfpages::Error;
++
++namespace {
++
++// Pages of 300 x 200 that say "<word> 1" and so on, an outline to the last
++// one, a form field on each and page numbers i, ii, iii...
++std::string wordsPdf(const std::string& word, int pages)
++{
++    const int first = 5;
++    const auto pageNumber = [&](int i) { return std::to_string(first + i * 3); };
++    std::string kids;
++    std::string fields;
++    for (int i = 0; i < pages; ++i) {
++        kids += pageNumber(i) + " 0 R ";
++        fields += std::to_string(first + i * 3 + 2) + " 0 R ";
++    }
++    std::vector<std::string> objects {
++        "<< /Type /Catalog /Pages 2 0 R /Outlines 3 0 R /AcroForm << /Fields [" + fields
++                + "] >> /PageLabels << /Nums [0 << /S /r >>] >> >>",
++        "<< /Type /Pages /Kids [" + kids + "] /Count " + std::to_string(pages)
++                + " /MediaBox [0 0 300 200] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont "
++                  "/Helvetica >> >> >> >>",
++        "<< /Type /Outlines /First 4 0 R /Last 4 0 R /Count 1 >>",
++        "<< /Title (End) /Parent 3 0 R /Dest [" + pageNumber(pages - 1) + " 0 R /Fit] >>",
++    };
++    for (int i = 0; i < pages; ++i) {
++        const int number = first + i * 3;
++        objects.push_back("<< /Type /Page /Parent 2 0 R /Contents " + std::to_string(number + 1) + " 0 R /Annots ["
++                          + std::to_string(number + 2) + " 0 R] >>");
++        objects.push_back(pdfStream("BT /F1 12 Tf 30 100 Td (" + word + " " + std::to_string(i + 1) + ") Tj ET"));
++        objects.push_back("<< /Type /Annot /Subtype /Widget /FT /Tx /T (field" + std::to_string(i + 1) + ") /V (value of "
++                          + word + " " + std::to_string(i + 1) + ") /Rect [10 10 100 30] /P " + std::to_string(number)
++                          + " 0 R >>");
++    }
++    return pdfOf(objects);
++}
++
++// What the pages of a file say, in order.
++std::vector<std::string> words(const std::string& path, const std::string& password = {})
++{
++    std::vector<std::string> found;
++    const cutefish::pdf::Document::Opening opening = cutefish::pdf::Document::open(path, password);
++    if (!opening.document)
++        return {"cannot be opened"};
++    for (int page = 0; page < opening.document->pageCount(); ++page) {
++        const cutefish::pdf::PageText text = opening.document->text(page);
++        found.push_back(text.text(0, text.characters.size()));
++    }
++    return found;
++}
++
++using Words = std::vector<std::string>;
++
++// Whether any object of the file, its streams unpacked, holds the text.
++bool holds(const std::string& path, const std::string& text)
++{
++    QPDF pdf;
++    pdf.processFile(path.c_str());
++    for (QPDFObjectHandle object : pdf.getAllObjects()) {
++        if (object.isStream()) {
++            const std::shared_ptr<Buffer> data = object.getStreamData();
++            if (std::string(reinterpret_cast<const char*>(data->getBuffer()), data->getSize()).find(text)
++                != std::string::npos)
++                return true;
++        } else if (object.unparse().find(text) != std::string::npos || object.unparseResolved().find(text) != std::string::npos) {
++            return true;
++        }
++    }
++    return false;
++}
++
++// PDF files dragged from another program.
++class FilesOffer final : public DropOffer
++{
++public:
++    explicit FilesOffer(const std::vector<std::string>& paths)
++    {
++        for (const std::string& path : paths)
++            m_list += cutefish::base::url::fromLocalFile(path) + "\r\n";
++    }
++    const std::vector<std::string>& mimeTypes() const override { return m_types; }
++    uint32_t sourceActions() const override { return CopyAction | MoveAction; }
++    void read(const std::string&, std::function<void(std::string)> done) override { done(m_list); }
++
++private:
++    std::vector<std::string> m_types {"text/uri-list"};
++    std::string m_list;
++};
++
++class PagesTest : public testing::Test
++{
++protected:
++    std::string make(const std::string& name, const std::string& word, int pages)
++    {
++        return writeFile(directory.filePath(name), wordsPdf(word, pages));
++    }
++
++    TemporaryDir directory;
++};
++
++class EditingTest : public PagesTest
++{
++protected:
++    EditingTest()
++        : settings(directory.filePath("preview.conf"))
++        , application(settings)
++    {
++    }
++
++    cutefish::base::EventLoop& loop() { return cutefish::ui::Application::instance()->loop(); }
++
++    PreviewWindow& openPdf(const std::string& path)
++    {
++        application.open({path});
++        PreviewWindow& window = *application.windows().back();
++        EXPECT_TRUE(waitFor(loop(), [&] { return window.pdfPage()->isReady(); }));
++        window.window().grab();
++        return window;
++    }
++
++    void press(PreviewWindow& window, uint32_t key, uint32_t modifiers = NoModifier)
++    {
++        TestInput::typeKey(window.window(), key, modifiers);
++    }
++
++    bool settled(PreviewWindow& window)
++    {
++        const bool done = waitFor(loop(), [&] { return !window.isEditing(); });
++        window.window().grab();
++        return done;
++    }
++
++    // As the window shows them.
++    Words shown(PreviewWindow& window)
++    {
++        EXPECT_TRUE(settled(window));
++        return words(window.pdfPage()->document()->path(), window.pdfPage()->document()->password());
++    }
++
++    void click(PreviewWindow& window, int page, uint32_t modifiers = NoModifier)
++    {
++        const RectF row = window.sidebar()->rowGeometry(page);
++        ASSERT_GT(row.width, 0);
++        const PointF point {row.x + row.width / 2, row.y + row.height / 2};
++        TestInput::movePointer(window.window(), point);
++        TestInput::press(window.window(), point, MouseButton::Left, modifiers);
++        TestInput::release(window.window(), point);
++        window.window().grab();
++    }
++
++    void answer(PreviewWindow& window, const char* button)
++    {
++        ASSERT_TRUE(window.saveDialog() && window.saveDialog()->window());
++        if (std::string(button) == "save")
++            window.saveDialog()->onSave();
++        else
++            window.saveDialog()->onDiscard();
++    }
++
++    PreviewSettings settings;
++    ::Application application;
++};
++
++using Pages = std::set<int>;
++
++} // namespace
++
++TEST_F(PagesTest, PagesAreMovedTurnedLeftOutAndAdded)
++{
++    const std::vector<PdfSource> sources {{make("a.pdf", "Alpha", 4), {}}, {make("b.pdf", "Beta", 2), {}}};
++    const std::string target = directory.filePath("new.pdf");
++    ASSERT_EQ(pdfpages::compose(sources, {{0, 2}, {1, 1}, {-1, 0, 0, 500, 100}, {0, 0, 1}}, target), Error::None);
++    EXPECT_EQ(words(target), (Words {"Alpha 3", "Beta 2", "", "Alpha 1"}));
++    const auto opening = cutefish::pdf::Document::open(target);
++    EXPECT_EQ(opening.document->pageSize(2).width(), 500);
++    EXPECT_EQ(opening.document->pageSize(0).width(), 300);
++    // Turned a quarter.
++    EXPECT_EQ(opening.document->pageSize(3).width(), 200);
++    EXPECT_EQ(pdfpages::inspect({target, {}}).pageCount, 4);
++    // The sources are as they were.
++    EXPECT_EQ(words(sources[0].path).size(), 4u);
++}
++
++TEST_F(PagesTest, WhatADeletedPageSaidIsNotInTheFile)
++{
++    const std::string source = make("a.pdf", "Alpha", 4);
++    ASSERT_TRUE(holds(source, "Alpha 4"));
++    ASSERT_TRUE(holds(source, "value of Alpha 4"));
++    const std::string target = directory.filePath("new.pdf");
++    // The outline points at the page.
++    ASSERT_EQ(pdfpages::compose({{source, {}}}, {{0, 0}, {0, 1}}, target), Error::None);
++    EXPECT_TRUE(holds(target, "Alpha 1"));
++    EXPECT_TRUE(holds(target, "value of Alpha 1"));
++    EXPECT_FALSE(holds(target, "Alpha 3"));
++    EXPECT_FALSE(holds(target, "Alpha 4"));
++    EXPECT_FALSE(holds(target, "value of Alpha 4"));
++}
++
++TEST_F(PagesTest, FormsAndPageNumbersGoWithTheirPages)
++{
++    const std::vector<PdfSource> sources {{make("a.pdf", "Alpha", 3), {}}, {make("b.pdf", "Beta", 1), {}}};
++    const std::string target = directory.filePath("new.pdf");
++    ASSERT_EQ(pdfpages::compose(sources, {{0, 2}, {1, 0}, {0, 0}}, target), Error::None);
++    QPDF pdf;
++    pdf.processFile(target.c_str());
++    QPDFAcroFormDocumentHelper form(pdf);
++    std::set<std::string> values;
++    std::set<std::string> names;
++    for (QPDFFormFieldObjectHelper& field : form.getFormFields()) {
++        values.insert(field.getValueAsString());
++        names.insert(field.getFullyQualifiedName());
++    }
++    EXPECT_EQ(values, (std::set<std::string> {"value of Alpha 1", "value of Alpha 3", "value of Beta 1"}));
++    // Both files have a field1.
++    EXPECT_EQ(names.size(), 3u);
++    QPDFPageLabelDocumentHelper labels(pdf);
++    ASSERT_TRUE(labels.hasPageLabels());
++    EXPECT_EQ(labels.getLabelForPage(0).getKey("/S").getName(), "/r");
++    EXPECT_EQ(labels.getLabelForPage(0).getKey("/St").getIntValue(), 3);
++}
++
++TEST_F(PagesTest, EncryptionStaysAndItsLimitsHold)
++{
++    const std::string plain = make("a.pdf", "Alpha", 3);
++    const auto encrypted = [&](const std::string& name, const char* user, bool assemble) {
++        const std::string path = directory.filePath(name);
++        QPDF pdf;
++        pdf.processFile(plain.c_str());
++        QPDFWriter writer(pdf, path.c_str());
++        writer.setR6EncryptionParameters(user, "owner", true, true, assemble, true, true, true, qpdf_r3p_full, true);
++        writer.write();
++        return path;
++    };
++    const std::string target = directory.filePath("new.pdf");
++    const std::string locked = encrypted("locked.pdf", "open", true);
++    EXPECT_EQ(pdfpages::inspect({locked, {}}).error, Error::Password);
++    ASSERT_EQ(pdfpages::compose({{locked, "open"}}, {{0, 1}}, target), Error::None);
++    EXPECT_EQ(words(target), (Words {"cannot be opened"}));
++    EXPECT_EQ(words(target, "open"), (Words {"Alpha 2"}));
++    // Everybody may read it, and only its author change it.
++    const std::string restricted = encrypted("restricted.pdf", "", false);
++    EXPECT_EQ(pdfpages::compose({{restricted, {}}}, {{0, 1}}, target), Error::Restricted);
++    EXPECT_EQ(pdfpages::compose({{restricted, "owner"}}, {{0, 1}}, target), Error::None);
++    EXPECT_EQ(pdfpages::inspect({writeFile(directory.filePath("text.pdf"), "no PDF"), {}}).error, Error::Unreadable);
++}
++
++TEST_F(PagesTest, AReplacedFileKeepsItsTagsPermissionsAndLinks)
++{
++    const std::string file = writeFile(directory.filePath("file.pdf"), "old");
++    const std::string link = directory.filePath("link.pdf");
++    std::filesystem::create_symlink("file.pdf", link);
++    ASSERT_EQ(::chmod(file.c_str(), 0640), 0);
++    const bool tagged = ::setxattr(file.c_str(), "user.xdg.tags", "Red", 3, 0) == 0;
++    ASSERT_EQ(replaceFile(link, std::string("new")), 0);
++    EXPECT_TRUE(std::filesystem::is_symlink(link));
++    struct stat st;
++    ASSERT_EQ(::stat(file.c_str(), &st), 0);
++    EXPECT_EQ(st.st_mode & 07777, 0640u);
++    EXPECT_EQ(st.st_size, 3);
++    if (tagged) {
++        char value[8] = {};
++        EXPECT_EQ(::getxattr(file.c_str(), "user.xdg.tags", value, sizeof(value)), 3);
++        EXPECT_STREQ(value, "Red");
++    }
++    EXPECT_EQ(replaceFile(directory.filePath("none/file.pdf"), std::string("new")), ENOENT);
++}
++
++TEST_F(EditingTest, CtrlAndShiftSelectSeveralPages)
++{
++    PreviewWindow& window = openPdf(make("a.pdf", "Alpha", 4));
++    TestInput::configure(window.window(), 900, 1000, {});
++    window.window().grab();
++    EXPECT_EQ(window.selectedPages(), (Pages {0}));
++    click(window, 2, ControlModifier);
++    EXPECT_EQ(window.selectedPages(), (Pages {0, 2}));
++    EXPECT_EQ(window.currentIndex(), 0);
++    click(window, 0, ControlModifier);
++    EXPECT_EQ(window.selectedPages(), (Pages {2}));
++    click(window, 1);
++    EXPECT_EQ(window.selectedPages(), (Pages {1}));
++    EXPECT_EQ(window.currentIndex(), 1);
++    click(window, 3, ShiftModifier);
++    EXPECT_EQ(window.selectedPages(), (Pages {1, 2, 3}));
++}
++
++TEST_F(EditingTest, DeletedPagesComeBackWithUndoAndAreGoneOnceSaved)
++{
++    const std::string path = make("a.pdf", "Alpha", 4);
++    PreviewWindow& window = openPdf(path);
++    window.sidebar()->setSelection({1, 2});
++    press(window, key::Delete);
++    EXPECT_EQ(shown(window), (Words {"Alpha 1", "Alpha 4"}));
++    EXPECT_EQ(window.positionText(), "Page 2 of 2 — Edited");
++    EXPECT_EQ(window.selectedPages(), (Pages {1}));
++    // Nothing is written yet, and the file is not in the trash.
++    EXPECT_EQ(words(path).size(), 4u);
++
++    press(window, key::letter('z'), ControlModifier);
++    EXPECT_EQ(shown(window).size(), 4u);
++    EXPECT_FALSE(window.isEdited());
++    EXPECT_EQ(window.selectedPages(), (Pages {1, 2}));
++    press(window, key::letter('z'), ControlModifier | ShiftModifier);
++    EXPECT_EQ(shown(window).size(), 2u);
++
++    press(window, key::letter('s'), ControlModifier);
++    EXPECT_TRUE(settled(window));
++    EXPECT_FALSE(window.isEdited());
++    EXPECT_EQ(words(path), (Words {"Alpha 1", "Alpha 4"}));
++    // Our own write is no reason to read the file again, and can be undone.
++    std::this_thread::sleep_for(50ms);
++    waitFor(loop(), [] { return false; }, 400ms);
++    EXPECT_TRUE(window.canUndo());
++    press(window, key::letter('z'), ControlModifier);
++    EXPECT_EQ(shown(window).size(), 4u);
++    EXPECT_TRUE(window.isEdited());
++}
++
++TEST_F(EditingTest, KeysPressedFastAllCount)
++{
++    PreviewWindow& window = openPdf(make("a.pdf", "Alpha", 5));
++    press(window, key::Delete);
++    press(window, key::Delete);
++    press(window, key::letter('r'), ControlModifier);
++    press(window, key::letter('r'), ControlModifier);
++    press(window, key::letter('r'), ControlModifier);
++    EXPECT_EQ(shown(window), (Words {"Alpha 3", "Alpha 4", "Alpha 5"}));
++    EXPECT_EQ(window.pdfPage()->document()->pageSizes()[0].width, 200);
++    press(window, key::letter('r'), ControlModifier);
++    EXPECT_TRUE(settled(window));
++    EXPECT_EQ(window.pdfPage()->document()->pageSizes()[0].width, 300);
++}
++
++TEST_F(EditingTest, TheLastPageCannotBeDeleted)
++{
++    const std::string path = make("a.pdf", "Alpha", 1);
++    PreviewWindow& window = openPdf(path);
++    press(window, key::Delete);
++    press(window, key::BackSpace);
++    EXPECT_EQ(shown(window).size(), 1u);
++    EXPECT_TRUE(std::filesystem::exists(path));
++    EXPECT_FALSE(window.isEdited());
++}
++
++TEST_F(EditingTest, PagesAreMovedAndStaySelected)
++{
++    PreviewWindow& window = openPdf(make("a.pdf", "Alpha", 4));
++    window.sidebar()->onPagesMoved({0, 1}, 3);
++    EXPECT_EQ(shown(window), (Words {"Alpha 3", "Alpha 1", "Alpha 2", "Alpha 4"}));
++    EXPECT_EQ(window.selectedPages(), (Pages {1, 2}));
++    window.sidebar()->onPagesMoved({3}, 0);
++    EXPECT_EQ(shown(window), (Words {"Alpha 4", "Alpha 3", "Alpha 1", "Alpha 2"}));
++    // To where they are is no change.
++    window.undo();
++    EXPECT_TRUE(settled(window));
++    window.undo();
++    EXPECT_TRUE(settled(window));
++    window.sidebar()->onPagesMoved({1}, 2);
++    EXPECT_FALSE(window.isEdited());
++    EXPECT_FALSE(window.canUndo());
++}
++
++TEST_F(EditingTest, FilesDroppedBetweenThePagesAreInserted)
++{
++    const std::string other = make("b.pdf", "Beta", 2);
++    const std::string text = writeFile(directory.filePath("notes.txt"));
++    PreviewWindow& window = openPdf(make("a.pdf", "Alpha", 2));
++    const RectF second = window.sidebar()->rowGeometry(1);
++    const PointF gap {second.x + second.width / 2, second.y + 4};
++
++    FilesOffer refused({text});
++    TestInput::dragEnter(window.window(), gap, &refused);
++    EXPECT_EQ(TestInput::dragMove(window.window(), gap), uint32_t(NoAction));
++    EXPECT_EQ(window.sidebar()->dropPlace(), -1);
++    TestInput::dragLeave(window.window());
++
++    FilesOffer offer({other, text});
++    TestInput::dragEnter(window.window(), gap, &offer);
++    EXPECT_EQ(TestInput::dragMove(window.window(), gap), uint32_t(CopyAction));
++    EXPECT_EQ(window.sidebar()->dropPlace(), 1);
++    if (const char* shots = std::getenv("SHOTS"))
++        window.window().grab().savePng(std::string(shots) + "/drop.png");
++    TestInput::drop(window.window());
++    EXPECT_EQ(window.sidebar()->dropPlace(), -1);
++    // What is inserted is a copy.
++    EXPECT_EQ(shown(window), (Words {"Alpha 1", "Beta 1", "Beta 2", "Alpha 2"}));
++    std::filesystem::remove(other);
++    EXPECT_EQ(window.selectedPages(), (Pages {1, 2}));
++    EXPECT_EQ(application.windows().size(), 1u);
++    press(window, key::Delete);
++    EXPECT_EQ(shown(window).size(), 2u);
++    window.undo();
++    EXPECT_EQ(shown(window).size(), 4u);
++}
++
++TEST_F(EditingTest, ABrokenFileIsNotInserted)
++{
++    PreviewWindow& window = openPdf(make("a.pdf", "Alpha", 2));
++    window.insertFiles({writeFile(directory.filePath("broken.pdf"), "no PDF")}, 1);
++    window.insertBlankPage();
++    EXPECT_EQ(shown(window), (Words {"Alpha 1", "", "Alpha 2"}));
++    EXPECT_TRUE(window.hasShownToast());
++}
++
++TEST_F(EditingTest, PagesDraggedOutAreAFile)
++{
++    PreviewWindow& window = openPdf(make("a.pdf", "Alpha", 3));
++    const std::string before = window.sidebar()->pagesFile({1});
++    EXPECT_EQ(std::filesystem::path(before).filename(), "a (dragged).pdf");
++    EXPECT_EQ(words(before), (Words {"Alpha 2"}));
++    EXPECT_FALSE(window.isEdited());
++    window.rotate(1);
++    EXPECT_TRUE(settled(window));
++    EXPECT_EQ(words(window.sidebar()->pagesFile({0, 2})), (Words {"Alpha 1", "Alpha 3"}));
++
++    // What is under the pointer is smaller than the page in the sidebar.
++    window.sidebar()->setSelection({0, 1, 2});
++    EXPECT_TRUE(waitFor(loop(), [&] { return window.pdfPage()->document()->anyThumbnail(1) != nullptr; }));
++    const Bitmap image = window.sidebar()->dragImage(1, 2);
++    EXPECT_LT(image.width(), 2 * window.sidebar()->pageThumbnailGeometry(1, 1).width);
++    if (const char* shots = std::getenv("SHOTS"))
++        EXPECT_TRUE(image.savePng(std::string(shots) + "/dragged.png"));
++}
++
++TEST_F(EditingTest, ClosingAsksOnlyAboutChanges)
++{
++    const std::string path = make("a.pdf", "Alpha", 3);
++    openPdf(make("other.pdf", "Other", 1));
++    openPdf(path).close();
++    EXPECT_EQ(application.windows().size(), 1u);
++
++    PreviewWindow& window = openPdf(path);
++    press(window, key::Delete);
++    EXPECT_TRUE(settled(window));
++    window.close();
++    EXPECT_EQ(application.windows().size(), 2u);
++    if (const char* shots = std::getenv("SHOTS"))
++        window.saveDialog()->window()->grab().savePng(std::string(shots) + "/save.png");
++    answer(window, "save");
++    EXPECT_TRUE(waitFor(loop(), [&] { return application.windows().size() == 1; }));
++    EXPECT_EQ(words(path), (Words {"Alpha 2", "Alpha 3"}));
++
++    PreviewWindow& again = openPdf(path);
++    press(again, key::Delete);
++    EXPECT_TRUE(settled(again));
++    again.close();
++    answer(again, "discard");
++    EXPECT_EQ(application.windows().size(), 1u);
++    EXPECT_EQ(words(path).size(), 2u);
++}
++
++TEST_F(EditingTest, ChangesStayWhenTheFileIsWrittenByAnother)
++{
++    const std::string path = make("a.pdf", "Alpha", 3);
++    PreviewWindow& window = openPdf(path);
++    press(window, key::Delete);
++    EXPECT_TRUE(settled(window));
++    writeFile(path, wordsPdf("Gamma", 1));
++    waitFor(loop(), [] { return false; }, 500ms);
++    EXPECT_EQ(shown(window), (Words {"Alpha 2", "Alpha 3"}));
++    // Not overwritten without asking.
++    press(window, key::letter('s'), ControlModifier);
++    waitFor(loop(), [] { return false; }, 200ms);
++    EXPECT_EQ(words(path), (Words {"Gamma 1"}));
++    EXPECT_TRUE(window.isEdited());
++}
++
++TEST_F(EditingTest, AProtectedDocumentIsEditedAndStaysProtected)
++{
++    const std::string plain = make("plain.pdf", "Alpha", 3);
++    const std::string path = directory.filePath("locked.pdf");
++    {
++        QPDF pdf;
++        pdf.processFile(plain.c_str());
++        QPDFWriter writer(pdf, path.c_str());
++        writer.setR6EncryptionParameters("open", "owner", true, true, true, true, true, true, qpdf_r3p_full, true);
++        writer.write();
++    }
++    application.open({path});
++    PreviewWindow& window = *application.windows().back();
++    ASSERT_TRUE(waitFor(loop(), [&] { return window.pdfPage()->asksPassword(); }));
++    window.pdfPage()->document()->unlock("open");
++    ASSERT_TRUE(waitFor(loop(), [&] { return window.pdfPage()->isReady(); }));
++    window.window().grab();
++    press(window, key::Delete);
++    EXPECT_EQ(shown(window), (Words {"Alpha 2", "Alpha 3"}));
++    window.save();
++    EXPECT_TRUE(settled(window));
++    EXPECT_EQ(words(path), (Words {"cannot be opened"}));
++    EXPECT_EQ(words(path, "open").size(), 2u);
++}
++
++TEST_F(EditingTest, TheZoomAndThePlaceStay)
++{
++    PreviewWindow& window = openPdf(make("a.pdf", "Alpha", 6));
++    PdfView* view = window.pdfPage()->view();
++    view->zoomTo(2, view->center(), false);
++    view->setScrollPosition({0, 700});
++    window.window().grab();
++    const double top = view->scrollPosition().y;
++    const int page = window.currentIndex();
++    ASSERT_GT(page, 0);
++    window.sidebar()->setSelection({5});
++    window.rotate(2);
++    EXPECT_TRUE(settled(window));
++    EXPECT_EQ(view->zoom(), 2);
++    EXPECT_EQ(view->scrollPosition().y, top);
++    EXPECT_EQ(window.currentIndex(), page);
++}

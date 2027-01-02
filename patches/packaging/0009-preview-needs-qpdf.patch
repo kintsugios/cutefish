@@ -1,0 +1,14 @@
+Preview puts PDF files together with qpdf
+
+diff --git a/debian/preview/debian/control b/debian/preview/debian/control
+index 7dfb8dd..352f132 100644
+--- a/debian/preview/debian/control
++++ b/debian/preview/debian/control
+@@ -8,6 +8,7 @@ Build-Depends: cmake,
+                cutefish-framework,
+                gettext,
+                libpng-dev,
++               libqpdf-dev,
+                pkg-config
+ Standards-Version: 4.7.2
+ Homepage: https://github.com/cutefishos/preview

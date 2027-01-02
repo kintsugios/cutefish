@@ -298,6 +298,30 @@ As in the Finder, and our own patches, as Cutefish has neither yet
 - `filemanager/0122`: the list and the columns show a standard folder's name in the session's
   language, as the icon view does.
 
+## The pages of a PDF
+
+`preview/0102` edits the pages of a PDF as Preview does in macOS. In the sidebar Control and Shift
+select several pages; they can be
+
+- dragged to another place, into the sidebar of another window, or out to a folder as a PDF file,
+- turned with Command+L and Command+R, and deleted with the Delete key,
+- added with Edit > Insert, a blank page or the pages of another file, or by dropping PDF files
+  between two pages.
+
+Nothing is written before Command+S. Undo works after saving too, File > Revert To brings back the
+document as it was opened, and closing asks about changes. The page count in the header says
+"Edited" until then. File > Export as PDF writes a copy.
+
+Each edit is a list of pages; `qpdf` puts a file of them together in a private temporary folder, and
+saving replaces the document in one step. Text, links, form fields, page numbers and encryption stay.
+The pages are not drawn again. What a deleted page said is gone from the file, also when the table of
+contents pointed there. A document whose author forbids changes cannot be edited. Saving breaks a
+digital signature, as it does on the Mac.
+
+With a PDF open the Delete key no longer moves the file to the trash.
+
+Tests: `PagesTest` and `EditingTest` in `preview-ui-tests`.
+
 ## The network in the file manager
 
 `patches/filemanager/0112` shows the computers of the network like the Finder: "Network"
