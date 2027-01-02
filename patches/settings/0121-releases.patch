@@ -1,22 +1,41 @@
 Software Update: a release of KintsugiOS is one update, with its notes
 
 The package kintsugios-release says which release the pending updates contain. The page shows
-it as one update instead of its packages. What belongs to no release, such as security updates,
-never waits for one: it is one row, which opens the list. Without the package the page is as
-it was.
+it first, as one update instead of its packages. Below are all security updates, the oldest
+first; one that the release brings says so. They never wait for a release. The remaining
+updates are one row, which opens their list. Only the release and the security updates outside
+of it are counted. Without the package the page is as it was.
 
 diff --git a/po/de.po b/po/de.po
-index f42a337..a127cd0 100644
+index f42a337..9f7d680 100644
 --- a/po/de.po
 +++ b/po/de.po
-@@ -4235,3 +4235,25 @@ msgstr "Geteilte Drucker"
+@@ -4235,3 +4235,43 @@ msgstr "Geteilte Drucker"
  #: src/pages/sharing/sharingdialogs.cpp
  msgid "No printer is set up on this computer."
  msgstr "Auf diesem Computer ist kein Drucker eingerichtet."
 +
 +#: src/pages/softwareupdate/softwareupdatepage.cpp
-+msgid "Security and system updates"
-+msgstr "Sicherheits- und Systemupdates"
++msgid "Other system updates"
++msgstr "Weitere Systemupdates"
++
++#: src/pages/softwareupdate/softwareupdatepage.cpp
++msgid "Security updates"
++msgstr "Sicherheitsupdates"
++
++#: src/pages/softwareupdate/softwareupdatepage.cpp
++msgid "Included in {release}"
++msgstr "In {release} enthalten"
++
++#: src/pages/softwareupdate/softwareupdatepage.cpp
++msgid "System updates are available"
++msgstr "Systemupdates sind verfügbar"
++
++#: src/pages/softwareupdate/softwareupdatepage.cpp
++msgid "{n} security update available"
++msgid_plural "{n} security updates available"
++msgstr[0] "{n} Sicherheitsupdate verfügbar"
++msgstr[1] "{n} Sicherheitsupdates verfügbar"
 +
 +#: src/pages/softwareupdate/softwareupdatepage.cpp
 +msgid "KintsugiOS {version}"
@@ -37,14 +56,15 @@ index f42a337..a127cd0 100644
 +msgstr "Sie können währenddessen weiterarbeiten."
 diff --git a/src/pages/softwareupdate/release.cpp b/src/pages/softwareupdate/release.cpp
 new file mode 100644
-index 0000000..8dbfd21
+index 0000000..f6ea447
 --- /dev/null
 +++ b/src/pages/softwareupdate/release.cpp
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,114 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +#include "pages/softwareupdate/release.h"
 +
++#include <cstdio>
 +#include <cstdlib>
 +#include <sstream>
 +#include <utility>
@@ -93,7 +113,7 @@ index 0000000..8dbfd21
 +    if (m_process.isRunning())
 +        m_again = true;
 +    else if (isKnown())
-+        m_process.start(toolPath(), {"offered"});
++        m_process.start(toolPath(), {"offered", "--security"});
 +}
 +
 +void Release::read(const std::string& json)
@@ -107,6 +127,14 @@ index 0000000..8dbfd21
 +    m_packages.clear();
 +    for (const base::json::Value& package : answer["packages"].toArray())
 +        m_packages.insert(package.toString());
++    m_security.clear();
++    for (const base::json::Value& update : answer["security"].toArray()) {
++        std::string date;
++        int year = 0, month = 0, day = 0;
++        if (std::sscanf(update["date"].toString().c_str(), "%d-%d-%d", &year, &month, &day) == 3)
++            date = base::Locale::system().toString(base::CalendarDate {year, month, day}, base::Locale::FormatType::Short);
++        m_security.push_back({update["name"].toString(), std::move(date)});
++    }
 +}
 +
 +ReleaseNotes::ReleaseNotes()
@@ -148,10 +176,10 @@ index 0000000..8dbfd21
 +} // namespace settings
 diff --git a/src/pages/softwareupdate/release.h b/src/pages/softwareupdate/release.h
 new file mode 100644
-index 0000000..b7c2565
+index 0000000..eb5a307
 --- /dev/null
 +++ b/src/pages/softwareupdate/release.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,75 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +#pragma once
@@ -167,7 +195,8 @@ index 0000000..b7c2565
 +namespace settings {
 +
 +// The releases of KintsugiOS, from the package kintsugios-release: the one the
-+// system has and the one the pending updates contain. Without the package
++// system has and the one the pending updates contain, and which of these are
++// for security. Without the package
 +// there is none, and isKnown() is false.
 +class Release
 +{
@@ -187,6 +216,14 @@ index 0000000..b7c2565
 +    const std::string& version() const { return m_version; }
 +    // In the user's language, in English otherwise.
 +    const std::string& notes() const { return m_notes; }
++    struct SecurityUpdate
++    {
++        std::string package;
++        // In the user's format; empty while unknown.
++        std::string date;
++    };
++    // The pending ones, the oldest first.
++    const std::vector<SecurityUpdate>& securityUpdates() const { return m_security; }
 +    // Whether an update of this package belongs to the new release.
 +    bool contains(const std::string& package) const { return m_packages.contains(package); }
 +
@@ -200,6 +237,7 @@ index 0000000..b7c2565
 +    std::string m_version;
 +    std::string m_notes;
 +    std::set<std::string> m_packages;
++    std::vector<SecurityUpdate> m_security;
 +};
 +
 +// Release notes: a line starting with "- " is a point of a list, any other one
@@ -218,7 +256,7 @@ index 0000000..b7c2565
 +
 +} // namespace settings
 diff --git a/src/pages/softwareupdate/softwareupdatepage.cpp b/src/pages/softwareupdate/softwareupdatepage.cpp
-index c473f2e..9121f47 100644
+index c473f2e..765bc91 100644
 --- a/src/pages/softwareupdate/softwareupdatepage.cpp
 +++ b/src/pages/softwareupdate/softwareupdatepage.cpp
 @@ -13,6 +13,7 @@
@@ -229,11 +267,47 @@ index c473f2e..9121f47 100644
  #include "pages/softwareupdate/snapshots.h"
  #include "pages/softwareupdate/softwareupdate.h"
  #include "ui/button.h"
-@@ -201,6 +202,46 @@ public:
+@@ -201,6 +202,82 @@ public:
      }
  };
  
-+// The updates outside a release as one row, which opens and closes their list.
++// A security update: when it was published, and the release that brings it.
++class SecurityUpdateRow : public ListRow
++{
++public:
++    SecurityUpdateRow(const SoftwareUpdate::Update& update, const std::string& date, const std::string& release)
++    {
++        setInteractive(false);
++        setMinimumRowHeight(metrics::twoLineRowHeight);
++        setLeading<ThemeIcon>(packageIcon(update.name), 24)->setName("softwareupdate:icon:" + update.name);
++        ColumnLayout* texts = addContent<ColumnLayout>();
++        texts->setSpacing(metrics::textSpacing);
++        texts->setLayoutHints({.fillWidth = true, .verticalAlignment = Alignment::Center});
++        Label* name = texts->addChild<Label>(update.name);
++        name->setName("softwareupdate:security:" + update.name);
++        name->setElide(Label::Elide::Right);
++        name->setLayoutHints({.fillWidth = true});
++        Label* summary = texts->addChild<SecondaryLabel>(update.summary);
++        summary->setElide(Label::Elide::Right);
++        summary->setLayoutHints({.fillWidth = true});
++        summary->setVisible(!update.summary.empty());
++        if (!release.empty()) {
++            // TRANSLATORS: {release} is a version of the system, such as KintsugiOS 27.1.0.
++            Label* included = texts->addChild<Label>(format(tr("Included in {release}"), {{"release", release}}));
++            included->setName("softwareupdate:included:" + update.name);
++            included->setColor(ColorId::Highlight);
++            included->setLayoutHints({.fillWidth = true});
++            // The space above and below that a row with two lines has
++            setMinimumRowHeight(metrics::twoLineRowHeight + included->sizeHint().height + metrics::textSpacing);
++        }
++        Label* published = addContent<SecondaryLabel>(date);
++        published->setName("softwareupdate:date:" + update.name);
++        published->setToolTip(update.version);
++    }
++};
++
++// The updates that are neither in a release nor for security as one row, which
++// opens and closes their list.
 +class OtherUpdatesRow : public ListRow
 +{
 +public:
@@ -245,7 +319,7 @@ index c473f2e..9121f47 100644
 +        ColumnLayout* texts = addContent<ColumnLayout>();
 +        texts->setSpacing(metrics::textSpacing);
 +        texts->setLayoutHints({.fillWidth = true, .verticalAlignment = Alignment::Center});
-+        texts->addChild<Label>(tr("Security and system updates"))->setLayoutHints({.fillWidth = true});
++        texts->addChild<Label>(tr("Other system updates"))->setLayoutHints({.fillWidth = true});
 +        m_count = texts->addChild<SecondaryLabel>();
 +        m_count->setName("softwareupdate:others:count");
 +        m_count->setLayoutHints({.fillWidth = true});
@@ -276,7 +350,7 @@ index c473f2e..9121f47 100644
  class SoftwareUpdatePage : public Page
  {
  public:
-@@ -213,6 +254,11 @@ public:
+@@ -213,6 +290,15 @@ public:
          m_status->action()->onClicked = [this] { act(); };
          m_status->stop()->onClicked = [this] { m_update.cancel(); };
  
@@ -285,10 +359,14 @@ index c473f2e..9121f47 100644
 +        Card* releaseCard = m_releaseSection->addChild<Card>();
 +        m_releaseNotes = releaseCard->addChild<ReleaseNotes>();
 +
++        m_security = content()->addChild<Section>(tr("Security updates"));
++        m_security->setName("softwareupdate:securitylist");
++        m_securityCard = m_security->addChild<Card>(Card::Style::List);
++
          m_list = content()->addChild<ColumnLayout>();
          m_list->setName("softwareupdate:list");
          m_list->setSpacing(metrics::sectionLabelSpacing);
-@@ -230,19 +276,37 @@ public:
+@@ -230,19 +316,38 @@ public:
          m_check->onClicked = [this] { m_update.check(); };
          header->addChild<View>()->setLayoutHints({.fillWidth = true});
          m_listCard = m_list->addChild<Card>(Card::Style::List);
@@ -308,6 +386,7 @@ index c473f2e..9121f47 100644
          // Application icons come once the registry has read the desktop entries.
          m_registry = base::ApplicationRegistry::instance().changed.connect([this] {
              m_shownUpdates.clear();
++            m_shownSecurity.clear();
              update();
          });
 +        m_release.reload();
@@ -327,7 +406,7 @@ index c473f2e..9121f47 100644
      void act()
      {
          switch (m_update.state()) {
-@@ -273,14 +337,26 @@ private:
+@@ -273,14 +378,38 @@ private:
  
      void update()
      {
@@ -343,20 +422,32 @@ index c473f2e..9121f47 100644
 +        // Without the answer the list would show the packages of a release for a moment
 +        if (state == SoftwareUpdate::State::Available && m_release.isLoading())
 +            state = SoftwareUpdate::State::Checking;
-+        std::vector<SoftwareUpdate::Update> updates;
-+        for (const SoftwareUpdate::Update& update : m_update.updates()) {
-+            if (!m_release.contains(update.name))
-+                updates.push_back(update);
++        // Three groups: the release, the security updates, also those it brings, and the rest
++        std::vector<SoftwareUpdate::Update> updates = m_update.updates();
++        const bool hasRelease = std::any_of(updates.begin(), updates.end(),
++                                            [this](const auto& update) { return m_release.contains(update.name); });
++        std::vector<std::pair<SoftwareUpdate::Update, std::string>> security;
++        // What to announce: a security update in the release is part of that
++        uint64_t count = 0;
++        for (const Release::SecurityUpdate& entry : m_release.securityUpdates()) {
++            const auto it = std::find_if(updates.begin(), updates.end(),
++                                         [&](const auto& update) { return update.name == entry.package; });
++            if (it == updates.end())
++                continue;
++            count += !m_release.contains(entry.package);
++            security.emplace_back(*it, entry.date);
++            updates.erase(it);
 +        }
-+        const uint64_t count = updates.size();
-+        const bool hasRelease = count < m_update.updates().size();
++        std::erase_if(updates, [this](const auto& update) { return m_release.contains(update.name); });
++        if (!Release::isKnown())
++            count = updates.size();
 +        // TRANSLATORS: {version} is a version of the system, such as 27.1.0.
 +        const std::string release = format(tr("KintsugiOS {version}"),
 +                                           {{"version", hasRelease ? m_release.version() : m_release.installed()}});
          const int progress = m_update.progress();
  
          std::string title;
-@@ -293,11 +369,16 @@ private:
+@@ -293,11 +422,18 @@ private:
              break;
          case SoftwareUpdate::State::UpToDate:
              title = tr("The system is up to date");
@@ -369,26 +460,31 @@ index c473f2e..9121f47 100644
 -            detail = tr("You can keep working while they install.");
 +            // TRANSLATORS: {release} is a version of the system, such as KintsugiOS 27.1.0.
 +            title = hasRelease ? format(tr("{release} is available"), {{"release", release}})
-+                               : trn("{n} update available", "{n} updates available", count);
++                    : !Release::isKnown() ? trn("{n} update available", "{n} updates available", count)
++                    : count > 0 ? trn("{n} security update available", "{n} security updates available", count)
++                                : std::string(tr("System updates are available"));
 +            detail = hasRelease ? tr("You can keep working while it installs.")
 +                                : tr("You can keep working while they install.");
              action = tr("Update Now");
              break;
          case SoftwareUpdate::State::Updating:
-@@ -340,10 +421,18 @@ private:
+@@ -340,10 +476,20 @@ private:
          m_status->action()->setVisible(!action.empty());
  
          const bool listed = state == SoftwareUpdate::State::Available || state == SoftwareUpdate::State::Updating;
+-        m_list->setVisible(listed && count > 0);
 +        m_releaseSection->setVisible(listed && hasRelease);
 +        m_releaseSection->title()->setText(release);
 +        m_releaseNotes->setNotes(m_release.notes());
-         m_list->setVisible(listed && count > 0);
++        showSecurity(security, hasRelease ? release : std::string());
++        m_security->setVisible(listed && !security.empty());
++        m_list->setVisible(listed && !updates.empty());
          m_check->setVisible(state == SoftwareUpdate::State::Available);
 -        if (m_update.updates() != m_shownUpdates) {
 -            m_shownUpdates = m_update.updates();
 +        // With releases, what is outside of them is one row; its list opens on request
 +        m_others->setVisible(Release::isKnown());
-+        m_others->setCount(count);
++        m_others->setCount(updates.size());
 +        if (Release::isKnown() && !m_others->isOpen())
 +            updates.clear();
 +        if (updates != m_shownUpdates) {
@@ -396,20 +492,41 @@ index c473f2e..9121f47 100644
              for (ListRow* row : m_rows)
                  m_listCard->takeChild(row);
              m_rows.clear();
-@@ -353,6 +442,8 @@ private:
+@@ -352,7 +498,24 @@ private:
+         }
      }
  
++    void showSecurity(const std::vector<std::pair<SoftwareUpdate::Update, std::string>>& updates,
++                      const std::string& release)
++    {
++        if (updates == m_shownSecurity && release == m_shownRelease)
++            return;
++        m_shownSecurity = updates;
++        m_shownRelease = release;
++        for (ListRow* row : m_securityRows)
++            m_securityCard->takeChild(row);
++        m_securityRows.clear();
++        for (const auto& [update, date] : updates)
++            m_securityRows.push_back(m_securityCard->addChild<SecurityUpdateRow>(
++                    update, date, m_release.contains(update.name) ? release : std::string()));
++    }
++
      SoftwareUpdate m_update;
 +    Release m_release {[this] { update(); }};
 +    std::vector<SoftwareUpdate::Update> m_askedUpdates;
      base::Subscription m_subscription;
      base::Subscription m_registry;
      SoftwareUpdate::State m_lastState = SoftwareUpdate::State::Unknown;
-@@ -363,6 +454,9 @@ private:
+@@ -363,6 +526,14 @@ private:
      ColumnLayout* m_list;
      IconButton* m_check;
      Card* m_listCard;
 +    OtherUpdatesRow* m_others;
++    Section* m_security;
++    Card* m_securityCard;
++    std::vector<ListRow*> m_securityRows;
++    std::vector<std::pair<SoftwareUpdate::Update, std::string>> m_shownSecurity;
++    std::string m_shownRelease;
 +    Section* m_releaseSection;
 +    ReleaseNotes* m_releaseNotes;
      SnapshotsSection* m_snapshots;
@@ -417,10 +534,10 @@ index c473f2e..9121f47 100644
      std::unique_ptr<ConfirmDialog> m_confirm;
 diff --git a/tests/scenarios/softwareupdate_release_test.cpp b/tests/scenarios/softwareupdate_release_test.cpp
 new file mode 100644
-index 0000000..223b7a2
+index 0000000..c4883b7
 --- /dev/null
 +++ b/tests/scenarios/softwareupdate_release_test.cpp
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,170 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +
 +#include <gtest/gtest.h>
@@ -444,8 +561,10 @@ index 0000000..223b7a2
 +
 +constexpr const char* kOffered = R"json({"installed": "27.0.0", "version": "27.1.0",
 + "notes": {"de": "Neu\n- Teilen", "en": "New\n- Share files and printers.\n\nImproved\n- The terminal."},
-+ "packages": ["cutefish-settings", "kintsugios-release"]})json";
-+constexpr const char* kNone = R"json({"installed": "27.1.0", "version": "", "notes": {}, "packages": []})json";
++ "packages": ["cutefish-settings", "curl", "kintsugios-release"],
++ "security": [{"name": "openssl", "date": "2026-11-25"}, {"name": "curl", "date": "2026-12-17"}, {"name": "gone", "date": ""}]})json";
++constexpr const char* kNone = R"json({"installed": "27.1.0", "version": "", "notes": {}, "packages": [],
++ "security": [{"name": "openssl", "date": "2026-11-25"}, {"name": "curl", "date": ""}]})json";
 +
 +// Stands in for kintsugios-release.
 +struct ReleaseTest : ::testing::Test
@@ -455,7 +574,8 @@ index 0000000..223b7a2
 +        SoftwareUpdate::setPackageKitBus(base::dbus::Connection::session());
 +        service = std::make_unique<FakeService>();
 +        ASSERT_TRUE(service->ownPackageKit());
-+        service->updates = {{"cutefish-settings", "1.1", "System settings"},
++        service->updates = {{"curl", "8.18", "command line tool"},
++                            {"cutefish-settings", "1.1", "System settings"},
 +                            {"kintsugios-release", "27.1.0", "release of KintsugiOS"},
 +                            {"openssl", "3.5.4", "Secure Sockets Layer toolkit"},
 +                            {"tzdata", "2026f", "time zone data"}};
@@ -496,7 +616,7 @@ index 0000000..223b7a2
 +
 +} // namespace
 +
-+TEST_F(ReleaseTest, AReleaseIsOneUpdateAndTheRestOneRow)
++TEST_F(ReleaseTest, TheReleaseThenSecurityUpdatesByDateThenTheRest)
 +{
 +    answer(kOffered);
 +    Scenario scenario("softwareupdate");
@@ -505,8 +625,16 @@ index 0000000..223b7a2
 +    EXPECT_TRUE(driver.shows("softwareupdate:release"));
 +    EXPECT_TRUE(driver.showsText("Share files and printers."));
 +    EXPECT_FALSE(driver.shows("softwareupdate:icon:cutefish-settings"));
-+    EXPECT_FALSE(driver.shows("softwareupdate:icon:openssl"));
-+    EXPECT_EQ(driver.text("softwareupdate:others:count"), "2 updates");
++    // One in the release is shown too, and says so
++    ASSERT_TRUE(driver.shows("softwareupdate:security:openssl") && driver.shows("softwareupdate:security:curl"));
++    EXPECT_LT(driver.frame("softwareupdate:security:openssl").y, driver.frame("softwareupdate:security:curl").y);
++    EXPECT_EQ(driver.text("softwareupdate:included:curl"), "Included in KintsugiOS 27.1.0");
++    EXPECT_FALSE(driver.shows("softwareupdate:included:openssl"));
++    EXPECT_FALSE(driver.text("softwareupdate:date:openssl").empty());
++    EXPECT_LT(driver.frame("softwareupdate:release").y, driver.frame("softwareupdate:securitylist").y);
++    EXPECT_LT(driver.frame("softwareupdate:securitylist").y, driver.frame("softwareupdate:list").y);
++    EXPECT_FALSE(driver.shows("softwareupdate:icon:tzdata"));
++    EXPECT_EQ(driver.text("softwareupdate:others:count"), "1 update");
 +    const char* shots = std::getenv("RELEASE_SHOTS");
 +    if (shots)
 +        scenario.settingsWindow().window().grab().savePng(std::string(shots) + "/release.png");
@@ -514,7 +642,6 @@ index 0000000..223b7a2
 +    // The row opens the list, without what belongs to the release, and closes it
 +    driver.click("softwareupdate:others");
 +    driver.layout();
-+    EXPECT_TRUE(driver.shows("softwareupdate:icon:openssl"));
 +    EXPECT_TRUE(driver.shows("softwareupdate:icon:tzdata"));
 +    EXPECT_FALSE(driver.shows("softwareupdate:icon:cutefish-settings"));
 +    EXPECT_FALSE(driver.shows("softwareupdate:icon:kintsugios-release"));
@@ -522,7 +649,7 @@ index 0000000..223b7a2
 +        scenario.settingsWindow().window().grab().savePng(std::string(shots) + "/release-open.png");
 +    driver.click("softwareupdate:others");
 +    driver.layout();
-+    EXPECT_FALSE(driver.shows("softwareupdate:icon:openssl"));
++    EXPECT_FALSE(driver.shows("softwareupdate:icon:tzdata"));
 +
 +    driver.click("softwareupdate:action");
 +    EXPECT_TRUE(TestDriver::waitFor([&] { return service->calls == std::vector<std::string> {"update"}; }));
@@ -543,11 +670,12 @@ index 0000000..223b7a2
 +TEST_F(ReleaseTest, AReleaseAloneHasNoOtherUpdates)
 +{
 +    answer(kOffered);
-+    service->updates.resize(2);
++    service->updates = {{"kintsugios-release", "27.1.0", "release of KintsugiOS"}};
 +    Scenario scenario("softwareupdate");
 +    ASSERT_TRUE(showsTitle(scenario.driver, "KintsugiOS 27.1.0 is available"));
 +    EXPECT_TRUE(scenario.driver.shows("softwareupdate:release"));
 +    EXPECT_FALSE(scenario.driver.shows("softwareupdate:list"));
++    EXPECT_FALSE(scenario.driver.shows("softwareupdate:securitylist"));
 +}
 +
 +TEST_F(ReleaseTest, SecurityUpdatesDoNotWaitForARelease)
@@ -555,9 +683,11 @@ index 0000000..223b7a2
 +    answer(kNone);
 +    Scenario scenario("softwareupdate");
 +    TestDriver& driver = scenario.driver;
-+    ASSERT_TRUE(showsTitle(driver, "4 updates available"));
++    // The other updates don't count
++    ASSERT_TRUE(showsTitle(driver, "2 security updates available"));
 +    EXPECT_FALSE(driver.shows("softwareupdate:release"));
-+    EXPECT_EQ(driver.text("softwareupdate:others:count"), "4 updates");
++    EXPECT_FALSE(driver.shows("softwareupdate:included:curl"));
++    EXPECT_EQ(driver.text("softwareupdate:others:count"), "3 updates");
 +    EXPECT_TRUE(driver.shows("softwareupdate:action"));
 +}
 +
@@ -575,6 +705,6 @@ index 0000000..223b7a2
 +{
 +    answer("", "exit 1");
 +    Scenario scenario("softwareupdate");
-+    ASSERT_TRUE(showsTitle(scenario.driver, "4 updates available"));
-+    EXPECT_EQ(scenario.driver.text("softwareupdate:others:count"), "4 updates");
++    ASSERT_TRUE(showsTitle(scenario.driver, "System updates are available"));
++    EXPECT_EQ(scenario.driver.text("softwareupdate:others:count"), "5 updates");
 +}

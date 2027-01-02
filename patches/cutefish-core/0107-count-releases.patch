@@ -1,0 +1,162 @@
+The number on Settings in the dock counts a release of KintsugiOS once
+
+kintsugios-release count gives it: one for an offered release, and one for every security update
+that is not in it. Without the package every update counts, as before.
+
+diff --git a/cutefish-services/softwareupdate/softwareupdate.cpp b/cutefish-services/softwareupdate/softwareupdate.cpp
+index e8a3b2c..244dfec 100644
+--- a/cutefish-services/softwareupdate/softwareupdate.cpp
++++ b/cutefish-services/softwareupdate/softwareupdate.cpp
+@@ -3,12 +3,16 @@
+ 
+ #include "softwareupdate.h"
+ 
++#include <charconv>
+ #include <chrono>
++#include <cstdlib>
+ #include <ctime>
+ #include <filesystem>
+ #include <fstream>
+ #include <utility>
+ 
++#include <unistd.h>
++
+ #include "base/i18n.h"
+ #include "base/process.h"
+ #include "log.h"
+@@ -27,6 +31,13 @@ static constexpr int64_t kCheckAge = 24 * 60 * 60;
+ static constexpr std::chrono::minutes kFirstCheckDelay(2);
+ static constexpr std::chrono::hours kCheckInterval(1);
+ 
++// Of the package kintsugios-release, which not every system has.
++static std::string counterPath()
++{
++    const char *tool = std::getenv("KINTSUGIOS_RELEASE"); // for tests
++    return tool ? tool : "/usr/bin/kintsugios-release";
++}
++
+ static std::string currentBootId()
+ {
+     std::string id;
+@@ -48,6 +59,20 @@ SoftwareUpdate::SoftwareUpdate(dbus::Connection *system, dbus::Connection *sessi
+ {
+     setupNotification(m_installedNotification);
+ 
++    m_counter.onFinished = [this](int exitCode, bool crashed) {
++        if (std::exchange(m_countAgain, false)) {
++            showCount();
++            return;
++        }
++        if (!m_updates || m_updates->state() != Updates::State::Available)
++            return;
++        const std::string &answer = m_counter.standardOutput();
++        int64_t count = 0;
++        const bool valid = !crashed && exitCode == 0
++                && std::from_chars(answer.data(), answer.data() + answer.size(), count).ec == std::errc();
++        emitCount(valid ? count : int64_t(m_updates->packages().size()));
++    };
++
+     m_timer.setSingleShot(true);
+     m_timer.onTimeout = [this] {
+         if (m_updates)
+@@ -187,12 +212,22 @@ void SoftwareUpdate::installed()
+ }
+ 
+ // Nothing pops up for updates: the dock shows their number on Settings.
+-void SoftwareUpdate::showCount() const
++// With releases of KintsugiOS, one counts once, and so does every security update
++// outside of it.
++void SoftwareUpdate::showCount()
++{
++    if (!m_updates || m_updates->state() != Updates::State::Available)
++        emitCount(0);
++    else if (m_counter.isRunning())
++        m_countAgain = true;
++    else if (access(counterPath().c_str(), X_OK) != 0 || !m_counter.start(counterPath(), {"count"}))
++        emitCount(int64_t(m_updates->packages().size()));
++}
++
++void SoftwareUpdate::emitCount(int64_t count) const
+ {
+     if (!m_session)
+         return;
+-    const int64_t count = m_updates && m_updates->state() == Updates::State::Available
+-            ? int64_t(m_updates->packages().size()) : 0;
+     const dbus::VariantMap properties {{"count", dbus::Variant(count)}, {"count-visible", dbus::Variant(count > 0)}};
+     m_session->emitSignal(kPath, "com.canonical.Unity.LauncherEntry", "Update",
+                           std::string("application://cutefish-settings.desktop"), properties);
+diff --git a/cutefish-services/softwareupdate/softwareupdate.h b/cutefish-services/softwareupdate/softwareupdate.h
+index 5410502..98c829e 100644
+--- a/cutefish-services/softwareupdate/softwareupdate.h
++++ b/cutefish-services/softwareupdate/softwareupdate.h
+@@ -11,6 +11,7 @@
+ #include <tuple>
+ #include <vector>
+ 
++#include "base/process.h"
+ #include "base/dbus.h"
+ #include "base/settings.h"
+ #include "base/signal.h"
+@@ -60,7 +61,8 @@ private:
+     void updatesChanged();
+     void checkFinished(bool success);
+     void installed();
+-    void showCount() const;
++    void showCount();
++    void emitCount(int64_t count) const;
+     void setupNotification(Notification &notification);
+     bool restartSuggested() const;
+     std::vector<std::tuple<std::string, std::string, std::string>> updateList() const;
+@@ -75,6 +77,9 @@ private:
+     Notification m_installedNotification;
+     std::vector<cutefish::base::Subscription> m_subscriptions;
+     cutefish::base::Timer m_timer;
++    // Counts a release of KintsugiOS as one update.
++    cutefish::base::Process m_counter;
++    bool m_countAgain = false;
+     Check m_check = Check::Manual;
+     // A background check can replace the list without leaving "available".
+     std::string m_announcedState;
+diff --git a/tests/softwareupdate/softwareupdate_test.cpp b/tests/softwareupdate/softwareupdate_test.cpp
+index 369ddef..9988bbf 100644
+--- a/tests/softwareupdate/softwareupdate_test.cpp
++++ b/tests/softwareupdate/softwareupdate_test.cpp
+@@ -7,6 +7,7 @@
+ #include <cstdlib>
+ #include <ctime>
+ #include <filesystem>
++#include <fstream>
+ #include <map>
+ #include <memory>
+ #include <optional>
+@@ -342,6 +343,30 @@ TEST_F(SoftwareUpdateTest, ADueCheckShowsTheCountWithoutANotification)
+     EXPECT_EQ(fakes.calls.size(), 2u);
+ }
+ 
++TEST_F(SoftwareUpdateTest, AReleaseOfKintsugiOSCountsAsTheToolSays)
++{
++    const std::string tool = "/tmp/kintsugios-release-" + std::to_string(getpid());
++    const auto answer = [&](const std::string &script) {
++        std::ofstream(tool) << "#!/bin/sh\n" << script << "\n";
++        std::filesystem::permissions(tool, std::filesystem::perms::owner_all);
++    };
++    setenv("KINTSUGIOS_RELEASE", tool.c_str(), 1);
++    answer("[ \"$1\" = count ] && echo 7");
++    start();
++    ASSERT_TRUE(settlesIn("available"));
++    EXPECT_TRUE(testsupport::waitFor(loop, [&] { return fakes.count == 7; }));
++    // Updates that are not worth a number
++    answer("echo 0");
++    ASSERT_TRUE(call("check"));
++    EXPECT_TRUE(testsupport::waitFor(loop, [&] { return fakes.count == 0; }));
++    // A broken tool hides nothing
++    answer("exit 1");
++    ASSERT_TRUE(call("check"));
++    EXPECT_TRUE(testsupport::waitFor(loop, [&] { return fakes.count == int64_t(fakes.updates.size()); }));
++    unsetenv("KINTSUGIOS_RELEASE");
++    std::filesystem::remove(tool);
++}
++
+ TEST_F(SoftwareUpdateTest, ABackgroundCheckPublishesNewVersionsWhileUpdatesStayAvailable)
+ {
+     start();
