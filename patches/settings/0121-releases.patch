@@ -1,0 +1,580 @@
+Software Update: a release of KintsugiOS is one update, with its notes
+
+The package kintsugios-release says which release the pending updates contain. The page shows
+it as one update instead of its packages. What belongs to no release, such as security updates,
+never waits for one: it is one row, which opens the list. Without the package the page is as
+it was.
+
+diff --git a/po/de.po b/po/de.po
+index f42a337..a127cd0 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -4235,3 +4235,25 @@ msgstr "Geteilte Drucker"
+ #: src/pages/sharing/sharingdialogs.cpp
+ msgid "No printer is set up on this computer."
+ msgstr "Auf diesem Computer ist kein Drucker eingerichtet."
++
++#: src/pages/softwareupdate/softwareupdatepage.cpp
++msgid "Security and system updates"
++msgstr "Sicherheits- und Systemupdates"
++
++#: src/pages/softwareupdate/softwareupdatepage.cpp
++msgid "KintsugiOS {version}"
++msgstr "KintsugiOS {version}"
++
++#: src/pages/softwareupdate/softwareupdatepage.cpp
++msgid "{release} is available"
++msgstr "{release} ist verfügbar"
++
++#: src/pages/softwareupdate/softwareupdatepage.cpp
++msgid "{n} update"
++msgid_plural "{n} updates"
++msgstr[0] "{n} Update"
++msgstr[1] "{n} Updates"
++
++#: src/pages/softwareupdate/softwareupdatepage.cpp
++msgid "You can keep working while it installs."
++msgstr "Sie können währenddessen weiterarbeiten."
+diff --git a/src/pages/softwareupdate/release.cpp b/src/pages/softwareupdate/release.cpp
+new file mode 100644
+index 0000000..8dbfd21
+--- /dev/null
++++ b/src/pages/softwareupdate/release.cpp
+@@ -0,0 +1,105 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "pages/softwareupdate/release.h"
++
++#include <cstdlib>
++#include <sstream>
++#include <utility>
++
++#include <unistd.h>
++
++#include "base/json.h"
++#include "base/locale.h"
++#include "ui/label.h"
++#include "ui/layout.h"
++#include "widgets/metrics.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++
++namespace settings {
++
++static std::string toolPath()
++{
++    // For tests
++    const char* tool = std::getenv("KINTSUGIOS_RELEASE");
++    return tool ? tool : "/usr/bin/kintsugios-release";
++}
++
++Release::Release(std::function<void()> changed)
++    : m_changed(std::move(changed))
++{
++    m_process.onFinished = [this](int exitCode, bool crashed) {
++        // The updates changed while it ran: what it says may be outdated
++        if (std::exchange(m_again, false)) {
++            reload();
++            return;
++        }
++        read(!crashed && exitCode == 0 ? m_process.standardOutput() : std::string());
++        m_changed();
++    };
++}
++
++bool Release::isKnown()
++{
++    return access(toolPath().c_str(), X_OK) == 0;
++}
++
++void Release::reload()
++{
++    if (m_process.isRunning())
++        m_again = true;
++    else if (isKnown())
++        m_process.start(toolPath(), {"offered"});
++}
++
++void Release::read(const std::string& json)
++{
++    const auto answer = base::json::Value::parse(json).value_or(base::json::Value());
++    m_installed = answer["installed"].toString();
++    m_version = answer["version"].toString();
++    m_notes = answer["notes"][base::Locale::system().language()].toString();
++    if (m_notes.empty())
++        m_notes = answer["notes"]["en"].toString();
++    m_packages.clear();
++    for (const base::json::Value& package : answer["packages"].toArray())
++        m_packages.insert(package.toString());
++}
++
++ReleaseNotes::ReleaseNotes()
++{
++    setName("release:notes");
++    setSpacing(metrics::textSpacing);
++    setLayoutHints({.fillWidth = true});
++}
++
++void ReleaseNotes::setNotes(const std::string& notes)
++{
++    if (notes == m_notes)
++        return;
++    m_notes = notes;
++    for (View* line : m_lines)
++        takeChild(line);
++    m_lines.clear();
++    std::istringstream lines(notes);
++    for (std::string line; std::getline(lines, line);) {
++        if (line.starts_with("- ")) {
++            RowLayout* row = addChild<RowLayout>();
++            row->setSpacing(metrics::controlSpacing);
++            row->setLayoutHints({.fillWidth = true});
++            row->addChild<SecondaryLabel>("•")->setLayoutHints({.verticalAlignment = Alignment::Start});
++            Label* text = row->addChild<SecondaryLabel>(line.substr(2));
++            text->setWrap(true);
++            text->setLayoutHints({.fillWidth = true});
++            m_lines.push_back(row);
++        } else {
++            // An empty line stays as the distance to the next heading
++            Label* heading = addChild<Label>(line.empty() ? " " : line);
++            heading->setWrap(true);
++            heading->setLayoutHints({.fillWidth = true});
++            m_lines.push_back(heading);
++        }
++    }
++}
++
++} // namespace settings
+diff --git a/src/pages/softwareupdate/release.h b/src/pages/softwareupdate/release.h
+new file mode 100644
+index 0000000..b7c2565
+--- /dev/null
++++ b/src/pages/softwareupdate/release.h
+@@ -0,0 +1,65 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <functional>
++#include <set>
++#include <string>
++#include <vector>
++
++#include "base/process.h"
++#include "widgets/sections.h"
++
++namespace settings {
++
++// The releases of KintsugiOS, from the package kintsugios-release: the one the
++// system has and the one the pending updates contain. Without the package
++// there is none, and isKnown() is false.
++class Release
++{
++public:
++    // changed runs once the answer is there.
++    explicit Release(std::function<void()> changed);
++
++    // Whether the system has releases at all.
++    static bool isKnown();
++    // Asks again, as after the updates changed.
++    void reload();
++    bool isLoading() const { return m_process.isRunning(); }
++
++    // Such as "27.0.0"; empty while unknown.
++    const std::string& installed() const { return m_installed; }
++    // Empty without a new one.
++    const std::string& version() const { return m_version; }
++    // In the user's language, in English otherwise.
++    const std::string& notes() const { return m_notes; }
++    // Whether an update of this package belongs to the new release.
++    bool contains(const std::string& package) const { return m_packages.contains(package); }
++
++private:
++    void read(const std::string& json);
++
++    std::function<void()> m_changed;
++    cutefish::base::Process m_process;
++    bool m_again = false;
++    std::string m_installed;
++    std::string m_version;
++    std::string m_notes;
++    std::set<std::string> m_packages;
++};
++
++// Release notes: a line starting with "- " is a point of a list, any other one
++// a heading.
++class ReleaseNotes : public cutefish::ui::ColumnLayout
++{
++public:
++    ReleaseNotes();
++
++    void setNotes(const std::string& notes);
++
++private:
++    std::string m_notes;
++    std::vector<cutefish::ui::View*> m_lines;
++};
++
++} // namespace settings
+diff --git a/src/pages/softwareupdate/softwareupdatepage.cpp b/src/pages/softwareupdate/softwareupdatepage.cpp
+index c473f2e..9121f47 100644
+--- a/src/pages/softwareupdate/softwareupdatepage.cpp
++++ b/src/pages/softwareupdate/softwareupdatepage.cpp
+@@ -13,6 +13,7 @@
+ #include "base/i18n.h"
+ #include "base/signal.h"
+ #include "cutefish/packagekit/updates.h"
++#include "pages/softwareupdate/release.h"
+ #include "pages/softwareupdate/snapshots.h"
+ #include "pages/softwareupdate/softwareupdate.h"
+ #include "ui/button.h"
+@@ -201,6 +202,46 @@ public:
+     }
+ };
+ 
++// The updates outside a release as one row, which opens and closes their list.
++class OtherUpdatesRow : public ListRow
++{
++public:
++    OtherUpdatesRow()
++    {
++        setName("softwareupdate:others");
++        setMinimumRowHeight(metrics::twoLineRowHeight);
++        setLeading<ThemeIcon>("package-x-generic", 24);
++        ColumnLayout* texts = addContent<ColumnLayout>();
++        texts->setSpacing(metrics::textSpacing);
++        texts->setLayoutHints({.fillWidth = true, .verticalAlignment = Alignment::Center});
++        texts->addChild<Label>(tr("Security and system updates"))->setLayoutHints({.fillWidth = true});
++        m_count = texts->addChild<SecondaryLabel>();
++        m_count->setName("softwareupdate:others:count");
++        m_count->setLayoutHints({.fillWidth = true});
++        m_closed = addContent<TrailingIcon>("chevron-right", 16);
++        m_open = addContent<TrailingIcon>("chevron-down", 16);
++        for (TrailingIcon* chevron : {m_closed, m_open})
++            chevron->icon()->setOpacity(0.6);
++        setOpen(false);
++    }
++
++    void setCount(uint64_t count) { m_count->setText(trn("{n} update", "{n} updates", count)); }
++
++    bool isOpen() const { return m_isOpen; }
++    void setOpen(bool open)
++    {
++        m_isOpen = open;
++        m_closed->setVisible(!open);
++        m_open->setVisible(open);
++    }
++
++private:
++    Label* m_count;
++    TrailingIcon* m_closed;
++    TrailingIcon* m_open;
++    bool m_isOpen = false;
++};
++
+ class SoftwareUpdatePage : public Page
+ {
+ public:
+@@ -213,6 +254,11 @@ public:
+         m_status->action()->onClicked = [this] { act(); };
+         m_status->stop()->onClicked = [this] { m_update.cancel(); };
+ 
++        m_releaseSection = content()->addChild<Section>();
++        m_releaseSection->setName("softwareupdate:release");
++        Card* releaseCard = m_releaseSection->addChild<Card>();
++        m_releaseNotes = releaseCard->addChild<ReleaseNotes>();
++
+         m_list = content()->addChild<ColumnLayout>();
+         m_list->setName("softwareupdate:list");
+         m_list->setSpacing(metrics::sectionLabelSpacing);
+@@ -230,19 +276,37 @@ public:
+         m_check->onClicked = [this] { m_update.check(); };
+         header->addChild<View>()->setLayoutHints({.fillWidth = true});
+         m_listCard = m_list->addChild<Card>(Card::Style::List);
++        m_others = m_listCard->addChild<OtherUpdatesRow>();
++        m_others->onClicked = [this] {
++            m_others->setOpen(!m_others->isOpen());
++            update();
++        };
+ 
+         m_snapshots = content()->addChild<SnapshotsSection>(window.window(), [this] { m_update.restart(); });
+ 
+-        m_subscription = m_update.changed.connect([this] { update(); });
++        m_subscription = m_update.changed.connect([this] {
++            askForRelease();
++            update();
++        });
+         // Application icons come once the registry has read the desktop entries.
+         m_registry = base::ApplicationRegistry::instance().changed.connect([this] {
+             m_shownUpdates.clear();
+             update();
+         });
++        m_release.reload();
+         update();
+     }
+ 
+ private:
++    // The release follows from the updates, so it is asked for with each new list.
++    void askForRelease()
++    {
++        if (m_update.updates() == m_askedUpdates)
++            return;
++        m_askedUpdates = m_update.updates();
++        m_release.reload();
++    }
++
+     void act()
+     {
+         switch (m_update.state()) {
+@@ -273,14 +337,26 @@ private:
+ 
+     void update()
+     {
+-        const SoftwareUpdate::State state = m_update.state();
++        SoftwareUpdate::State state = m_update.state();
+         // An update has made one
+         if (state != SoftwareUpdate::State::Updating && m_lastState == SoftwareUpdate::State::Updating)
+             m_snapshots->reload();
+         m_lastState = state;
+         if (state == SoftwareUpdate::State::Checking || state == SoftwareUpdate::State::Updating)
+             m_lastBusyState = state;
+-        const uint64_t count = m_update.updates().size();
++        // Without the answer the list would show the packages of a release for a moment
++        if (state == SoftwareUpdate::State::Available && m_release.isLoading())
++            state = SoftwareUpdate::State::Checking;
++        std::vector<SoftwareUpdate::Update> updates;
++        for (const SoftwareUpdate::Update& update : m_update.updates()) {
++            if (!m_release.contains(update.name))
++                updates.push_back(update);
++        }
++        const uint64_t count = updates.size();
++        const bool hasRelease = count < m_update.updates().size();
++        // TRANSLATORS: {version} is a version of the system, such as 27.1.0.
++        const std::string release = format(tr("KintsugiOS {version}"),
++                                           {{"version", hasRelease ? m_release.version() : m_release.installed()}});
+         const int progress = m_update.progress();
+ 
+         std::string title;
+@@ -293,11 +369,16 @@ private:
+             break;
+         case SoftwareUpdate::State::UpToDate:
+             title = tr("The system is up to date");
++            if (!m_release.installed().empty())
++                detail = release;
+             action = tr("Check Now");
+             break;
+         case SoftwareUpdate::State::Available:
+-            title = trn("{n} update available", "{n} updates available", count);
+-            detail = tr("You can keep working while they install.");
++            // TRANSLATORS: {release} is a version of the system, such as KintsugiOS 27.1.0.
++            title = hasRelease ? format(tr("{release} is available"), {{"release", release}})
++                               : trn("{n} update available", "{n} updates available", count);
++            detail = hasRelease ? tr("You can keep working while it installs.")
++                                : tr("You can keep working while they install.");
+             action = tr("Update Now");
+             break;
+         case SoftwareUpdate::State::Updating:
+@@ -340,10 +421,18 @@ private:
+         m_status->action()->setVisible(!action.empty());
+ 
+         const bool listed = state == SoftwareUpdate::State::Available || state == SoftwareUpdate::State::Updating;
++        m_releaseSection->setVisible(listed && hasRelease);
++        m_releaseSection->title()->setText(release);
++        m_releaseNotes->setNotes(m_release.notes());
+         m_list->setVisible(listed && count > 0);
+         m_check->setVisible(state == SoftwareUpdate::State::Available);
+-        if (m_update.updates() != m_shownUpdates) {
+-            m_shownUpdates = m_update.updates();
++        // With releases, what is outside of them is one row; its list opens on request
++        m_others->setVisible(Release::isKnown());
++        m_others->setCount(count);
++        if (Release::isKnown() && !m_others->isOpen())
++            updates.clear();
++        if (updates != m_shownUpdates) {
++            m_shownUpdates = std::move(updates);
+             for (ListRow* row : m_rows)
+                 m_listCard->takeChild(row);
+             m_rows.clear();
+@@ -353,6 +442,8 @@ private:
+     }
+ 
+     SoftwareUpdate m_update;
++    Release m_release {[this] { update(); }};
++    std::vector<SoftwareUpdate::Update> m_askedUpdates;
+     base::Subscription m_subscription;
+     base::Subscription m_registry;
+     SoftwareUpdate::State m_lastState = SoftwareUpdate::State::Unknown;
+@@ -363,6 +454,9 @@ private:
+     ColumnLayout* m_list;
+     IconButton* m_check;
+     Card* m_listCard;
++    OtherUpdatesRow* m_others;
++    Section* m_releaseSection;
++    ReleaseNotes* m_releaseNotes;
+     SnapshotsSection* m_snapshots;
+     std::vector<ListRow*> m_rows;
+     std::unique_ptr<ConfirmDialog> m_confirm;
+diff --git a/tests/scenarios/softwareupdate_release_test.cpp b/tests/scenarios/softwareupdate_release_test.cpp
+new file mode 100644
+index 0000000..223b7a2
+--- /dev/null
++++ b/tests/scenarios/softwareupdate_release_test.cpp
+@@ -0,0 +1,157 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <gtest/gtest.h>
++
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++#include <memory>
++
++#include "base/dbus.h"
++#include "pages/softwareupdate/softwareupdate.h"
++#include "scenario.h"
++#include "softwareupdate_fake.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using namespace settings;
++using settings::testing::FakeService;
++
++namespace {
++
++constexpr const char* kOffered = R"json({"installed": "27.0.0", "version": "27.1.0",
++ "notes": {"de": "Neu\n- Teilen", "en": "New\n- Share files and printers.\n\nImproved\n- The terminal."},
++ "packages": ["cutefish-settings", "kintsugios-release"]})json";
++constexpr const char* kNone = R"json({"installed": "27.1.0", "version": "", "notes": {}, "packages": []})json";
++
++// Stands in for kintsugios-release.
++struct ReleaseTest : ::testing::Test
++{
++    void SetUp() override
++    {
++        SoftwareUpdate::setPackageKitBus(base::dbus::Connection::session());
++        service = std::make_unique<FakeService>();
++        ASSERT_TRUE(service->ownPackageKit());
++        service->updates = {{"cutefish-settings", "1.1", "System settings"},
++                            {"kintsugios-release", "27.1.0", "release of KintsugiOS"},
++                            {"openssl", "3.5.4", "Secure Sockets Layer toolkit"},
++                            {"tzdata", "2026f", "time zone data"}};
++        std::filesystem::create_directories(directory);
++        setenv("KINTSUGIOS_RELEASE", tool.c_str(), 1);
++        // The computer that runs the tests may have snapshots
++        setenv("KINTSUGIOS_SNAPSHOTS", "/nonexistent", 1);
++    }
++
++    void TearDown() override
++    {
++        unsetenv("KINTSUGIOS_RELEASE");
++        unsetenv("KINTSUGIOS_SNAPSHOTS");
++        std::filesystem::remove_all(directory);
++        service.reset();
++        SoftwareUpdate::setPackageKitBus(nullptr);
++    }
++
++    void answer(const std::string& json, const std::string& before = "")
++    {
++        std::ofstream(tool + ".new") << "#!/bin/sh\n" << before << "\ncat <<'END'\n" << json << "\nEND\n";
++        std::filesystem::permissions(tool + ".new", std::filesystem::perms::owner_all);
++        std::filesystem::rename(tool + ".new", tool);
++    }
++
++    static bool showsTitle(TestDriver& driver, const std::string& title)
++    {
++        return TestDriver::waitFor([&] {
++            driver.layout();
++            return driver.shows("softwareupdate:title") && driver.text("softwareupdate:title") == title;
++        });
++    }
++
++    const std::string directory = "/tmp/release-test-" + std::to_string(getpid());
++    const std::string tool = directory + "/tool";
++    std::unique_ptr<FakeService> service;
++};
++
++} // namespace
++
++TEST_F(ReleaseTest, AReleaseIsOneUpdateAndTheRestOneRow)
++{
++    answer(kOffered);
++    Scenario scenario("softwareupdate");
++    TestDriver& driver = scenario.driver;
++    ASSERT_TRUE(showsTitle(driver, "KintsugiOS 27.1.0 is available"));
++    EXPECT_TRUE(driver.shows("softwareupdate:release"));
++    EXPECT_TRUE(driver.showsText("Share files and printers."));
++    EXPECT_FALSE(driver.shows("softwareupdate:icon:cutefish-settings"));
++    EXPECT_FALSE(driver.shows("softwareupdate:icon:openssl"));
++    EXPECT_EQ(driver.text("softwareupdate:others:count"), "2 updates");
++    const char* shots = std::getenv("RELEASE_SHOTS");
++    if (shots)
++        scenario.settingsWindow().window().grab().savePng(std::string(shots) + "/release.png");
++
++    // The row opens the list, without what belongs to the release, and closes it
++    driver.click("softwareupdate:others");
++    driver.layout();
++    EXPECT_TRUE(driver.shows("softwareupdate:icon:openssl"));
++    EXPECT_TRUE(driver.shows("softwareupdate:icon:tzdata"));
++    EXPECT_FALSE(driver.shows("softwareupdate:icon:cutefish-settings"));
++    EXPECT_FALSE(driver.shows("softwareupdate:icon:kintsugios-release"));
++    if (shots)
++        scenario.settingsWindow().window().grab().savePng(std::string(shots) + "/release-open.png");
++    driver.click("softwareupdate:others");
++    driver.layout();
++    EXPECT_FALSE(driver.shows("softwareupdate:icon:openssl"));
++
++    driver.click("softwareupdate:action");
++    EXPECT_TRUE(TestDriver::waitFor([&] { return service->calls == std::vector<std::string> {"update"}; }));
++
++    // Installed: the page names the new release
++    answer(kNone);
++    service->state = "up-to-date";
++    service->updates.clear();
++    service->change();
++    ASSERT_TRUE(showsTitle(driver, "The system is up to date"));
++    EXPECT_TRUE(TestDriver::waitFor([&] {
++        driver.layout();
++        return driver.shows("softwareupdate:detail") && driver.text("softwareupdate:detail") == "KintsugiOS 27.1.0";
++    }));
++    EXPECT_FALSE(driver.shows("softwareupdate:release"));
++}
++
++TEST_F(ReleaseTest, AReleaseAloneHasNoOtherUpdates)
++{
++    answer(kOffered);
++    service->updates.resize(2);
++    Scenario scenario("softwareupdate");
++    ASSERT_TRUE(showsTitle(scenario.driver, "KintsugiOS 27.1.0 is available"));
++    EXPECT_TRUE(scenario.driver.shows("softwareupdate:release"));
++    EXPECT_FALSE(scenario.driver.shows("softwareupdate:list"));
++}
++
++TEST_F(ReleaseTest, SecurityUpdatesDoNotWaitForARelease)
++{
++    answer(kNone);
++    Scenario scenario("softwareupdate");
++    TestDriver& driver = scenario.driver;
++    ASSERT_TRUE(showsTitle(driver, "4 updates available"));
++    EXPECT_FALSE(driver.shows("softwareupdate:release"));
++    EXPECT_EQ(driver.text("softwareupdate:others:count"), "4 updates");
++    EXPECT_TRUE(driver.shows("softwareupdate:action"));
++}
++
++TEST_F(ReleaseTest, ThePackagesNeverShowBeforeTheAnswer)
++{
++    answer(kOffered, "sleep 1");
++    Scenario scenario("softwareupdate");
++    TestDriver& driver = scenario.driver;
++    ASSERT_TRUE(showsTitle(driver, "Checking for updates…"));
++    EXPECT_FALSE(driver.shows("softwareupdate:list"));
++    EXPECT_TRUE(showsTitle(driver, "KintsugiOS 27.1.0 is available"));
++}
++
++TEST_F(ReleaseTest, ABrokenToolHidesNoUpdate)
++{
++    answer("", "exit 1");
++    Scenario scenario("softwareupdate");
++    ASSERT_TRUE(showsTitle(scenario.driver, "4 updates available"));
++    EXPECT_EQ(scenario.driver.text("softwareupdate:others:count"), "4 updates");
++}
