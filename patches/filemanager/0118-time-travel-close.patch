@@ -1,0 +1,69 @@
+From 369789d605b6ed6c8ee3864778a771547b7ffc3d Mon Sep 17 00:00:00 2001
+From: Christian Manivong <13945902+chrismanivong@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 08:32:24 +0100
+Subject: [PATCH] Time Travel: closing it no longer crashes the file manager
+
+The handler that deletes the window belonged to the window, so it went away
+while it ran, and the file manager with the desktop crashed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/views/timetravelwindow.cpp |  7 +++++--
+ tests/timetravel_test.cpp      | 23 +++++++++++++++++++++++
+ 2 files changed, 28 insertions(+), 2 deletions(-)
+
+diff --git a/src/views/timetravelwindow.cpp b/src/views/timetravelwindow.cpp
+index 3d030bc..5f7c23d 100644
+--- a/src/views/timetravelwindow.cpp
++++ b/src/views/timetravelwindow.cpp
+@@ -738,8 +738,11 @@ void TimeTravelWindow::finish()
+     m_search.cancel();
+     m_load.cancel();
+     base::EventLoop::current()->post([this, alive = m_alive] {
+-        if (*alive && onDone)
+-            onDone();
++        if (!*alive || !onDone)
++            return;
++        // It deletes this window, and must not go away with it while it runs.
++        const auto done = std::move(onDone);
++        done();
+     });
+ }
+ 
+diff --git a/tests/timetravel_test.cpp b/tests/timetravel_test.cpp
+index 4629dfe..4d35673 100644
+--- a/tests/timetravel_test.cpp
++++ b/tests/timetravel_test.cpp
+@@ -264,6 +264,29 @@ TEST_F(TimeTravelTest, EscapeEndsIt)
+     EXPECT_TRUE(m_host.opened.empty());
+ }
+ 
++// As the file manager does it: whoever is told deletes the window, and goes on.
++TEST_F(TimeTravelTest, DeletedWhenItIsDone)
++{
++    fm::TimeTravelWindow& window = open("ada/docs");
++    auto held = std::make_shared<int>(0);
++    const std::weak_ptr<int> handler = held;
++    bool outlived = false;
++    window.onDone = [this, &handler, &outlived, held = std::move(held)] {
++        // Copies: what is captured may be gone after the next line.
++        bool& result = outlived;
++        const std::weak_ptr<int>& alive = handler;
++        bool& done = m_done;
++        m_window.reset();
++        result = !alive.expired();
++        done = true;
++    };
++    window.cancel();
++    EXPECT_TRUE(runUntil(s_app->loop(), [&] { return m_done; }));
++    EXPECT_FALSE(m_window);
++    EXPECT_TRUE(outlived);
++    EXPECT_TRUE(handler.expired());
++}
++
+ TEST_F(TimeTravelTest, BackupsOutOfReach)
+ {
+     tool(R"({"backups": [], "error": "unreachable"})");
+-- 
+2.43.0
+
