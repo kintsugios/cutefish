@@ -1,0 +1,73 @@
+Earlier states: the hint asks for a state, not for a disk
+
+With several states and none chosen the page used the hint of the disks.
+
+diff --git a/po/de.po b/po/de.po
+index fd7e4d2..d0029b5 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -749,3 +749,7 @@ msgstr "Die Dateien konnten nicht wiederhergestellt werden"
+ 
+ msgid "The files on this computer are as they were. The details are in {path}."
+ msgstr "Die Dateien auf diesem Computer sind, wie sie waren. Die Einzelheiten stehen in {path}."
++
++#: src/kintsugiospages.cpp
++msgid "Choose an earlier state."
++msgstr "Wähle einen Stand aus."
+diff --git a/src/kintsugiospages.cpp b/src/kintsugiospages.cpp
+index 42a81f3..553ffd6 100644
+--- a/src/kintsugiospages.cpp
++++ b/src/kintsugiospages.cpp
+@@ -646,7 +646,8 @@ void TargetPage::select(int index)
+     else if (selected())
+         m_text->setText(valueOf<std::string>(*selected(), "text"));
+     else
+-        m_text->setText(!m_targets.empty()                 ? tr("Choose one of them.")
++        m_text->setText(hasStates()                        ? tr("Choose an earlier state.")
++                        : !m_targets.empty()               ? tr("Choose one of them.")
+                         : m_purpose == Purpose::GoBack ? tr("No earlier state was found on this computer.")
+                         : m_purpose == Purpose::RestoreFiles ? tr("No snapshot and no backup was found on this computer.")
+                                                          : tr("No disk was found to install on."));
+@@ -660,9 +661,13 @@ void TargetPage::select(int index)
+ bool TargetPage::showsTiles() const
+ {
+     // States are a list by date, however few.
+-    return m_targets.size() <= kMostTiles
+-            && std::none_of(m_targets.begin(), m_targets.end(),
+-                            [](const Row& target) { return valueOf<std::string>(target, "kind") == "state"; });
++    return m_targets.size() <= kMostTiles && !hasStates();
++}
++
++bool TargetPage::hasStates() const
++{
++    return std::any_of(m_targets.begin(), m_targets.end(),
++                       [](const Row& target) { return valueOf<std::string>(target, "kind") == "state"; });
+ }
+ 
+ double TargetPage::targetsHeight() const
+diff --git a/src/kintsugiospages.h b/src/kintsugiospages.h
+index 98e662c..bc157a6 100644
+--- a/src/kintsugiospages.h
++++ b/src/kintsugiospages.h
+@@ -157,6 +157,7 @@ private:
+     class Tile;
+ 
+     bool showsTiles() const;
++    bool hasStates() const;
+     double targetsHeight() const;
+     void select(int index);
+ 
+diff --git a/tests/capture.cpp b/tests/capture.cpp
+index fe0a79d..ee5c535 100644
+--- a/tests/capture.cpp
++++ b/tests/capture.cpp
+@@ -210,6 +210,9 @@ int main(int argc, char** argv)
+                                       state("b", "01.01.2027, 22:14", "Vor einem Update: curl"),
+                                       state("c", "01.01.2027, 21:48", "Automatisch erstellt")}, "a");
+     save("2-earlier");
++    window.earlierPage()->setTargets({state("a", "02.01.2027, 10:12", "Vor einem Update"),
++                                      state("b", "01.01.2027, 22:14", "Vor einem Update: curl")}, {});
++    save("2-earlier-unchosen");
+ 
+     window.earlierPage()->setPurpose(TargetPage::Purpose::RestoreFiles);
+     const auto files = [&](const char* id, const char* date, const char* place) {
