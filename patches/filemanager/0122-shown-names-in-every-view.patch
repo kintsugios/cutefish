@@ -1,0 +1,80 @@
+List and columns show the names the icons have
+
+The icon view calls a standard folder by its name in the session's
+language and a program by its own; the list, the columns and the preview
+showed the name on disk, "Documents" beside a sidebar that says
+"Dokumente". The rows were sorted by the shown name already.
+
+diff --git a/src/views/listview.cpp b/src/views/listview.cpp
+index 46ee96d..6030993 100644
+--- a/src/views/listview.cpp
++++ b/src/views/listview.cpp
+@@ -320,6 +320,7 @@ public:
+         m_emblem = addChild<ui::ThemeIcon>("emblem-symbolic-link", 12);
+         m_emblem->setImageProviderLookup(true);
+         m_name = addChild<ui::Label>();
++        m_name->setName("rowName");
+         m_name->setElide(ui::Label::Elide::Middle);
+         m_tags = addChild<TagDots>();
+         m_tags->setName("tagDots");
+@@ -394,7 +395,7 @@ public:
+         if (icon != m_icon->name())
+             m_icon->setName(icon);
+         m_emblem->setVisible(item->isLink);
+-        m_name->setText(item->name);
++        m_name->setText(model.displayName(index));
+         m_name->setColor(primary);
+         m_name->setOpacity(textOpacity);
+         m_name->setVisible(m_list->renamingIndex() != index);
+diff --git a/src/views/previewcolumn.cpp b/src/views/previewcolumn.cpp
+index 21c8b92..10430ac 100644
+--- a/src/views/previewcolumn.cpp
++++ b/src/views/previewcolumn.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
+ #include "views/previewcolumn.h"
++#include "core/standardfolders.h"
+ #include "core/dates.h"
+ #include "core/thumbnails.h"
+ 
+@@ -81,7 +82,8 @@ void PreviewColumn::setItem(const FileItemPtr& item, const std::string& kind, bo
+ 
+     const bool known = !item->iconName.empty() && !ui::themeIconPath(item->iconName, int(kMaximumIcon)).empty();
+     m_icon->setIconName(known ? item->iconName : "unknown");
+-    m_name->setText(item->text());
++    const std::string standard = item->isDir && item->isLocalFile() ? standardFolderName(item->path) : std::string();
++    m_name->setText(standard.empty() ? item->text() : standard);
+     // What an application's folder itself takes says nothing about its size.
+     m_details->setText(item->isBundle ? kind : kind + " – " + formatSize(item->size));
+     m_heading->setText(tr("Information"));
+diff --git a/tests/columnview_test.cpp b/tests/columnview_test.cpp
+index 73702a6..2492b3b 100644
+--- a/tests/columnview_test.cpp
++++ b/tests/columnview_test.cpp
+@@ -173,6 +173,25 @@ TEST_F(ColumnViewTest, ColumnShowsNamesAloneAndMarksFolders)
+     EXPECT_EQ(visibleChevrons(), 2);
+ }
+ 
++// The names the icon view shows: a program's own, a standard folder's in the session's language.
++TEST_F(ColumnViewTest, RowsShowTheNamesOfTheIconView)
++{
++    open(fm::FolderListView::Style::Details, 900);
++    ASSERT_TRUE(fmtest::writeFile(m_directory.filePath("delta.desktop"),
++                                  "[Desktop Entry]\nType=Application\nName=Zeichnen\nExec=true\n"));
++    ASSERT_TRUE(runUntil(s_app->loop(), [this] { return m_model.count() == 4; }));
++    m_window.grab();
++    std::vector<std::string> shown, expected;
++    for (ui::View* label : named(m_view, "rowName"))
++        shown.push_back(static_cast<ui::Label*>(label)->text());
++    for (int row = 0; row < m_model.count(); ++row)
++        expected.push_back(m_model.displayName(row));
++    std::sort(shown.begin(), shown.end());
++    std::sort(expected.begin(), expected.end());
++    EXPECT_EQ(shown, expected);
++    EXPECT_TRUE(std::find(shown.begin(), shown.end(), "Zeichnen") != shown.end());
++}
++
+ TEST_F(ColumnViewTest, DetailsKeepTheirHeaderAndColumns)
+ {
+     open(fm::FolderListView::Style::Details, 900);

@@ -295,6 +295,8 @@ As in the Finder, and our own patches, as Cutefish has neither yet
   the others. The picture comes from the thumbnail cache, at most 1024 pixels wide.
 - `filemanager/0121` is a fix of Cutefish's own: Undo stayed grey after the first operation
   since the login, if it was a quick one.
+- `filemanager/0122`: the list and the columns show a standard folder's name in the session's
+  language, as the icon view does.
 
 ## The network in the file manager
 
