@@ -573,8 +573,9 @@ systems that already run KintsugiOS get them with an update, and each can be rem
 `patches/settings/0116` adds Login Items to System Settings > General: the applications
 that open at login, and a switch for each program that starts in the background. Both are
 the autostart files every desktop uses.
-`0117` adds the firewall under Network and Sharing under General, for now with Remote
-Login. The package `kintsugios-sharing` does the work; without it neither page is there.
+`0117` adds the firewall under Network and Sharing under General with Remote Login, `0119`
+file and printer sharing. The package `kintsugios-sharing` does the work; without it
+neither page is there.
 
 The terminal is built, too. `patches/terminal/0101` gives it the look of Terminal in
 macOS 26: the colours of its profiles Clear Dark and Clear Light, following the

@@ -1,0 +1,1071 @@
+File and printer sharing under General > Sharing
+
+As in System Settings on a Mac: a switch each for File Sharing and Printer Sharing, and behind
+the info button the shared folders with who may do what in them, the users who may connect,
+and the shared printers. Samba and CUPS are set up by the package kintsugios-sharing, from
+version 0.2.0 on; with an older one these switches are not there.
+
+KintsugiOS only: there is no request or pull request for it at Cutefish.
+
+diff --git a/po/cutefish-settings.pot b/po/cutefish-settings.pot
+index ce32b41..625051e 100644
+--- a/po/cutefish-settings.pot
++++ b/po/cutefish-settings.pot
+@@ -3149,3 +3149,94 @@ msgstr ""
+ #, python-brace-format
+ msgid "To log in to this computer from another one, type: {command}"
+ msgstr ""
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Content & Media"
++msgstr ""
++
++#: src/pages/sharing/sharingpage.cpp src/pages/sharing/sharingdialogs.cpp
++msgid "File Sharing"
++msgstr ""
++
++#: src/pages/sharing/sharingpage.cpp src/pages/sharing/sharingdialogs.cpp
++msgid "Printer Sharing"
++msgstr ""
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Lets other computers open folders of this computer and use its printers."
++msgstr ""
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "File sharing is on, but the firewall blocks all incoming connections."
++msgstr ""
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "File sharing is on, but no user may connect yet. Choose who may with the info button."
++msgstr ""
++
++#: src/pages/sharing/sharingpage.cpp
++#, python-brace-format
++msgid "Other computers find this computer in their network, or at this address: {address}"
++msgstr ""
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "Shared Folders"
++msgstr ""
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "Share a Folder"
++msgstr ""
++
++#: src/pages/sharing/sharingdialogs.cpp
++#, python-brace-format
++msgid "Access to “{folder}”"
++msgstr ""
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "Everyone"
++msgstr ""
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "No Access"
++msgstr ""
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "Read Only"
++msgstr ""
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "Read & Write"
++msgstr ""
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "Users Who May Connect"
++msgstr ""
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "They log in with the name and password of their account, and also see their own home folder."
++msgstr ""
++
++#: src/pages/sharing/sharingdialogs.cpp
++#, python-brace-format
++msgid "Password of “{user}”"
++msgstr ""
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "Allow"
++msgstr ""
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "File sharing stores the password in a form of its own, which is less secure."
++msgstr ""
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "The password is not correct."
++msgstr ""
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "Shared Printers"
++msgstr ""
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "No printer is set up on this computer."
++msgstr ""
+diff --git a/po/de.po b/po/de.po
+index f6c4c06..5185973 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -4132,3 +4132,94 @@ msgstr "Die entfernte Anmeldung ist eingeschaltet, aber die Firewall blockiert a
+ #, python-brace-format
+ msgid "To log in to this computer from another one, type: {command}"
+ msgstr "Geben Sie auf einem anderen Computer Folgendes ein, um sich bei diesem Computer anzumelden: {command}"
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Content & Media"
++msgstr "Inhalte & Medien"
++
++#: src/pages/sharing/sharingpage.cpp src/pages/sharing/sharingdialogs.cpp
++msgid "File Sharing"
++msgstr "Dateifreigabe"
++
++#: src/pages/sharing/sharingpage.cpp src/pages/sharing/sharingdialogs.cpp
++msgid "Printer Sharing"
++msgstr "Druckerfreigabe"
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "Lets other computers open folders of this computer and use its printers."
++msgstr "Erlaubt anderen Computern, Ordner dieses Computers zu öffnen und seine Drucker zu benutzen."
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "File sharing is on, but the firewall blocks all incoming connections."
++msgstr "Die Dateifreigabe ist eingeschaltet, aber die Firewall blockiert alle eingehenden Verbindungen."
++
++#: src/pages/sharing/sharingpage.cpp
++msgid "File sharing is on, but no user may connect yet. Choose who may with the info button."
++msgstr "Die Dateifreigabe ist eingeschaltet, aber noch darf sich kein Benutzer verbinden. Wählen Sie mit der Info-Taste aus, wer das darf."
++
++#: src/pages/sharing/sharingpage.cpp
++#, python-brace-format
++msgid "Other computers find this computer in their network, or at this address: {address}"
++msgstr "Andere Computer finden diesen Computer in ihrem Netzwerk oder unter dieser Adresse: {address}"
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "Shared Folders"
++msgstr "Geteilte Ordner"
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "Share a Folder"
++msgstr "Ordner teilen"
++
++#: src/pages/sharing/sharingdialogs.cpp
++#, python-brace-format
++msgid "Access to “{folder}”"
++msgstr "Zugriff auf „{folder}“"
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "Everyone"
++msgstr "Jeder"
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "No Access"
++msgstr "Kein Zugriff"
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "Read Only"
++msgstr "Nur Lesen"
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "Read & Write"
++msgstr "Lesen & Schreiben"
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "Users Who May Connect"
++msgstr "Benutzer, die sich verbinden dürfen"
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "They log in with the name and password of their account, and also see their own home folder."
++msgstr "Sie melden sich mit Name und Passwort ihres Accounts an und sehen auch ihren eigenen Benutzerordner."
++
++#: src/pages/sharing/sharingdialogs.cpp
++#, python-brace-format
++msgid "Password of “{user}”"
++msgstr "Passwort von „{user}“"
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "Allow"
++msgstr "Erlauben"
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "File sharing stores the password in a form of its own, which is less secure."
++msgstr "Die Dateifreigabe speichert das Passwort in einer eigenen, weniger sicheren Form."
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "The password is not correct."
++msgstr "Das Passwort ist nicht richtig."
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "Shared Printers"
++msgstr "Geteilte Drucker"
++
++#: src/pages/sharing/sharingdialogs.cpp
++msgid "No printer is set up on this computer."
++msgstr "Auf diesem Computer ist kein Drucker eingerichtet."
+diff --git a/src/images/sidebar/dark/sharedfolder.svg b/src/images/sidebar/dark/sharedfolder.svg
+new file mode 100644
+index 0000000..b8fbed5
+--- /dev/null
++++ b/src/images/sidebar/dark/sharedfolder.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M2 5V4.2C2 3.5 2.5 3 3.2 3h2.9c.4 0 .7.1.9.4L8 4.500h4.800c.7 0 1.200.5 1.200 1.200V11.800c0 .7-.5 1.200-1.200 1.200H3.200C2.500 13 2 12.500 2 11.800ZM2 7h12" fill="none" stroke="#fff" stroke-width="1.200" stroke-linecap="round" stroke-linejoin="round"/></svg>
+diff --git a/src/pages/sharing/sharingdialogs.cpp b/src/pages/sharing/sharingdialogs.cpp
+new file mode 100644
+index 0000000..ebe7590
+--- /dev/null
++++ b/src/pages/sharing/sharingdialogs.cpp
+@@ -0,0 +1,323 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "pages/sharing/sharingdialogs.h"
++
++#include <algorithm>
++
++#include "base/i18n.h"
++#include "pages/loginitems/applicationrow.h"
++#include "ui/cell_layout.h"
++#include "ui/color_provider.h"
++#include "ui/dialog_window.h"
++#include "ui/file_chooser.h"
++#include "ui/switch.h"
++#include "ui/text_field.h"
++#include "widgets/card.h"
++#include "widgets/listbutton.h"
++#include "widgets/listrow.h"
++#include "widgets/metrics.h"
++#include "widgets/rowcombobox.h"
++#include "widgets/sections.h"
++#include "window/settingswindow.h"
++
++using namespace cutefish;
++using namespace cutefish::ui;
++using cutefish::i18n::tr;
++
++namespace settings {
++
++namespace {
++
++constexpr const char* kEveryone = "everyone";
++
++void clear(View* view)
++{
++    while (!view->children().empty())
++        view->takeChild(view->children().front().get());
++}
++
++// Whether the children already carry these names, in this order.
++bool hasRows(const View* view, const std::vector<std::string>& names)
++{
++    const auto& rows = view->children();
++    return std::equal(rows.begin(), rows.end(), names.begin(), names.end(),
++                      [](const auto& row, const std::string& name) { return row->name() == name; });
++}
++
++Footnote* addProblem(ColumnLayout* content)
++{
++    Footnote* problem = content->addChild<Footnote>(tr("Sharing could not be changed."));
++    problem->setName("sharing:dialogProblem");
++    problem->setColor(accent::red);
++    return problem;
++}
++
++void addDone(FormDialog& dialog)
++{
++    DialogButton* done = dialog.addButtonRow()->addChild<DialogButton>(tr("Done"), true);
++    done->setName("sharing:done");
++    done->onClicked = [&dialog] { dialog.requestClose(); };
++}
++
++} // namespace
++
++FileSharingDialog::FileSharingDialog(SettingsWindow& parent, SharingTool& tool)
++    : FormDialog(parent, tr("File Sharing"), 480)
++    , m_tool(tool)
++{
++    Section* folders = content()->addChild<Section>(tr("Shared Folders"));
++    m_folderCard = folders->addChild<Card>(Card::Style::List);
++    m_folders = m_folderCard->addChild<ColumnLayout>();
++    m_folders->setSpacing(0);
++    m_folders->setLayoutHints({.fillWidth = true});
++    RowLayout* buttons = m_folderCard->addChild<RowLayout>();
++    buttons->setSpacing(0);
++    buttons->setPadding({metrics::xs, metrics::xs, metrics::xs, metrics::xs});
++    buttons->setLayoutHints({.fillWidth = true});
++    m_add = buttons->addChild<ListButton>(true);
++    m_add->setName("sharing:addFolder");
++    m_add->onClicked = [this] { addFolder(); };
++    m_remove = buttons->addChild<ListButton>(false);
++    m_remove->setName("sharing:removeFolder");
++    m_remove->onClicked = [this] { m_tool.change({"files", "remove", m_selected}); };
++    buttons->addChild<View>()->setLayoutHints({.fillWidth = true});
++
++    m_accessSection = content()->addChild<Section>(" ");
++    m_access = m_accessSection->addChild<Card>(Card::Style::List);
++
++    Section* users = content()->addChild<Section>(tr("Users Who May Connect"));
++    m_users = users->addChild<Card>(Card::Style::List);
++    users->addChild<Footnote>(tr("They log in with the name and password of their account, and also see their own home folder."));
++
++    m_passwordSection = content()->addChild<Section>(" ");
++    m_password = m_passwordSection->addChild<Card>(Card::Style::List)->addChild<TextFieldRow>(tr("Password"), 200);
++    m_password->field()->setName("sharing:password");
++    m_password->field()->setPlaceholder(tr("Required"));
++    m_password->field()->setEchoMode(TextField::EchoMode::Password);
++    m_password->field()->onAccepted = [this] { allow(); };
++    m_password->field()->onTextChanged = [this] { m_allow->setEnabled(!m_password->field()->text().empty()); };
++    m_passwordNote = m_passwordSection->addChild<Footnote>();
++    m_passwordNote->setName("sharing:passwordNote");
++    RowLayout* answer = m_passwordSection->addChild<RowLayout>();
++    answer->setLayoutHints({.fillWidth = true});
++    answer->addChild<View>()->setLayoutHints({.fillWidth = true});
++    answer->addChild<DialogButton>(tr("Cancel"))->onClicked = [this] { askFor({}); };
++    m_allow = answer->addChild<DialogButton>(tr("Allow"), true);
++    m_allow->setName("sharing:allow");
++    m_allow->setEnabled(false);
++    m_allow->onClicked = [this] { allow(); };
++    m_passwordSection->setVisible(false);
++
++    m_problem = addProblem(content());
++    addDone(*this);
++    m_changed = m_tool.changed.connect([this] { update(); });
++    update();
++}
++
++FileSharingDialog::~FileSharingDialog() = default;
++
++const SharingTool::Share* FileSharingDialog::selected() const
++{
++    const auto& shares = m_tool.state().shares;
++    const auto it = std::find_if(shares.begin(), shares.end(), [this](const auto& share) { return share.path == m_selected; });
++    return it == shares.end() ? nullptr : &*it;
++}
++
++void FileSharingDialog::addFolder()
++{
++    m_chooser = std::make_unique<FileChooser>(window());
++    m_chooser->setMode(FileChooser::Mode::OpenFolder);
++    m_chooser->setModal(true);
++    m_chooser->setTitle(tr("Share a Folder"));
++    m_chooser->onAccepted = [this](const std::vector<std::string>& paths, const std::string&) {
++        if (paths.empty())
++            return;
++        m_selected = paths.front();
++        m_tool.change({"files", "add", paths.front()});
++    };
++    m_chooser->open();
++}
++
++void FileSharingDialog::select(const std::string& path)
++{
++    m_selected = path;
++    const auto& shares = m_tool.state().shares;
++    for (size_t i = 0; i < shares.size(); ++i)
++        static_cast<ApplicationRow*>(m_folders->children()[i].get())->setSelected(shares[i].path == path);
++    m_remove->setEnabled(selected() && !m_tool.isBusy());
++    showAccess();
++}
++
++void FileSharingDialog::showAccess()
++{
++    const SharingTool::Share* share = selected();
++    m_accessSection->setVisible(share);
++    if (!share)
++        return;
++    m_accessSection->title()->setText(i18n::format(tr("Access to “{folder}”"), {{"folder", share->name}}));
++
++    std::vector<std::pair<std::string, std::string>> who;
++    std::vector<std::string> names;
++    for (const SharingTool::User& user : m_tool.state().users)
++        who.emplace_back(user.name, user.fullName);
++    who.emplace_back(kEveryone, tr("Everyone"));
++    for (const auto& [name, title] : who)
++        names.push_back("access:" + name);
++    if (!hasRows(m_access, names)) {
++        clear(m_access);
++        for (const auto& [name, title] : who) {
++            ComboRow* row = m_access->addChild<ComboRow>(title);
++            row->setName("access:" + name);
++            row->control()->setName("accessBox:" + name);
++            row->control()->setItems(std::vector<std::string>{tr("No Access"), tr("Read Only"), tr("Read & Write")});
++            row->control()->onActivated = [this, name](int index) {
++                m_tool.change({"files", "access", m_selected, name, SharingTool::accessName(SharingTool::Access(index))});
++            };
++        }
++    }
++    for (size_t i = 0; i < who.size(); ++i) {
++        RowComboBox* box = static_cast<ComboRow*>(m_access->children()[i].get())->control();
++        box->setEnabled(!m_tool.isBusy());
++        if (!m_tool.isBusy())
++            box->setCurrentIndex(int(who[i].first == kEveryone ? share->everyone : share->accessOf(who[i].first)));
++    }
++}
++
++void FileSharingDialog::showUsers()
++{
++    const auto& users = m_tool.state().users;
++    std::vector<std::string> names;
++    for (const SharingTool::User& user : users)
++        names.push_back("connect:" + user.name);
++    if (!hasRows(m_users, names)) {
++        clear(m_users);
++        for (const SharingTool::User& user : users) {
++            SwitchRow* row = m_users->addChild<SwitchRow>(user.fullName);
++            row->setName("connect:" + user.name);
++            row->control()->setName("connectSwitch:" + user.name);
++            row->onToggled = [this, name = user.name](bool on) {
++                // Samba needs the password itself, once
++                if (on)
++                    askFor(name);
++                else if (name == m_asked)
++                    askFor({});
++                else
++                    m_tool.change({"files", "user", name, "off"});
++            };
++        }
++    }
++    for (size_t i = 0; i < users.size(); ++i) {
++        SwitchRow* row = static_cast<SwitchRow*>(m_users->children()[i].get());
++        row->control()->setEnabled(!m_tool.isBusy());
++        if (!m_tool.isBusy())
++            row->setChecked(users[i].files || users[i].name == m_asked);
++    }
++}
++
++void FileSharingDialog::askFor(const std::string& user)
++{
++    m_asked = user;
++    m_password->field()->setText({});
++    std::string fullName;
++    for (const SharingTool::User& known : m_tool.state().users) {
++        if (known.name == user)
++            fullName = known.fullName;
++    }
++    m_passwordSection->title()->setText(i18n::format(tr("Password of “{user}”"), {{"user", fullName}}));
++    m_passwordNote->setColor(std::nullopt);
++    m_passwordNote->setText(tr("File sharing stores the password in a form of its own, which is less secure."));
++    m_passwordSection->setVisible(!user.empty());
++    if (!user.empty())
++        m_password->field()->setFocus();
++    showUsers();
++}
++
++void FileSharingDialog::allow()
++{
++    if (m_asked.empty() || m_password->field()->text().empty() || m_tool.isBusy())
++        return;
++    m_allowing = true;
++    m_tool.change({"files", "user", m_asked, "on"}, m_password->field()->text() + "\n");
++}
++
++void FileSharingDialog::update()
++{
++    const SharingTool::State& state = m_tool.state();
++    if (!m_tool.isBusy() && m_allowing) {
++        m_allowing = false;
++        if (m_tool.wasWrongPassword()) {
++            m_password->field()->setText({});
++            m_password->field()->setFocus();
++            m_passwordNote->setColor(accent::red);
++            m_passwordNote->setText(tr("The password is not correct."));
++        } else if (!m_tool.hasFailed()) {
++            askFor({});
++        }
++    }
++    std::vector<std::string> names;
++    for (const SharingTool::Share& share : state.shares)
++        names.push_back("share:" + share.path);
++    if (!hasRows(m_folders, names)) {
++        clear(m_folders);
++        for (const SharingTool::Share& share : state.shares) {
++            ApplicationRow* row = m_folders->addChild<ApplicationRow>();
++            row->setText(share.name);
++            row->setIcon("folder");
++            row->setName("share:" + share.path);
++            row->onClicked = [this, path = share.path] { select(path); };
++        }
++    }
++    m_folders->setVisible(!state.shares.empty());
++    if (!selected() && !m_tool.isBusy())
++        m_selected = state.shares.empty() ? std::string() : state.shares.front().path;
++    m_add->setEnabled(!m_tool.isBusy());
++    select(m_selected);
++    showUsers();
++    m_problem->setVisible(m_tool.hasFailed());
++}
++
++PrinterSharingDialog::PrinterSharingDialog(SettingsWindow& parent, SharingTool& tool)
++    : FormDialog(parent, tr("Printer Sharing"), 440)
++    , m_tool(tool)
++{
++    Section* section = content()->addChild<Section>(tr("Shared Printers"));
++    m_printers = section->addChild<Card>(Card::Style::List);
++    m_none = section->addChild<Footnote>(tr("No printer is set up on this computer."));
++    m_problem = addProblem(content());
++    addDone(*this);
++    m_changed = m_tool.changed.connect([this] { update(); });
++    update();
++}
++
++void PrinterSharingDialog::update()
++{
++    const auto& printers = m_tool.state().printers;
++    std::vector<std::string> names;
++    for (const SharingTool::Printer& printer : printers)
++        names.push_back("printer:" + printer.name);
++    if (!hasRows(m_printers, names)) {
++        clear(m_printers);
++        for (const SharingTool::Printer& printer : printers) {
++            // CUPS has no spaces in names
++            std::string title = printer.name;
++            std::replace(title.begin(), title.end(), '_', ' ');
++            SwitchRow* row = m_printers->addChild<SwitchRow>(title);
++            row->setName("printer:" + printer.name);
++            row->control()->setName("printerSwitch:" + printer.name);
++            row->onToggled = [this, name = printer.name](bool on) {
++                m_tool.change({"printers", "share", name, on ? "on" : "off"});
++            };
++        }
++    }
++    for (size_t i = 0; i < printers.size(); ++i) {
++        SwitchRow* row = static_cast<SwitchRow*>(m_printers->children()[i].get());
++        row->control()->setEnabled(!m_tool.isBusy());
++        if (!m_tool.isBusy())
++            row->setChecked(printers[i].shared);
++    }
++    m_printers->setVisible(!printers.empty());
++    m_none->setVisible(printers.empty());
++    m_problem->setVisible(m_tool.hasFailed());
++}
++
++} // namespace settings
+diff --git a/src/pages/sharing/sharingdialogs.h b/src/pages/sharing/sharingdialogs.h
+new file mode 100644
+index 0000000..1632cc5
+--- /dev/null
++++ b/src/pages/sharing/sharingdialogs.h
+@@ -0,0 +1,82 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <memory>
++#include <string>
++
++#include "base/signal.h"
++#include "pages/sharing/sharingtool.h"
++#include "widgets/formdialog.h"
++
++namespace cutefish::ui {
++class ColumnLayout;
++class DialogButton;
++class FileChooser;
++class RowLayout;
++}
++
++namespace settings {
++
++class Card;
++class Footnote;
++class ListButton;
++class Section;
++class TextFieldRow;
++
++// The folders other computers may open, who may do what in them, and who may
++// connect at all. Every change takes effect at once, as on a Mac.
++class FileSharingDialog : public FormDialog
++{
++public:
++    FileSharingDialog(SettingsWindow& parent, SharingTool& tool);
++    ~FileSharingDialog() override;
++
++private:
++    const SharingTool::Share* selected() const;
++    void update();
++    void select(const std::string& path);
++    void showAccess();
++    void showUsers();
++    void addFolder();
++    void askFor(const std::string& user);
++    void allow();
++
++    SharingTool& m_tool;
++    cutefish::base::Subscription m_changed;
++    std::unique_ptr<cutefish::ui::FileChooser> m_chooser;
++    std::string m_selected;
++    // Whose password is being typed; empty for nobody's.
++    std::string m_asked;
++    bool m_allowing = false;
++    Card* m_folderCard;
++    cutefish::ui::ColumnLayout* m_folders;
++    ListButton* m_add;
++    ListButton* m_remove;
++    Section* m_accessSection;
++    Card* m_access;
++    Card* m_users;
++    Section* m_passwordSection;
++    TextFieldRow* m_password;
++    Footnote* m_passwordNote;
++    cutefish::ui::DialogButton* m_allow;
++    Footnote* m_problem;
++};
++
++// Which of this computer's printers others may use.
++class PrinterSharingDialog : public FormDialog
++{
++public:
++    PrinterSharingDialog(SettingsWindow& parent, SharingTool& tool);
++
++private:
++    void update();
++
++    SharingTool& m_tool;
++    cutefish::base::Subscription m_changed;
++    Card* m_printers;
++    Footnote* m_none;
++    Footnote* m_problem;
++};
++
++} // namespace settings
+diff --git a/src/pages/sharing/sharingpage.cpp b/src/pages/sharing/sharingpage.cpp
+index 7dab9e5..23c5d61 100644
+--- a/src/pages/sharing/sharingpage.cpp
++++ b/src/pages/sharing/sharingpage.cpp
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
++#include <algorithm>
+ #include <memory>
+ #include <string>
+ #include <utility>
+@@ -8,12 +9,14 @@
+ #include <unistd.h>
+ 
+ #include "base/i18n.h"
++#include "pages/sharing/sharingdialogs.h"
+ #include "pages/sharing/sharingtool.h"
+ #include "pages/sharing/sharingwatch.h"
+ #include "ui/cell_layout.h"
+ #include "ui/color_provider.h"
+ #include "ui/switch.h"
+ #include "widgets/card.h"
++#include "widgets/iconbutton.h"
+ #include "widgets/listrow.h"
+ #include "widgets/rowicon.h"
+ #include "widgets/sections.h"
+@@ -50,6 +53,13 @@ public:
+     explicit SharingPage(SettingsWindow& window)
+         : Page(window, tr("Sharing"))
+     {
++        m_content = content()->addChild<Section>(tr("Content & Media"));
++        Card* media = m_content->addChild<Card>(Card::Style::List);
++        m_files = addService(media, tr("File Sharing"), "sharedfolder.svg", "files");
++        m_printing = addService(media, tr("Printer Sharing"), "printer.svg", "printers");
++        m_filesNote = m_content->addChild<Footnote>();
++        m_filesNote->setName("sharing:filesNote");
++
+         Section* section = content()->addChild<Section>(tr("Advanced"));
+         Card* card = section->addChild<Card>(Card::Style::List);
+         m_remoteLogin = card->addChild<SwitchRow>(tr("Remote Login"));
+@@ -69,9 +79,47 @@ public:
+     }
+ 
+ private:
++    SwitchRow* addService(Card* card, const char* title, const char* icon, const std::string& option)
++    {
++        SwitchRow* row = card->addChild<SwitchRow>(title);
++        row->control()->setName("sharing:" + option);
++        row->setLeading<RowIcon>(icon, Color::rgb(0x999999));
++        row->onToggled = [this, option](bool on) { m_tool.set(option, on); };
++        IconButton* info = row->addContent<IconButton>("info", 20);
++        info->setName("sharing:" + option + "Info");
++        info->onClicked = [this, option] {
++            if (option == "files")
++                m_dialog = std::make_unique<FileSharingDialog>(settingsWindow(), m_tool);
++            else
++                m_dialog = std::make_unique<PrinterSharingDialog>(settingsWindow(), m_tool);
++            m_dialog->onClosed = [this] { disposeDialog(m_dialog); };
++            m_dialog->show();
++        };
++        return row;
++    }
++
++    std::string filesNote(const SharingTool::State& state) const
++    {
++        if (!state.files)
++            return tr("Lets other computers open folders of this computer and use its printers.");
++        if (state.firewall && state.blockAll)
++            return tr("File sharing is on, but the firewall blocks all incoming connections.");
++        if (std::none_of(state.users.begin(), state.users.end(), [](const auto& user) { return user.files; }))
++            return tr("File sharing is on, but no user may connect yet. Choose who may with the info button.");
++        return i18n::format(tr("Other computers find this computer in their network, or at this address: {address}"),
++                            {{"address", "smb://" + localHostName()}});
++    }
++
+     void update()
+     {
+         const SharingTool::State& state = m_tool.state();
++        m_content->setVisible(state.sharesFilesAndPrinters);
++        for (const auto& [row, on] : {std::pair(m_files, state.files), std::pair(m_printing, state.printing)}) {
++            if (!m_tool.isBusy())
++                row->setChecked(on);
++            row->control()->setEnabled(!m_tool.isBusy());
++        }
++        m_filesNote->setText(filesNote(state));
+         if (!m_tool.isBusy())
+             m_remoteLogin->setChecked(state.remoteLogin);
+         m_remoteLogin->control()->setEnabled(!m_tool.isBusy() && state.remoteLoginAvailable);
+@@ -86,6 +134,11 @@ private:
+ 
+     SharingTool m_tool;
+     base::Subscription m_changed;
++    std::unique_ptr<FormDialog> m_dialog;
++    Section* m_content;
++    SwitchRow* m_files;
++    SwitchRow* m_printing;
++    Footnote* m_filesNote;
+     SwitchRow* m_remoteLogin;
+     InfoRow* m_hostName;
+     Footnote* m_note;
+diff --git a/src/pages/sharing/sharingtool.cpp b/src/pages/sharing/sharingtool.cpp
+index 9074d2f..1b0b058 100644
+--- a/src/pages/sharing/sharingtool.cpp
++++ b/src/pages/sharing/sharingtool.cpp
+@@ -5,6 +5,7 @@
+ #include <chrono>
+ #include <cstdlib>
+ #include <optional>
++#include <utility>
+ 
+ #include <unistd.h>
+ 
+@@ -17,6 +18,8 @@ namespace settings {
+ // pkexec's own exit codes: not allowed, and the question for it dismissed.
+ static constexpr int kNotAuthorized = 127;
+ static constexpr int kDismissed = 126;
++// The tool's own
++static constexpr int kWrongPassword = 3;
+ 
+ // For tests, called without pkexec
+ static const char* testTool()
+@@ -29,6 +32,27 @@ static const char* tool()
+     return testTool() ? testTool() : "/usr/sbin/kintsugios-sharing";
+ }
+ 
++static SharingTool::Access accessFrom(const std::string& name)
++{
++    return name == "write" ? SharingTool::Access::Write
++        : name == "read"   ? SharingTool::Access::Read
++                           : SharingTool::Access::None;
++}
++
++const char* SharingTool::accessName(Access access)
++{
++    return access == Access::Write ? "write" : access == Access::Read ? "read" : "none";
++}
++
++SharingTool::Access SharingTool::Share::accessOf(const std::string& user) const
++{
++    for (const auto& [name, access] : users) {
++        if (name == user)
++            return access;
++    }
++    return everyone;
++}
++
+ SharingTool::SharingTool()
+ {
+     m_after.setSingleShot(true);
+@@ -49,6 +73,24 @@ void SharingTool::read(const std::string& output)
+     m_state.stealth = (*value)["stealth"].toBool();
+     m_state.remoteLogin = (*value)["remote-login"].toBool();
+     m_state.remoteLoginAvailable = (*value)["remote-login-available"].toBool();
++    m_state.sharesFilesAndPrinters = value->contains("file-sharing");
++    m_state.files = (*value)["file-sharing"].toBool();
++    m_state.printing = (*value)["printer-sharing"].toBool();
++    m_state.shares.clear();
++    for (const base::json::Value& share : (*value)["shares"].toArray()) {
++        Share& added = m_state.shares.emplace_back();
++        added.path = share["path"].toString();
++        added.name = share["name"].toString();
++        added.everyone = accessFrom(share["everyone"].toString());
++        for (const auto& [name, access] : share["users"].toObject())
++            added.users.emplace_back(name, accessFrom(access.toString()));
++    }
++    m_state.users.clear();
++    for (const base::json::Value& user : (*value)["users"].toArray())
++        m_state.users.push_back({user["name"].toString(), user["full-name"].toString(), user["files"].toBool()});
++    m_state.printers.clear();
++    for (const base::json::Value& printer : (*value)["printers"].toArray())
++        m_state.printers.push_back({printer["name"].toString(), printer["shared"].toBool()});
+ }
+ 
+ void SharingTool::reload()
+@@ -70,11 +112,12 @@ void SharingTool::reload()
+         m_process.onFinished(-1, true);
+ }
+ 
+-void SharingTool::set(const std::string& option, bool on)
++void SharingTool::change(std::vector<std::string> arguments, std::string input)
+ {
+     m_failed = false;
++    m_wrongPassword = false;
+     m_settled = false;
+-    m_waiting.emplace_back(option, on);
++    m_waiting.push_back({std::move(arguments), std::move(input)});
+     if (!m_process.isRunning() && !m_after.isActive())
+         next();
+     changed.emit();
+@@ -84,11 +127,12 @@ void SharingTool::next()
+ {
+     if (m_waiting.empty() || m_process.isRunning())
+         return;
+-    const auto [option, on] = m_waiting.front();
++    Change change = std::move(m_waiting.front());
+     m_waiting.pop_front();
+     m_process.onFinished = [this](int exitCode, bool crashed) {
+         const bool dismissed = exitCode == kDismissed || exitCode == kNotAuthorized;
+-        m_failed = crashed || (exitCode != 0 && !dismissed);
++        m_wrongPassword = !crashed && exitCode == kWrongPassword;
++        m_failed = crashed || (exitCode != 0 && !dismissed && !m_wrongPassword);
+         // Without permission for one, no further questions
+         if (exitCode != 0 || crashed)
+             m_waiting.clear();
+@@ -96,8 +140,10 @@ void SharingTool::next()
+         m_after.onTimeout = [this] { m_waiting.empty() ? reload() : next(); };
+         m_after.start(std::chrono::milliseconds(0));
+     };
+-    const char* state = on ? "on" : "off";
+-    if (!(testTool() ? m_process.start(tool(), {option, state}) : m_process.start("pkexec", {tool(), option, state})))
++    m_process.setStandardInput(std::move(change.input));
++    if (!testTool())
++        change.arguments.insert(change.arguments.begin(), tool());
++    if (!m_process.start(testTool() ? testTool() : "pkexec", change.arguments))
+         m_process.onFinished(-1, true);
+ }
+ 
+diff --git a/src/pages/sharing/sharingtool.h b/src/pages/sharing/sharingtool.h
+index 6ceeee3..8b1e5fd 100644
+--- a/src/pages/sharing/sharingtool.h
++++ b/src/pages/sharing/sharingtool.h
+@@ -5,6 +5,7 @@
+ #include <deque>
+ #include <string>
+ #include <utility>
++#include <vector>
+ 
+ #include "base/process.h"
+ #include "base/signal.h"
+@@ -17,6 +18,30 @@ namespace settings {
+ class SharingTool
+ {
+ public:
++    enum class Access { None, Read, Write };
++    // A folder other computers may open.
++    struct Share
++    {
++        std::string path;
++        std::string name;
++        Access everyone = Access::None;
++        // Of those who have another one than everyone.
++        std::vector<std::pair<std::string, Access>> users;
++
++        Access accessOf(const std::string& user) const;
++    };
++    struct User
++    {
++        std::string name;
++        std::string fullName;
++        // May connect to shared folders.
++        bool files = false;
++    };
++    struct Printer
++    {
++        std::string name;
++        bool shared = false;
++    };
+     struct State
+     {
+         bool firewall = false;
+@@ -24,6 +49,13 @@ public:
+         bool stealth = false;
+         bool remoteLogin = false;
+         bool remoteLoginAvailable = false;
++        // Older versions of the package do not share files and printers.
++        bool sharesFilesAndPrinters = false;
++        bool files = false;
++        std::vector<Share> shares;
++        std::vector<User> users;
++        bool printing = false;
++        std::vector<Printer> printers;
+     };
+ 
+     SharingTool();
+@@ -35,10 +67,14 @@ public:
+     bool isBusy() const { return !m_settled; }
+     // The last change did not work, other than by being dismissed.
+     bool hasFailed() const { return m_failed; }
++    // The last change did not work because of the password it was given.
++    bool wasWrongPassword() const { return m_wrongPassword; }
+ 
+     void reload();
+     // One after the other, in the order they were asked for.
+-    void set(const std::string& option, bool on);
++    void set(const std::string& option, bool on) { change({option, on ? "on" : "off"}); }
++    void change(std::vector<std::string> arguments, std::string input = {});
++    static const char* accessName(Access access);
+ 
+     cutefish::base::Signal<> changed;
+ 
+@@ -46,10 +82,17 @@ private:
+     void next();
+     void read(const std::string& output);
+ 
++    struct Change
++    {
++        std::vector<std::string> arguments;
++        std::string input;
++    };
++
+     State m_state;
+     bool m_settled = false;
+     bool m_failed = false;
+-    std::deque<std::pair<std::string, bool>> m_waiting;
++    bool m_wrongPassword = false;
++    std::deque<Change> m_waiting;
+     cutefish::base::Process m_process;
+     // A process can be started again only once its end has been handled.
+     cutefish::base::Timer m_after;
+diff --git a/tests/scenarios/sharing_test.cpp b/tests/scenarios/sharing_test.cpp
+index a40004f..5823dc5 100644
+--- a/tests/scenarios/sharing_test.cpp
++++ b/tests/scenarios/sharing_test.cpp
+@@ -8,7 +8,9 @@
+ 
+ #include "base/file.h"
+ #include "scenario.h"
++#include "ui/row_combo_box.h"
+ #include "ui/switch.h"
++#include "ui/text_field.h"
+ 
+ using namespace cutefish::ui;
+ namespace base = cutefish::base;
+@@ -23,11 +25,14 @@ struct SharingTest : ::testing::Test
+         std::ofstream(tool()) << "#!/bin/sh\ncd '" << directory.path() << R"('
+ has() { [ -e "on-$1" ] && printf true || printf false; }
+ if [ "$1" = status ]; then
++  [ -e status ] && exec cat status
+   echo "{\"firewall\": $(has firewall), \"block-all\": $(has block-all), \"stealth\": $(has stealth), \"remote-login\": $(has remote-login), \"remote-login-available\": true}"
+   exit
+ fi
+-echo "$1 $2" >>asked
++echo "$*" >>asked
++[ "$1 $2 $4" = "files user on" ] && { read -r password; [ "$password" = right ] || exit 3; }
+ [ -e fail ] && exit $(cat fail)
++[ -e status ] && exit 0
+ if [ "$2" = on ]; then touch "on-$1"; else rm "on-$1"; fi
+ )";
+         std::filesystem::permissions(tool(), std::filesystem::perms::owner_all);
+@@ -128,6 +133,100 @@ TEST_F(SharingTest, RemoteLoginIsSwitched)
+     picture(scenario.settingsWindow().window(), "sharing");
+ }
+ 
++static constexpr const char* kShares = R"({"firewall": false, "remote-login-available": true, "file-sharing": true, "shares": [
++  {"path": "/home/ada/Public", "name": "Ada's Public Folder", "everyone": "read", "users": {"ada": "write"}},
++  {"path": "/home/Shared", "name": "Shared", "everyone": "none", "users": {}}],
++  "users": [{"name": "ada", "full-name": "Ada Lovelace", "files": %1}, {"name": "bob", "full-name": "Bob", "files": false}],
++  "printer-sharing": true, "printers": [{"name": "Office_Printer", "shared": true}]})";
++
++static std::string shares(const char* adaMayConnect)
++{
++    std::string text = kShares;
++    return text.replace(text.find("%1"), 2, adaMayConnect);
++}
++
++TEST_F(SharingTest, OlderPackagesDoNotShareFiles)
++{
++    Scenario scenario("sharing");
++    ASSERT_TRUE(ready(scenario.driver, "sharing:remoteLogin"));
++    EXPECT_FALSE(scenario.driver.shows("sharing:files"));
++}
++
++TEST_F(SharingTest, FoldersAreShared)
++{
++    put("status", shares("false").c_str());
++    Scenario scenario("sharing");
++    TestDriver& driver = scenario.driver;
++    ASSERT_TRUE(ready(driver, "sharing:files"));
++    EXPECT_TRUE(isOn(driver, "sharing:files"));
++    driver.layout();
++    picture(scenario.settingsWindow().window(), "sharing-files");
++
++    driver.click("sharing:filesInfo");
++    ASSERT_TRUE(driver.dialog());
++    auto dialog = scenario.dialog();
++    EXPECT_EQ(dialog->find<RowComboBox>("accessBox:ada")->currentIndex(), 2);
++    EXPECT_EQ(dialog->find<RowComboBox>("accessBox:bob")->currentIndex(), 1);
++    EXPECT_EQ(dialog->find<RowComboBox>("accessBox:everyone")->currentIndex(), 1);
++    dialog->click("share:/home/Shared");
++    EXPECT_EQ(dialog->find<RowComboBox>("accessBox:ada")->currentIndex(), 0);
++    dialog->find<RowComboBox>("accessBox:bob")->onActivated(2);
++    EXPECT_TRUE(TestDriver::waitFor([&] { return asked() == "files access /home/Shared bob write\n"; })) << asked();
++    ASSERT_TRUE(ready(*dialog, "sharing:removeFolder"));
++    EXPECT_FALSE(dialog->shows("sharing:dialogProblem"));
++    dialog->layout();
++    picture(dialog->window(), "sharing-folders");
++    dialog->click("sharing:removeFolder");
++    EXPECT_TRUE(TestDriver::waitFor([&] { return asked().ends_with("files remove /home/Shared\n"); })) << asked();
++}
++
++TEST_F(SharingTest, AUserConnectsWithThePasswordOfTheAccount)
++{
++    put("status", shares("false").c_str());
++    Scenario scenario("sharing");
++    ASSERT_TRUE(ready(scenario.driver, "sharing:files"));
++    scenario.driver.click("sharing:filesInfo");
++    auto dialog = scenario.dialog();
++    EXPECT_FALSE(dialog->shows("sharing:password"));
++    dialog->click("connectSwitch:ada");
++    ASSERT_TRUE(dialog->shows("sharing:password"));
++    EXPECT_FALSE(dialog->find("sharing:allow")->isEnabled());
++    EXPECT_EQ(asked(), "");
++
++    dialog->find<TextField>("sharing:password")->setText("wrong");
++    dialog->layout();
++    picture(dialog->window(), "sharing-password");
++    dialog->click("sharing:allow");
++    ASSERT_TRUE(ready(*dialog, "connectSwitch:bob"));
++    EXPECT_TRUE(dialog->shows("sharing:password"));
++    EXPECT_EQ(dialog->find<TextField>("sharing:password")->text(), "");
++    EXPECT_FALSE(dialog->shows("sharing:dialogProblem"));
++    EXPECT_TRUE(isOn(*dialog, "connectSwitch:ada"));
++
++    put("status", shares("true").c_str());
++    dialog->find<TextField>("sharing:password")->setText("right");
++    dialog->click("sharing:allow");
++    EXPECT_TRUE(TestDriver::waitFor([&] { return !dialog->shows("sharing:password"); }));
++    EXPECT_TRUE(isOn(*dialog, "connectSwitch:ada"));
++    EXPECT_EQ(asked(), "files user ada on\nfiles user ada on\n");
++    dialog->click("connectSwitch:ada");
++    EXPECT_TRUE(TestDriver::waitFor([&] { return asked().ends_with("files user ada off\n"); })) << asked();
++}
++
++TEST_F(SharingTest, PrintersAreShared)
++{
++    put("status", shares("true").c_str());
++    Scenario scenario("sharing");
++    ASSERT_TRUE(ready(scenario.driver, "sharing:printers"));
++    scenario.driver.click("sharing:printersInfo");
++    auto dialog = scenario.dialog();
++    EXPECT_TRUE(isOn(*dialog, "printerSwitch:Office_Printer"));
++    dialog->layout();
++    picture(dialog->window(), "sharing-printers");
++    dialog->click("printerSwitch:Office_Printer");
++    EXPECT_TRUE(TestDriver::waitFor([&] { return asked() == "printers share Office_Printer off\n"; })) << asked();
++}
++
+ TEST_F(SharingTest, NotThereWithoutThePackage)
+ {
+     setenv("KINTSUGIOS_SHARING", "/nonexistent/tool", 1);
