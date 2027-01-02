@@ -1,0 +1,56 @@
+An application can record several displays
+
+"multiple" was ignored, so an application that asks for several got one. An
+application that does not ask for several gets one at most, also when it comes
+back with a remembered choice of several: then the user is asked again.
+
+KintsugiOS only: there is no request or pull request for it at Cutefish.
+
+diff --git a/src/screencastportal.cpp b/src/screencastportal.cpp
+index a20099f..9907b77 100644
+--- a/src/screencastportal.cpp
++++ b/src/screencastportal.cpp
+@@ -190,6 +190,7 @@ public:
+     bool sourcesSelected = false;
+     RemoteSessionHooks hooks;
+     uint32_t types = sourceMonitor;
++    bool multiple = false;
+     std::vector<std::string> restore;
+     bool restoreWhileRunning = false;
+     std::vector<std::unique_ptr<ScreenCastStream>> streams;
+@@ -255,7 +256,9 @@ public:
+         // The only thing that skips the chooser is the application's own
+         // restore token naming monitors that still exist. Windows are chosen
+         // afresh every time, their identifiers being good for one lifetime.
++        // Several are only for an application that asks for several again.
+         if (!(session->types & sourceMonitor) || session->restore.empty()
++            || (!session->multiple && session->restore.size() > 1)
+             || !std::all_of(session->restore.begin(), session->restore.end(), known)) {
+             ask(parentWindow);
+             return;
+@@ -297,6 +300,7 @@ public:
+         base::dbus::Message prompt = permissionsCall(bus, "Prompt");
+         VariantMap options = screenCastSourceOptions(session->types, wayland->outputs(), wayland->toplevels());
+         options["rememberable"] = Variant(session->persistMode == persistUntilRevoked && !session->appId.empty());
++        options["multiple"] = Variant(session->multiple);
+         prompt.append(path, std::string("screen-recording"), session->appId, parentWindow, options);
+         // The user answers in their own time.
+         prompting = true;
+@@ -370,6 +374,9 @@ private:
+             targets.push_back({CaptureTarget::Kind::Monitor, name});
+         for (const std::string &identifier : windows)
+             targets.push_back({CaptureTarget::Kind::Window, identifier});
++        // An application that did not ask for several may not expect them.
++        if (!session->multiple && targets.size() > 1)
++            targets.resize(1);
+         // A token can only name monitors, so a window choice gets none.
+         const auto remember = results.find("remember");
+         const uint32_t persist = screenCastPersistence(session->persistMode, session->appId, windows.empty(),
+@@ -642,6 +649,7 @@ void ScreenCastPortal::selectSources(MethodCall &call)
+         return;
+     }
+     session->types = types & availableSourceTypes();
++    session->multiple = optionBool(options, "multiple", false);
+     session->cursorMode = cursorMode;
+     session->sourcesSelected = true;
+     // A RemoteDesktop session takes its persistence from SelectDevices.

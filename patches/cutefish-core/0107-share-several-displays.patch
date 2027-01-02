@@ -1,0 +1,259 @@
+The screen sharing dialog lets the user choose several displays
+
+Only when the application asks for several. Then nothing is chosen in advance,
+each click adds or removes a display, and Share waits for a choice. A double
+click does not share, as it is also a quick change of mind.
+
+KintsugiOS only: there is no request or pull request for it at Cutefish.
+
+diff --git a/cutefish-services/permissions/permissionprompt.cpp b/cutefish-services/permissions/permissionprompt.cpp
+index 96aa87f..6022dea 100644
+--- a/cutefish-services/permissions/permissionprompt.cpp
++++ b/cutefish-services/permissions/permissionprompt.cpp
+@@ -263,8 +263,10 @@ public:
+ };
+ 
+ // The screen-recording kind. The request carries `monitors` and, when the
+-// application may share windows, `windows`; the answer names the chosen one
+-// under the matching key. With `rememberable` the user may allow the
++// application may share windows, `windows`; the answer names the chosen ones
++// under the matching keys. That is one, or with `multiple` as many as the user
++// turned on; none is then to begin with, so that nothing is shared by
++// oversight. With `rememberable` the user may allow the
+ // application to record the chosen display from now on, and the answer says so
+ // in `remember`. A window is good for one time only.
+ class ScreenRecordingContent final : public PermissionPrompt::Content
+@@ -299,6 +301,8 @@ public:
+         }
+         m_hasMonitors = std::any_of(m_choices.begin(), m_choices.end(), [](const Choice &c) { return !c.window; });
+         m_hasWindows = std::any_of(m_choices.begin(), m_choices.end(), [](const Choice &c) { return c.window; });
++        const auto multiple = request.find("multiple");
++        m_multiple = m_choices.size() > 1 && multiple != request.end() && multiple->second.value<bool>();
+ 
+         m_scroll = addChild<ScrollView>();
+         m_list = m_scroll->setContent<ChoiceListContent>();
+@@ -310,10 +314,15 @@ public:
+                 entry.section = m_list->addChild<SectionHeading>(sectionTitle(choice.window));
+             entry.row = m_list->addChild<ChoiceRow>(choice.icon, choice.label, choice.detail);
+             entry.row->onClicked = [this, i] {
+-                select(int(i));
++                if (m_multiple)
++                    m_choices[i].chosen = !m_choices[i].chosen;
++                else
++                    choose(i);
++                update();
+             };
++            // With several to choose, a second click only turns the row off again.
+             entry.row->onDoubleClicked = [this] {
+-                if (onAccepted)
++                if (!m_multiple && onAccepted)
+                     onAccepted();
+             };
+             m_list->entries.push_back(entry);
+@@ -321,7 +330,9 @@ public:
+         const auto rememberable = request.find("rememberable");
+         if (m_hasMonitors && rememberable != request.end() && rememberable->second.value<bool>())
+             m_remember = addChild<InsetCheckBox>(tr("Always allow this app"));
+-        select(0);
++        if (!m_multiple && !m_choices.empty())
++            choose(0);
++        update();
+     }
+ 
+     std::string title() const override
+@@ -333,6 +344,12 @@ public:
+ 
+     std::string description() const override
+     {
++        if (m_multiple && m_hasMonitors && m_hasWindows)
++            return tr("Choose one or more displays or windows. What is shown on them will be visible to the application until it stops sharing.");
++        if (m_multiple && m_hasWindows)
++            return tr("Choose one or more windows. Their contents will be visible to the application until it stops sharing.");
++        if (m_multiple)
++            return tr("Choose one or more displays. Everything shown on them, including other windows, will be visible to the application until it stops sharing.");
+         if (m_hasMonitors && m_hasWindows)
+             return tr("Choose a display or a window. What is shown on it will be visible to the application until it stops sharing.");
+         if (m_hasWindows)
+@@ -342,15 +359,26 @@ public:
+ 
+     std::string accept() const override { return tr("Share"); }
+ 
+-    bool ready() const override { return m_current >= 0 && m_current < int(m_choices.size()); }
++    bool ready() const override
++    {
++        return std::any_of(m_choices.begin(), m_choices.end(), [](const Choice &c) { return c.chosen; });
++    }
+ 
+     dbus::VariantMap details() const override
+     {
+-        const Choice &choice = m_choices[size_t(m_current)];
+-        dbus::VariantMap details {
+-                {choice.window ? "windows" : "monitors", dbus::Variant(std::vector<std::string> {choice.name})}};
++        std::vector<std::string> monitors;
++        std::vector<std::string> windows;
++        for (const Choice &choice : m_choices) {
++            if (choice.chosen)
++                (choice.window ? windows : monitors).push_back(choice.name);
++        }
++        dbus::VariantMap details;
+         if (m_remember)
+-            details["remember"] = dbus::Variant(!choice.window && m_remember->isChecked());
++            details["remember"] = dbus::Variant(windows.empty() && m_remember->isChecked());
++        if (!monitors.empty())
++            details["monitors"] = dbus::Variant(monitors);
++        if (!windows.empty())
++            details["windows"] = dbus::Variant(windows);
+         return details;
+     }
+ 
+@@ -364,15 +392,6 @@ public:
+             m_remember->setText(tr("Always allow this app"));
+     }
+ 
+-    void select(int index)
+-    {
+-        m_current = index;
+-        for (size_t i = 0; i < m_list->entries.size(); ++i)
+-            m_list->entries[i].row->setSelected(int(i) == index);
+-        if (m_remember)
+-            m_remember->setEnabled(index >= 0 && index < int(m_choices.size()) && !m_choices[size_t(index)].window);
+-    }
+-
+     SizeF sizeHint() const override { return {0, height()}; }
+     double heightForWidth(double) const override { return height(); }
+ 
+@@ -395,10 +414,30 @@ private:
+         std::string label;
+         std::string detail;
+         std::string icon;
++        bool chosen = false;
+     };
+ 
+     static constexpr double kRememberSpacing = 12;
+ 
++    void choose(size_t index)
++    {
++        for (size_t i = 0; i < m_choices.size(); ++i)
++            m_choices[i].chosen = i == index;
++    }
++
++    void update()
++    {
++        for (size_t i = 0; i < m_list->entries.size(); ++i)
++            m_list->entries[i].row->setSelected(m_choices[i].chosen);
++        if (m_remember) {
++            // Only displays can be remembered.
++            m_remember->setEnabled(std::none_of(m_choices.begin(), m_choices.end(),
++                                                [](const Choice &c) { return c.window && c.chosen; }));
++        }
++        if (onChanged)
++            onChanged();
++    }
++
+     static std::string sectionTitle(bool window) { return window ? tr("Windows") : tr("Displays"); }
+ 
+     double rememberHeight() const { return m_remember ? kRememberSpacing + m_remember->sizeHint().height : 0; }
+@@ -416,7 +455,7 @@ private:
+     ScrollView *m_scroll;
+     ChoiceListContent *m_list;
+     InsetCheckBox *m_remember = nullptr;
+-    int m_current = -1;
++    bool m_multiple = false;
+ };
+ 
+ // The computer-control kind. The request carries `agent_name`, the agent's own
+@@ -663,6 +702,9 @@ void PermissionPrompt::show()
+     m_accept->onClicked = [this] {
+         allow();
+     };
++    m_content->onChanged = [this] {
++        m_accept->setEnabled(m_content->ready());
++    };
+ 
+     m_window->addShortcut(NoModifier, key::Escape, [this] {
+         deny();
+diff --git a/cutefish-services/permissions/permissionprompt.h b/cutefish-services/permissions/permissionprompt.h
+index afe5f89..0f6ee0f 100644
+--- a/cutefish-services/permissions/permissionprompt.h
++++ b/cutefish-services/permissions/permissionprompt.h
+@@ -34,6 +34,8 @@ public:
+ 
+         // A double click on a choice.
+         std::function<void()> onAccepted;
++        // ready() may have changed.
++        std::function<void()> onChanged;
+     };
+ 
+     // Known kinds have a content; an unknown kind is refused.
+diff --git a/po/de.po b/po/de.po
+index 0488658..2411e2b 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -208,6 +208,15 @@ msgid "Share your screen with “{name}”"
+ msgstr "Bildschirm mit „{name}“ teilen"
+ 
+ #: cutefish-services/permissions/permissionprompt.cpp
++msgid "Choose one or more displays or windows. What is shown on them will be visible to the application until it stops sharing."
++msgstr "Wählen Sie einen oder mehrere Bildschirme oder Fenster. Was darauf zu sehen ist, sieht die Anwendung, bis sie die Freigabe beendet."
++
++msgid "Choose one or more windows. Their contents will be visible to the application until it stops sharing."
++msgstr "Wählen Sie ein oder mehrere Fenster. Ihren Inhalt sieht die Anwendung, bis sie die Freigabe beendet."
++
++msgid "Choose one or more displays. Everything shown on them, including other windows, will be visible to the application until it stops sharing."
++msgstr "Wählen Sie einen oder mehrere Bildschirme. Alles, was darauf zu sehen ist, auch andere Fenster, sieht die Anwendung, bis sie die Freigabe beendet."
++
+ msgid "Choose a display or a window. What is shown on it will be visible to the application until it stops sharing."
+ msgstr "Wählen Sie einen Bildschirm oder ein Fenster. Was darauf zu sehen ist, sieht die Anwendung, bis sie die Freigabe beendet."
+ 
+diff --git a/tests/permissions/permission_prompt_test.cpp b/tests/permissions/permission_prompt_test.cpp
+index 691e355..9fd62de 100644
+--- a/tests/permissions/permission_prompt_test.cpp
++++ b/tests/permissions/permission_prompt_test.cpp
+@@ -219,6 +219,47 @@ TEST_F(PermissionPromptTest, ADoubleClickedWindowIsShared)
+     EXPECT_FALSE(answer->results.contains("monitors"));
+ }
+ 
++TEST_F(PermissionPromptTest, SeveralAreSharedWhenTheApplicationAsksForThem)
++{
++    auto options = screenRecording(true);
++    auto monitors = options["monitors"].value<std::vector<dbus::VariantMap>>();
++    monitors.push_back({{"name", dbus::Variant(std::string("DP-6"))},
++                        {"width", dbus::Variant(int32_t(1920))},
++                        {"height", dbus::Variant(int32_t(1080))}});
++    options["monitors"] = dbus::Variant(monitors);
++    options["multiple"] = dbus::Variant(true);
++    options["rememberable"] = dbus::Variant(true);
++    std::optional<Answer> answer;
++    prompt("t", "screen-recording", options, answer);
++    PermissionPrompt *prompt = shown("t");
++    ASSERT_TRUE(prompt);
++    ui::Window &window = *prompt->window();
++    window.grab();
++    const std::string dump = window.layoutDump();
++    std::vector<ui::PointF> rows;
++    for (size_t at = dump.find("ChoiceRow"); at != std::string::npos; at = dump.find("ChoiceRow", at + 1))
++        rows.push_back({200, std::stod(dump.substr(dump.find(' ', dump.find("device ", at) + 7) + 1)) + 26});
++    ASSERT_EQ(rows.size(), 3u) << dump;
++
++    // Nothing is shared before the user has chosen.
++    EXPECT_FALSE(prompt->content()->ready());
++    ui::TestInput::typeKey(window, ui::key::Return);
++    EXPECT_TRUE(manager->prompt("t"));
++
++    // Each click turns one on or off.
++    for (const size_t row : {0, 1, 2})
++        ui::TestInput::click(window, rows[row]);
++    EXPECT_FALSE(checkBox(*prompt)->isEnabled());
++    ui::TestInput::click(window, rows[2]);
++    EXPECT_TRUE(checkBox(*prompt)->isEnabled());
++    checkBox(*prompt)->setChecked(true);
++    ui::TestInput::typeKey(window, ui::key::Return);
++    ASSERT_TRUE(answered(answer));
++    EXPECT_EQ(stringList(answer->results, "monitors"), (std::vector<std::string> {"eDP-1", "DP-6"}));
++    EXPECT_FALSE(answer->results.contains("windows"));
++    EXPECT_EQ(answer->results.at("remember"), dbus::Variant(true));
++}
++
+ TEST_F(PermissionPromptTest, RecordingIsRememberedOnlyWhenTheUserSaysSo)
+ {
+     // Nothing to remember unless the caller offers it.

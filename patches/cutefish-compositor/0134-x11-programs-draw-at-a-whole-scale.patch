@@ -1,0 +1,103 @@
+X11 programs draw at the next whole scale
+
+Toolkits for X11 only know whole scales. At 175 % they were told 1.75, took 1, and
+drew everything at little more than half the size of the windows next to them. Now
+they are asked for the next whole scale, here 2, and the compositor makes the
+picture smaller, as macOS does at its scaled resolutions.
+
+KintsugiOS only: there is no request or pull request for it at Cutefish.
+
+diff --git a/src/core/compositor_shell.cpp b/src/core/compositor_shell.cpp
+index 7243a27..a8f9452 100644
+--- a/src/core/compositor_shell.cpp
++++ b/src/core/compositor_shell.cpp
+@@ -1144,7 +1144,7 @@ void CompositorShell::initXwayland()
+         }
+         if (scale <= 0)
+             scale = m_compositor.outputScale().value();
+-        m_xwayland->setScale(scale);
++        m_xwayland->setScale(xwayland::x11Scale(scale));
+         xwayland::XwaylandServer::Options options;
+         options.software = m_options.xwaylandSoftware;
+         options.readinessFile = m_options.xwaylandReadyFile;
+@@ -1238,7 +1238,7 @@ void CompositorShell::applyScale()
+ #ifdef CUTEFISH_ENABLE_XWAYLAND
+     // Before the outputs are re-sent: Xwayland sizes its screen from them.
+     if (m_xwayland)
+-        m_xwayland->setScale(m_outputModel.scale.value());
++        m_xwayland->setScale(xwayland::x11Scale(m_outputModel.scale.value()));
+ #endif
+     const auto models = outputModels();
+     for (int index = 0; index < models.size() && index < int(m_outputGlobals.size()); ++index)
+@@ -1403,7 +1403,7 @@ bool CompositorShell::initDisplay()
+ #ifdef CUTEFISH_ENABLE_XWAYLAND
+     m_displayRuntime->maximumScaleChanged = [this](double scale) {
+         if (m_xwayland)
+-            m_xwayland->setScale(scale);
++            m_xwayland->setScale(xwayland::x11Scale(scale));
+     };
+ #endif
+     m_displayRuntime->backgroundReady = [this] { return !m_wallpaper || m_wallpaper->isReady(); };
+diff --git a/src/xwayland/xwayland_server.cpp b/src/xwayland/xwayland_server.cpp
+index 139abe4..b6ec50e 100644
+--- a/src/xwayland/xwayland_server.cpp
++++ b/src/xwayland/xwayland_server.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include <algorithm>
+ #include <cerrno>
++#include <cmath>
+ #include <chrono>
+ #include <csignal>
+ #include <cstddef>
+@@ -623,6 +624,12 @@ void XwaylandServer::fail(const std::string& error)
+         failure(error);
+ }
+ 
++double x11Scale(double outputScale)
++{
++    // A scale a little above a whole one comes from rounding to the output's pixels.
++    return std::max(1.0, std::ceil(outputScale - 0.02));
++}
++
+ void XwaylandServer::setScale(double scale)
+ {
+     if (scale <= 0 || scale == m_scale)
+diff --git a/src/xwayland/xwayland_server.h b/src/xwayland/xwayland_server.h
+index 8312ebc..46ea9fe 100644
+--- a/src/xwayland/xwayland_server.h
++++ b/src/xwayland/xwayland_server.h
+@@ -35,6 +35,11 @@ class XwaylandKeyboardGrab;
+ class XwaylandShell;
+ class Xwm;
+ 
++// The scale X11 clients draw at for an output scale: the next whole one. GTK 3
++// and others know no fractions and would be half the size at 1.75. What is drawn
++// too large is scaled down, as macOS does.
++double x11Scale(double outputScale);
++
+ class XwaylandServer
+ {
+ public:
+diff --git a/tests/xwayland_test.cpp b/tests/xwayland_test.cpp
+index 2a928cd..cb44f7b 100644
+--- a/tests/xwayland_test.cpp
++++ b/tests/xwayland_test.cpp
+@@ -537,6 +537,17 @@ TEST_F(XwaylandTest, ACrashReportedOnEveryChannelAtOnceCountsOnce)
+     EXPECT_TRUE(xwayland->error().empty());
+ }
+ 
++TEST(XwaylandScale, X11ClientsDrawAtWholeScales)
++{
++    EXPECT_EQ(xwayland::x11Scale(1), 1);
++    EXPECT_EQ(xwayland::x11Scale(1.25), 2);
++    EXPECT_EQ(xwayland::x11Scale(1.75), 2);
++    EXPECT_EQ(xwayland::x11Scale(2), 2);
++    EXPECT_EQ(xwayland::x11Scale(2.008), 2);
++    EXPECT_EQ(xwayland::x11Scale(2.5), 3);
++    EXPECT_EQ(xwayland::x11Scale(0.75), 1);
++}
++
+ TEST_F(XwaylandTest, ScaledX11ClientsDrawAtDeviceResolution)
+ {
+     // At scale 2 the X11 screen, windows and pointer are in device pixels.

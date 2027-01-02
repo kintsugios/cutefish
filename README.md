@@ -375,6 +375,10 @@ portal) and the compositor's pull request 225, and our corrections on top:
   application is removed from the list, it is asked about again
   (`patches/xdg-desktop-portal-cutefish/0004`). Removing does not end a recording that
   is already running.
+- An application that asks for several displays gets a dialog where several can be chosen;
+  all others share one (`patches/cutefish-core/0107`,
+  `patches/xdg-desktop-portal-cutefish/0005`). When one of the remembered displays is
+  unplugged, the dialog asks again.
 - Characters come out right on every keyboard layout, and the pointer lands where it
   should at every scale (`patches/xdg-desktop-portal-cutefish/0002`).
 - A consumer that starts again on a still screen gets a picture at once (`0003`), and a
@@ -386,6 +390,13 @@ Tested with RustDesk 1.5.5 from its .deb, without its root service. At scales ot
 at each connection. A program running as root, or one that may open `/dev/uinput`, does
 not pass through the portal. `ConnectToEIS` is missing, so programs that need it, such
 as Deskflow, cannot control the computer.
+
+## Programs for X11
+
+They draw at the next whole scale and the compositor makes the picture smaller, as macOS
+does at its scaled resolutions (`patches/cutefish-compositor/0134`). Without it they were
+far too small at 125 % to 175 %, because their toolkits only know whole scales. When the
+scale changes, a running GTK 3 program keeps its font size until it is started again.
 
 ## Input sources
 
