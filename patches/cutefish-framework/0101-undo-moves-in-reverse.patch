@@ -1,0 +1,19 @@
+Undo moves in reverse order
+
+An item may have taken the name of the one moved before it, which the same order
+would meet when it is undone.
+
+diff --git a/files/task.cpp b/files/task.cpp
+index 20e4a76..4cefb2c 100644
+--- a/files/task.cpp
++++ b/files/task.cpp
+@@ -553,6 +553,9 @@ static std::optional<TaskRequest> inverse(const TaskRequest& request, const Task
+ 
+         TaskRequest back{Operation::Move, result.outputs, {}, ConflictPolicy::Ask, {}};
+         back.targets = result.outputSources;
++        // Last first: an item may have taken the name of the one moved before it.
++        std::reverse(back.sources.begin(), back.sources.end());
++        std::reverse(back.targets.begin(), back.targets.end());
+         return back;
+     }
+     default:

@@ -1,0 +1,26 @@
+Undo is offered after the first operation, too
+
+The first file operation starts the daemon, and the client then asks it
+two questions in turn: CanUndo, then CanRedo. A quick operation ended
+between the two answers, and the old answer replaced the daemon's own
+HistoryChanged: Undo stayed grey until the next operation.
+
+diff --git a/src/ops/operations.cpp b/src/ops/operations.cpp
+index 6891e55..384e23c 100644
+--- a/src/ops/operations.cpp
++++ b/src/ops/operations.cpp
+@@ -370,8 +370,12 @@ OperationsClient::OperationsClient(base::dbus::Connection* bus)
+     m_historyChanged = m_manager.onSignal("HistoryChanged", [this](const base::dbus::Message& message) {
+         bool canUndo = false;
+         bool canRedo = false;
+-        if (message.read(canUndo, canRedo))
+-            setHistory(canUndo, canRedo);
++        if (!message.read(canUndo, canRedo))
++            return;
++        // Newer than what a query still under way was told: the first operation starts the daemon,
++        // and a quick one is done between the two answers.
++        m_historyCall = {};
++        setHistory(canUndo, canRedo);
+     });
+ 
+     // The daemon's history is what counts while it runs; its stacks go with it.

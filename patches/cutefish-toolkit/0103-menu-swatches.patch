@@ -1,0 +1,235 @@
+Menu: a row of coloured dots
+
+For the tags in the file manager's context menu.
+
+diff --git a/src/ui/menu.cpp b/src/ui/menu.cpp
+index 4a63c50..dd4b4d0 100644
+--- a/src/ui/menu.cpp
++++ b/src/ui/menu.cpp
+@@ -42,6 +42,10 @@ static constexpr double kCheckSize = 12;
+ static constexpr double kCheckSpacing = 7;
+ static constexpr double kIconSize = 18;
+ static constexpr double kGlyphSize = 16;
++static constexpr double kSwatchSize = 14;
++static constexpr double kSwatchHoverSize = 18;
++static constexpr double kSwatchSpacing = 8;
++static constexpr double kSwatchCheckSize = 10;
+ // A row's chevron slot, and how far a submenu overlaps its menu's frame.
+ static constexpr double kArrowSize = 20;
+ static constexpr double kSubmenuOverlap = 2;
+@@ -94,6 +98,12 @@ public:
+                     row.shortcut = addChild<Label>(item.shortcut);
+                     row.shortcut->setVerticallyCentered(true);
+                 }
++                for (const MenuSwatch& swatch : item.swatches) {
++                    Icon* mark = swatch.checked ? addChild<Icon>("check", kSwatchCheckSize) : nullptr;
++                    if (mark)
++                        mark->setColor(Color::rgb(0xffffff));
++                    row.marks.push_back(mark);
++                }
+                 if (item.submenu)
+                     row.arrow = addChild<Icon>("angle-right", kArrowSize);
+             }
+@@ -148,6 +158,7 @@ public:
+         m_pointer = windowPoint;
+         m_pointerInside = true;
+         const int row = rowAt(mapFromWindow(windowPoint));
++        setSwatch(row, swatchAt(row, mapFromWindow(windowPoint)));
+         // After a key, motion elsewhere leaves the highlight alone until the
+         // pointer comes back over the list.
+         if (m_keyboard && row < 0 && m_menu->m_dropDown)
+@@ -172,6 +183,7 @@ public:
+ 
+     void pointerLeft()
+     {
++        setSwatch(-1, -1);
+         m_pointerInside = false;
+         // A row whose submenu is open stays lit while the pointer goes over.
+         if (m_menu->m_openSubmenu) {
+@@ -309,6 +321,13 @@ protected:
+                 row.shortcut->setGeometry({right - shortcutWidth, y, shortcutWidth, kRowHeight});
+                 right -= shortcutWidth + kShortcutSpacing;
+             }
++            for (size_t s = 0; s < row.marks.size(); ++s) {
++                if (!row.marks[s])
++                    continue;
++                const PointF centre = swatchCentre(row, int(s));
++                row.marks[s]->setGeometry({centre.x - kSwatchCheckSize / 2, centre.y - kSwatchCheckSize / 2,
++                                           kSwatchCheckSize, kSwatchCheckSize});
++            }
+             const double left = row.rect.x + kRowPadding + lead + glyphPadding(row);
+             row.label->setGeometry({left, y, std::max(0.0, right - left), kRowHeight});
+             y += kRowHeight;
+@@ -336,6 +355,13 @@ protected:
+                                         {0}, line);
+                 continue;
+             }
++            const std::vector<MenuSwatch>& swatches = m_menu->m_items[row.index].swatches;
++            for (size_t s = 0; s < swatches.size(); ++s) {
++                const PointF centre = swatchCentre(row, int(s));
++                const double size = int(i) == m_swatchRow && int(s) == m_swatch ? kSwatchHoverSize : kSwatchSize;
++                painter.drawRoundedRect({centre.x - size / 2, centre.y - size / 2, size, size},
++                                        {size / 2, 0, Corners::Circular}, swatches[s].color);
++            }
+             if (int(i) == m_current && m_menu->m_items[row.index].enabled) {
+                 painter.drawRoundedRect(row.rect, {kPopupRadius - kContentMargin, 0, themeCorners()},
+                                         color(ColorId::MenuHighlight));
+@@ -353,6 +379,13 @@ protected:
+         // Choosing is on release, over the row the pointer is on then; a row
+         // with a submenu only opens it.
+         const int row = rowAt(event.position);
++        if (const int swatch = swatchAt(row, event.position); swatch >= 0) {
++            const std::function<void()> action = m_menu->m_items[m_rows[size_t(row)].index].swatches[size_t(swatch)].action;
++            m_menu->rootMenu()->close();
++            if (action)
++                action();
++            return;
++        }
+         if (row >= 0)
+             choose(row, false);
+     }
+@@ -367,9 +400,50 @@ private:
+         Icon* glyph = nullptr;
+         ThemeIcon* icon = nullptr;
+         Icon* arrow = nullptr;
++        // One per swatch; null for one that is not checked.
++        std::vector<Icon*> marks;
+         RectF rect;
+     };
+ 
++    PointF swatchCentre(const Row& row, int swatch) const
++    {
++        return {row.rect.x + kRowPadding + labelPadding() + kSwatchSize / 2 + swatch * (kSwatchSize + kSwatchSpacing),
++                row.rect.y + kRowHeight / 2};
++    }
++
++    int swatchAt(int row, PointF point) const
++    {
++        if (row < 0)
++            return -1;
++        const Row& on = m_rows[size_t(row)];
++        for (size_t s = 0; s < on.marks.size(); ++s) {
++            if (std::abs(point.x - swatchCentre(on, int(s)).x) <= (kSwatchSize + kSwatchSpacing) / 2)
++                return int(s);
++        }
++        return -1;
++    }
++
++    void setSwatch(int row, int swatch)
++    {
++        if (swatch < 0)
++            row = -1;
++        if (row == m_swatchRow && swatch == m_swatch)
++            return;
++        // The next row says what the dot does.
++        const auto say = [this](int swatchRow, int index) {
++            if (swatchRow < 0 || size_t(swatchRow) + 1 >= m_rows.size() || !m_rows[size_t(swatchRow) + 1].label)
++                return;
++            const Row& next = m_rows[size_t(swatchRow) + 1];
++            next.label->setText(index < 0 ? m_menu->m_items[next.index].text
++                                          : m_menu->m_items[m_rows[size_t(swatchRow)].index].swatches[size_t(index)].hint);
++        };
++        say(m_swatchRow, -1);
++        m_swatchRow = row;
++        m_swatch = swatch;
++        say(m_swatchRow, m_swatch);
++        requestPaint();
++    }
++
+     void choose(int row, bool fromKeyboard)
+     {
+         if (m_menu->m_items[m_rows[size_t(row)].index].submenu)
+@@ -407,6 +481,8 @@ private:
+             text = probe.sizeHint().width;
+         }
+         double width = labelPadding() + glyphPadding(row) + text;
++        if (!item.swatches.empty())
++            width += double(item.swatches.size()) * (kSwatchSize + kSwatchSpacing) - kSwatchSpacing;
+         if (row.shortcut)
+             width += row.shortcut->sizeHint().width + kShortcutSpacing;
+         if (row.arrow)
+@@ -669,6 +745,8 @@ private:
+     std::vector<Row> m_rows;
+     bool m_checkColumn = false;
+     int m_current = -1;
++    int m_swatchRow = -1;
++    int m_swatch = -1;
+     // The highlight follows the keyboard until the pointer moves over a row.
+     bool m_keyboard = false;
+     bool m_pointerInside = false;
+@@ -858,6 +936,16 @@ size_t Menu::addItem(std::string text, std::function<void()> action, std::string
+     return m_items.size() - 1;
+ }
+ 
++size_t Menu::addSwatches(std::vector<MenuSwatch> swatches)
++{
++    Item item;
++    item.swatches = std::move(swatches);
++    item.enabled = false;
++    m_items.push_back(std::move(item));
++    changed();
++    return m_items.size() - 1;
++}
++
+ void Menu::addSeparator()
+ {
+     Item item;
+@@ -1217,7 +1305,10 @@ std::string Menu::itemsSignature() const
+         signature += item.text + '\x1f' + item.shortcut + '\x1f' + item.icon + '\x1f' + item.glyph + '\x1f'
+                 + item.fontFamily + '\x1f' + std::to_string(reinterpret_cast<uintptr_t>(item.submenu.get())) + '\x1f'
+                 + std::to_string(item.maximumWidth) + char('0' + item.separator) + char('0' + item.enabled)
+-                + char('0' + item.visible) + char('0' + item.checked) + '\x1e';
++                + char('0' + item.visible) + char('0' + item.checked);
++        for (const MenuSwatch& swatch : item.swatches)
++            signature += swatch.hint + char('0' + swatch.checked);
++        signature += '\x1e';
+     }
+     return signature;
+ }
+diff --git a/src/ui/menu.h b/src/ui/menu.h
+index 3fa047b..3be8db7 100644
+--- a/src/ui/menu.h
++++ b/src/ui/menu.h
+@@ -12,6 +12,7 @@
+ 
+ #include "ui/bubble_shape.h"
+ #include "ui/geometry.h"
++#include "ui/geometry.h"
+ 
+ namespace cutefish::ui {
+ 
+@@ -43,6 +44,16 @@ enum class MenuItemState
+     Mixed,
+ };
+ 
++// One of a row of colours to choose from in a menu.
++struct MenuSwatch
++{
++    Color color;
++    bool checked = false;
++    // Shown in place of the next row's text while the pointer is on it.
++    std::string hint;
++    std::function<void()> action;
++};
++
+ // A desktop menu, or a combo box's drop-down: a popup of rows
+ // over the compositor's blur, driven by the pointer or the keyboard.
+ // Choosing a row, Escape or a press elsewhere closes it. Submenus open in
+@@ -64,6 +75,9 @@ public:
+     // Returns the row's index. The shortcut is only shown, to the right.
+     size_t addItem(std::string text, std::function<void()> action, std::string shortcut = {});
+     void addSeparator();
++    // A row of coloured dots, for the pointer: the keys pass over it, and a
++    // menu shown elsewhere, as the main menu is, has to leave it out.
++    size_t addSwatches(std::vector<MenuSwatch> swatches);
+     // A row opening a menu of its own beside it, on hover, Right, Return or a
+     // click. The submenu belongs to this menu; fill it here or from its
+     // onAboutToShow. Returns it.
+@@ -172,6 +186,7 @@ private:
+         std::string fontFamily;
+         std::function<void()> action;
+         std::unique_ptr<Menu> submenu;
++        std::vector<MenuSwatch> swatches;
+         double maximumWidth = 0;
+         bool separator = false;
+         bool enabled = true;

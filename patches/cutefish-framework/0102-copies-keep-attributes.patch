@@ -1,0 +1,73 @@
+Copies keep the user's attributes
+
+Extended attributes in user.*, a file's tags among them.
+
+diff --git a/files/local_file_system.cpp b/files/local_file_system.cpp
+index 0e55d85..a6b6362 100644
+--- a/files/local_file_system.cpp
++++ b/files/local_file_system.cpp
+@@ -4,6 +4,7 @@
+ #include "cutefish/files/local_file_system.h"
+ 
+ #include <algorithm>
++#include <cstring>
+ #include <deque>
+ #include <fstream>
+ #include <linux/fs.h>
+@@ -13,6 +14,7 @@
+ #include <sys/ioctl.h>
+ #include <sys/stat.h>
+ #include <sys/syscall.h>
++#include <sys/xattr.h>
+ 
+ #include "applications_folder_p.h"
+ #include "base/application_bundle.h"
+@@ -142,6 +144,32 @@ private:
+ 
+ } // namespace
+ 
++// The attributes users and programs give a file, such as its tags. A target
++// that cannot hold them is no failure, as with its owner.
++static void copyAttributes(int input, int output)
++{
++    const ssize_t size = ::flistxattr(input, nullptr, 0);
++    if (size <= 0)
++        return;
++    std::string names(size_t(size), '\0');
++    const ssize_t listed = ::flistxattr(input, names.data(), names.size());
++    if (listed <= 0)
++        return;
++    std::string value;
++    for (size_t at = 0; at < size_t(listed); at += std::strlen(names.data() + at) + 1) {
++        const char* name = names.data() + at;
++        if (std::strncmp(name, "user.", 5) != 0)
++            continue;
++        const ssize_t length = ::fgetxattr(input, name, nullptr, 0);
++        if (length < 0)
++            continue;
++        value.resize(size_t(length));
++        const ssize_t read = ::fgetxattr(input, name, value.data(), value.size());
++        if (read >= 0 && ::fsetxattr(output, name, value.data(), size_t(read), 0) != 0 && errno == ENOTSUP)
++            return;
++    }
++}
++
+ static void copyAt(int sourceParent, const std::string& source, int targetParent, const std::string& target,
+                    const std::string& path, OperationContext& ctx, Writeback& writeback, bool* created = nullptr)
+ {
+@@ -181,6 +209,7 @@ static void copyAt(int sourceParent, const std::string& source, int targetParent
+             copyAt(input.value, child, output.value, child, childPath, ctx, writeback);
+         });
+ 
++        copyAttributes(input.value, output.value);
+         check(::fchmod(output.value, st.st_mode & 0777), path);
+         const timespec times[] = {st.st_atim, st.st_mtim};
+         check(::futimens(output.value, times), path);
+@@ -313,6 +342,7 @@ static void copyAt(int sourceParent, const std::string& source, int targetParent
+             writeback.push(output.value, flushed, position - flushed, unflushed);
+ 
+         check(::ftruncate(output.value, opened.st_size), path);
++        copyAttributes(input.value, output.value);
+         check(::fchmod(output.value, st.st_mode & 0777), path);
+         const timespec times[] = {st.st_atim, st.st_mtim};
+         check(::futimens(output.value, times), path);

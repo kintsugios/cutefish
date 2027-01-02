@@ -276,6 +276,26 @@ function keys. The pages are only there on a computer with a Touch Bar and its p
 `org.cutefish.Desks1`), for Notification Center (`toggleNotificationCenter` of `org.cutefish.MenuBar`) and for
 **View > Customize Touch Bar…** (`SetExtraEntry` and `ExtraEntryActivated` of `org.kintsugios.ActiveMenu1`).
 
+## Several names, tags and the gallery
+
+As in the Finder, and our own patches, as Cutefish has neither yet
+(`filemanager/0119`, `0120`):
+
+- **Rename…** with several files selected opens a dialog: replace text, add text, or
+  a format with a number or the date. It is one step for undo
+  (`cutefish-framework/0101` undoes the moves last first).
+- **Tags** are kept in the file itself, in the extended attribute `user.xdg.tags`
+  that other file managers use as well. The seven colours are stored by their
+  English names and shown in the session's language. Copies keep them
+  (`cutefish-framework/0102`), a filesystem without such attributes drops them, and
+  files on a server are not asked for theirs. A tag in the sidebar walks the home
+  folder for its files, without hidden folders; there is no index.
+  The row of dots in the context menu is `cutefish-toolkit/0103`.
+- **as Gallery** (Command or Control and 4) shows the selected file large over a strip of
+  the others. The picture comes from the thumbnail cache, at most 1024 pixels wide.
+- `filemanager/0121` is a fix of Cutefish's own: Undo stayed grey after the first operation
+  since the login, if it was a quick one.
+
 ## The network in the file manager
 
 `patches/filemanager/0112` shows the computers of the network like the Finder: "Network"

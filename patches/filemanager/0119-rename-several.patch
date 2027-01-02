@@ -1,0 +1,1461 @@
+File manager: several files renamed at once
+
+Rename… for more than one file, as in the Finder: replace text, add text, or a
+format with a number or the date, with an example. One task and one step for
+undo; names handed from one file to the next never meet.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 72223a5..58075ae 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -109,6 +109,7 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.cutefish.FileOperations.service
+ add_library(fm-core STATIC
+     src/core/config.cpp
+     src/core/dates.cpp
++    src/core/batchrename.cpp
+     src/core/dsstore.cpp
+     src/core/fileitem.cpp
+     src/core/launcher.cpp
+@@ -162,6 +163,7 @@ add_library(fm-ui STATIC
+     src/dialogs/archivepasswordprompt.cpp
+     src/dialogs/framelessdialog.cpp
+     src/dialogs/iotaskdialog.cpp
++    src/dialogs/batchrenamedialog.cpp
+     src/dialogs/openwithdialog.cpp
+     src/dialogs/placesdialogs.cpp
+     src/dialogs/progressrow.cpp
+diff --git a/daemon/fileoperationsservice.cpp b/daemon/fileoperationsservice.cpp
+index d228e9b..a5ff5e2 100644
+--- a/daemon/fileoperationsservice.cpp
++++ b/daemon/fileoperationsservice.cpp
+@@ -40,6 +40,8 @@ FileOperationsService::FileOperationsService(base::dbus::Connection *bus)
+ 
+     m_object.addMethod("Submit", "iassi", "o", [this](base::dbus::MethodCall &call) { submit(call); },
+                        {{"operation", "sources", "destination", "conflictPolicy"}, {"task"}});
++    m_object.addMethod("SubmitMoves", "asas", "o", [this](base::dbus::MethodCall &call) { submitMoves(call); },
++                       {{"sources", "targets"}, {"task"}});
+     m_object.addMethod("SubmitArchive", "iass", "o", [this](base::dbus::MethodCall &call) { submitArchive(call); },
+                        {{"operation", "sources", "outputPath"}, {"task"}});
+     m_object.addMethod("Undo", "", "o", [this](base::dbus::MethodCall &call) { history(call, true); },
+@@ -97,6 +99,33 @@ void FileOperationsService::submit(base::dbus::MethodCall &call)
+     call.reply(ObjectPath {path});
+ }
+ 
++// Each source to a name of its own, as one task and one step for undo.
++void FileOperationsService::submitMoves(base::dbus::MethodCall &call)
++{
++    std::vector<std::string> sources;
++    std::vector<std::string> targets;
++    if (!call.read(sources, targets) || sources.empty() || sources.size() != targets.size()) {
++        call.replyError("org.freedesktop.DBus.Error.InvalidArgs", "Unexpected arguments");
++        return;
++    }
++
++    files::TaskRequest request;
++    request.operation = files::Operation::Move;
++    for (const std::string &source : sources)
++        request.sources.push_back(files::Url(source));
++    for (const std::string &target : targets)
++        request.targets.push_back(files::Url(target));
++    request.conflict = files::ConflictPolicy::Fail;
++
++    const std::string path = nextPath();
++    auto task = std::make_unique<DaemonTask>(m_bus, path, files::TaskController::instance()->submit(request));
++    if (!announce(std::move(task), call.message().sender())) {
++        call.replyError("org.freedesktop.DBus.Error.Failed", tr("The task could not be published"));
++        return;
++    }
++    call.reply(ObjectPath {path});
++}
++
+ void FileOperationsService::submitArchive(base::dbus::MethodCall &call)
+ {
+     int32_t operation = 0;
+diff --git a/daemon/fileoperationsservice.h b/daemon/fileoperationsservice.h
+index 89fe11c..7effed9 100644
+--- a/daemon/fileoperationsservice.h
++++ b/daemon/fileoperationsservice.h
+@@ -32,6 +32,7 @@ public:
+ private:
+     void submit(cutefish::base::dbus::MethodCall &call);
+     void submitArchive(cutefish::base::dbus::MethodCall &call);
++    void submitMoves(cutefish::base::dbus::MethodCall &call);
+     void history(cutefish::base::dbus::MethodCall &call, bool undo);
+     std::string nextPath();
+     // Registers the task and announces it; false when it could not go on the bus.
+diff --git a/po/de.po b/po/de.po
+index 99c45be..332823e 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1572,3 +1572,91 @@ msgstr "Die Backups sind nicht erreichbar. Es werden nur die Schnappschüsse auf
+ #: src/views/timetravelwindow.cpp
+ msgid "There are no earlier versions yet."
+ msgstr "Es gibt noch keine älteren Versionen."
++
++#: src/model/foldermodel.cpp
++msgid "Rename…"
++msgstr "Umbenennen …"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "Rename {count} Items:"
++msgstr "{count} Objekte umbenennen:"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "Replace Text"
++msgstr "Text ersetzen"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "Add Text"
++msgstr "Text hinzufügen"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "Format"
++msgstr "Format"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "after name"
++msgstr "nach dem Namen"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "before name"
++msgstr "vor dem Namen"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "Find:"
++msgstr "Suchen:"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "Replace with:"
++msgstr "Ersetzen durch:"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "Text:"
++msgstr "Text:"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "Name Format:"
++msgstr "Namensformat:"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "Name and Index"
++msgstr "Name und Index"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "Name and Counter"
++msgstr "Name und Zähler"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "Name and Date"
++msgstr "Name und Datum"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "Where:"
++msgstr "Ort:"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "Custom Format:"
++msgstr "Eigenes Format:"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "Start numbers at:"
++msgstr "Beginnen mit:"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "Example: {name}"
++msgstr "Beispiel: {name}"
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "Nothing would be left of “{name}”."
++msgstr "Von „{name}“ bliebe nichts übrig."
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "“{name}” is not a possible name."
++msgstr "„{name}“ ist kein möglicher Name."
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "The names would be too long."
++msgstr "Die Namen wären zu lang."
++
++#: src/dialogs/batchrenamedialog.cpp
++msgid "The name “{name}” is already taken."
++msgstr "Der Name „{name}“ ist bereits vergeben."
+diff --git a/src/app/application.cpp b/src/app/application.cpp
+index f49de3c..791692a 100644
+--- a/src/app/application.cpp
++++ b/src/app/application.cpp
+@@ -407,6 +407,11 @@ void Application::showProperties(const FileItemList& items, ui::Window* parent)
+     m_dialogs->properties(items, parent);
+ }
+ 
++void Application::showBatchRename(const FileItemList& items, RenameAll rename, ui::Window* parent)
++{
++    m_dialogs->batchRename(items, std::move(rename), parent);
++}
++
+ void Application::showOpenWith(const std::string& url, ui::Window* parent)
+ {
+     m_dialogs->openWith(url, parent);
+diff --git a/src/app/application.h b/src/app/application.h
+index a9cf950..f14a18b 100644
+--- a/src/app/application.h
++++ b/src/app/application.h
+@@ -64,6 +64,7 @@ public:
+     FolderWindow* openFolderWindow(const FolderPage::Start& start, ui::Window* from) override;
+     void openFolders(const std::vector<std::string>& paths) override;
+     void showProperties(const FileItemList& items, ui::Window* parent) override;
++    void showBatchRename(const FileItemList& items, RenameAll rename, ui::Window* parent) override;
+     void showOpenWith(const std::string& url, ui::Window* parent) override;
+     void confirmDelete(const std::vector<std::string>& urls, ui::Window* parent) override;
+     void confirmEmptyTrash(ui::Window* parent) override;
+diff --git a/src/app/dialogs.cpp b/src/app/dialogs.cpp
+index a69cc6a..b9ab601 100644
+--- a/src/app/dialogs.cpp
++++ b/src/app/dialogs.cpp
+@@ -4,6 +4,7 @@
+ #include "app/dialogs.h"
+ #include "core/launcher.h"
+ #include "core/standardfolders.h"
++#include "dialogs/batchrenamedialog.h"
+ #include "dialogs/iotaskdialog.h"
+ #include "dialogs/openwithdialog.h"
+ #include "dialogs/propertiesdialog.h"
+@@ -115,6 +116,19 @@ void Dialogs::properties(const FileItemList& items, ui::Window* parent)
+     raw->show();
+ }
+ 
++void Dialogs::batchRename(const FileItemList& items, RenameAll rename, ui::Window* parent)
++{
++    if (items.empty())
++        return;
++    auto dialog = std::make_unique<BatchRenameDialog>(items);
++    BatchRenameDialog* raw = dialog.get();
++    raw->onRename = std::move(rename);
++    raw->onDone = [this, raw] { remove(raw); };
++    raw->setParentWindow(parent, true);
++    add(std::move(dialog), parent);
++    raw->show();
++}
++
+ void Dialogs::openWith(const std::string& url, ui::Window* parent)
+ {
+     if (url.empty())
+diff --git a/src/app/dialogs.h b/src/app/dialogs.h
+index 016ef83..c55655b 100644
+--- a/src/app/dialogs.h
++++ b/src/app/dialogs.h
+@@ -3,6 +3,7 @@
+ 
+ #pragma once
+ 
++#include "core/batchrename.h"
+ #include "core/fileitem.h"
+ #include "ops/operations.h"
+ 
+@@ -36,6 +37,7 @@ public:
+     void confirmEmptyTrash(ui::Window* parent);
+     void confirmLaunch(const std::string& path, ui::Window* parent);
+     void properties(const FileItemList& items, ui::Window* parent);
++    void batchRename(const FileItemList& items, RenameAll rename, ui::Window* parent);
+     void openWith(const std::string& url, ui::Window* parent);
+ 
+     // The window goes: its dialogs go with it.
+diff --git a/src/core/batchrename.cpp b/src/core/batchrename.cpp
+new file mode 100644
+index 0000000..1e9f07c
+--- /dev/null
++++ b/src/core/batchrename.cpp
+@@ -0,0 +1,176 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "core/batchrename.h"
++
++#include "base/i18n.h"
++
++#include <cstdio>
++#include <map>
++#include <set>
++
++using cutefish::i18n::format;
++using cutefish::i18n::tr;
++
++namespace fm {
++
++static constexpr size_t kMaxName = 255;
++
++// Where the extension starts, with its dot; the end when there is none.
++static size_t extensionStart(const BatchRename::Item& item)
++{
++    const size_t dot = item.name.rfind('.');
++    if (item.isDir || dot == std::string::npos || dot == 0 || dot + 1 == item.name.size()
++        || item.name.find(' ', dot) != std::string::npos)
++        return item.name.size();
++    // archive.tar.gz keeps both
++    const size_t before = item.name.rfind('.', dot - 1);
++    if (before != std::string::npos && before > 0 && item.name.compare(before, dot - before, ".tar") == 0)
++        return before;
++    return dot;
++}
++
++static std::string replaced(const std::string& name, const std::string& find, const std::string& replacement)
++{
++    std::string result;
++    size_t from = 0;
++    for (size_t at; (at = name.find(find, from)) != std::string::npos; from = at + find.size())
++        result.append(name, from, at - from).append(replacement);
++    return result.append(name, from);
++}
++
++static std::string dateText(std::time_t now)
++{
++    std::tm local {};
++    localtime_r(&now, &local);
++    char date[32];
++    char time[32];
++    std::strftime(date, sizeof date, "%Y-%m-%d", &local);
++    std::strftime(time, sizeof time, "%H.%M.%S", &local);
++    // TRANSLATORS: in the name of a file, e.g. "2027-01-31 at 14.05.09".
++    return format(tr("{date} at {time}"), {{"date", date}, {"time", time}});
++}
++
++std::vector<std::string> BatchRename::names(const std::vector<Item>& items, std::time_t now) const
++{
++    std::vector<std::string> result;
++    result.reserve(items.size());
++    // With a date every name would be the same: the second one gets a number.
++    std::map<std::string, int> sameDate;
++    int number = start;
++    for (const Item& item : items) {
++        const size_t split = extensionStart(item);
++        const std::string stem = item.name.substr(0, split);
++        const std::string extension = item.name.substr(split);
++        switch (mode) {
++        case Mode::ReplaceText:
++            result.push_back(find.empty() ? item.name : replaced(item.name, find, replacement));
++            break;
++        case Mode::AddText:
++            result.push_back(addedBefore ? added + item.name : stem + added + extension);
++            break;
++        case Mode::Format: {
++            std::string text;
++            if (format == Format::Date) {
++                text = dateText(now);
++            } else {
++                char digits[32];
++                std::snprintf(digits, sizeof digits, format == Format::Counter ? "%05d" : "%d", number++);
++                text = digits;
++            }
++            std::string name = numberBefore ? text + custom : custom + text;
++            if (format == Format::Date) {
++                if (const int count = ++sameDate[item.folder + '/' + extension]; count > 1)
++                    name += ' ' + std::to_string(count);
++            }
++            result.push_back(name + extension);
++            break;
++        }
++        }
++    }
++    return result;
++}
++
++static std::string joined(const std::string& folder, const std::string& name)
++{
++    return folder == "/" ? folder + name : folder + '/' + name;
++}
++
++std::pair<RenameProblem, std::string> checkNames(const std::vector<BatchRename::Item>& items,
++                                                 const std::vector<std::string>& names,
++                                                 const std::function<bool(const std::string& path)>& exists)
++{
++    std::set<std::string> sources;
++    for (const BatchRename::Item& item : items)
++        sources.insert(joined(item.folder, item.name));
++    std::set<std::string> targets;
++    bool changes = false;
++    for (size_t i = 0; i < items.size(); ++i) {
++        const std::string& name = names[i];
++        if (name.empty())
++            return {RenameProblem::Empty, items[i].name};
++        if (name == "." || name == "..")
++            return {RenameProblem::Dots, name};
++        if (name.find('/') != std::string::npos || name.find('\0') != std::string::npos)
++            return {RenameProblem::Slash, name};
++        if (name.size() > kMaxName)
++            return {RenameProblem::TooLong, name};
++        const std::string path = joined(items[i].folder, name);
++        if (!targets.insert(path).second || (!sources.contains(path) && exists(path)))
++            return {RenameProblem::Taken, name};
++        changes |= name != items[i].name;
++    }
++    return {changes ? RenameProblem::None : RenameProblem::Nothing, {}};
++}
++
++std::vector<std::pair<std::string, std::string>> renameSteps(const std::vector<BatchRename::Item>& items,
++                                                             const std::vector<std::string>& names)
++{
++    // What is still to be moved, in order, and who still has a name.
++    std::vector<std::pair<std::string, std::string>> open;
++    std::set<std::string> held;
++    for (size_t i = 0; i < items.size(); ++i) {
++        if (names[i] == items[i].name)
++            continue;
++        open.emplace_back(joined(items[i].folder, items[i].name), joined(items[i].folder, names[i]));
++        held.insert(open.back().first);
++    }
++    std::vector<std::string> sources;
++    std::map<std::string, size_t> byTarget;
++    for (size_t i = 0; i < open.size(); ++i) {
++        sources.push_back(open[i].first);
++        byTarget[open[i].second] = i;
++    }
++
++    std::vector<std::pair<std::string, std::string>> steps;
++    std::vector<bool> done(open.size());
++    // Moves one whose new name is free, then the one that waited for its old name.
++    const auto follow = [&](size_t i) {
++        while (!done[i] && !held.contains(open[i].second)) {
++            steps.push_back(open[i]);
++            done[i] = true;
++            held.erase(sources[i]);
++            const auto next = byTarget.find(sources[i]);
++            if (next == byTarget.end())
++                return;
++            i = next->second;
++        }
++    };
++    for (size_t i = 0; i < open.size(); ++i)
++        follow(i);
++    for (size_t i = 0; i < open.size(); ++i) {
++        if (done[i])
++            continue;
++        // A circle: this one steps aside, which frees its name for the others.
++        const std::string source = open[i].first;
++        const size_t slash = source.rfind('/');
++        const std::string aside = source.substr(0, slash + 1) + ".cutefish-rename-" + std::to_string(i);
++        steps.emplace_back(source, aside);
++        held.erase(source);
++        open[i].first = aside;
++        follow(byTarget.at(source));
++        follow(i);
++    }
++    return steps;
++}
++
++} // namespace fm
+diff --git a/src/core/batchrename.h b/src/core/batchrename.h
+new file mode 100644
+index 0000000..8418534
+--- /dev/null
++++ b/src/core/batchrename.h
+@@ -0,0 +1,57 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include <ctime>
++#include <functional>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace fm {
++
++// How several items get new names at once, as the Finder does it.
++struct BatchRename
++{
++    enum class Mode { ReplaceText, AddText, Format };
++    enum class Format { Index, Counter, Date };
++    struct Item
++    {
++        std::string folder;
++        std::string name;
++        // A folder's name has no extension that is kept.
++        bool isDir = false;
++    };
++
++    Mode mode = Mode::ReplaceText;
++    std::string find;
++    std::string replacement;
++    std::string added;
++    bool addedBefore = false;
++    Format format = Format::Index;
++    std::string custom;
++    int start = 1;
++    // The number or date comes before the custom text.
++    bool numberBefore = false;
++
++    // The new names, in the items' order; `now` is the date of Format::Date.
++    std::vector<std::string> names(const std::vector<Item>& items, std::time_t now) const;
++};
++
++// What to do with the items' URLs and their new names, in the same order.
++using RenameAll = std::function<void(const std::vector<std::string>& urls, const std::vector<std::string>& names)>;
++
++enum class RenameProblem { None, Nothing, Empty, Slash, TooLong, Dots, Taken };
++
++// Whether the names can be given, and the one that cannot. `exists` tells
++// whether a path is there; an item that is renamed itself leaves its name.
++std::pair<RenameProblem, std::string> checkNames(const std::vector<BatchRename::Item>& items,
++                                                 const std::vector<std::string>& names,
++                                                 const std::function<bool(const std::string& path)>& exists);
++
++// The moves, one after the other, that never meet a name still in use. Names
++// handed round in a circle take a detour over a hidden one.
++std::vector<std::pair<std::string, std::string>> renameSteps(const std::vector<BatchRename::Item>& items,
++                                                             const std::vector<std::string>& names);
++
++} // namespace fm
+diff --git a/src/desktop/desktopwindow.cpp b/src/desktop/desktopwindow.cpp
+index 406361c..70277b2 100644
+--- a/src/desktop/desktopwindow.cpp
++++ b/src/desktop/desktopwindow.cpp
+@@ -577,6 +577,11 @@ void DesktopWindow::showItem(const std::string& url)
+     m_host.openFolderWindow(FolderPage::Start::showing(url), nullptr);
+ }
+ 
++void DesktopWindow::showBatchRename(const FileItemList& items, RenameAll rename)
++{
++    m_host.showBatchRename(items, std::move(rename), nullptr);
++}
++
+ void DesktopWindow::showProperties(const FileItemList& items)
+ {
+     m_host.showProperties(items, nullptr);
+diff --git a/src/desktop/desktopwindow.h b/src/desktop/desktopwindow.h
+index 7fb3082..62a1dea 100644
+--- a/src/desktop/desktopwindow.h
++++ b/src/desktop/desktopwindow.h
+@@ -49,6 +49,7 @@ public:
+     // FolderModelHost.
+     void openFolders(const std::vector<std::string>& paths) override;
+     void showProperties(const FileItemList& items) override;
++    void showBatchRename(const FileItemList& items, RenameAll rename) override;
+     void showOpenWith(const std::string& url) override;
+     void confirmDelete(const std::vector<std::string>& urls) override;
+     void confirmEmptyTrash() override;
+diff --git a/src/dialogs/batchrenamedialog.cpp b/src/dialogs/batchrenamedialog.cpp
+new file mode 100644
+index 0000000..bd05107
+--- /dev/null
++++ b/src/dialogs/batchrenamedialog.cpp
+@@ -0,0 +1,238 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "dialogs/batchrenamedialog.h"
++
++#include "core/standardfolders.h"
++
++#include "base/event_loop.h"
++#include "base/i18n.h"
++#include "ui/cell_layout.h"
++#include "ui/color_provider.h"
++#include "ui/combo_box.h"
++#include "ui/dialog_window.h"
++#include "ui/label.h"
++#include "ui/layout.h"
++#include "ui/text_field.h"
++
++#include <cerrno>
++#include <cstdlib>
++#include <sys/stat.h>
++
++using cutefish::i18n::format;
++using cutefish::i18n::tr;
++
++namespace fm {
++
++static constexpr double kWidth = 520;
++static constexpr double kPadding = 20;
++
++BatchRenameDialog::BatchRenameDialog(const FileItemList& items)
++    : FramelessDialog(tr("Rename"), false)
++    , m_now(std::time(nullptr))
++{
++    for (const FileItemPtr& item : items) {
++        m_urls.push_back(item->url);
++        m_items.push_back({parentPath(item->path), item->name, item->isDir});
++    }
++    m_rename.custom = tr("File");
++    setContentFactory([this] { return createContent(); }, kWidth, kPadding);
++    onCloseRequested = [this] { done(); };
++}
++
++void BatchRenameDialog::retranslate()
++{
++    setTitle(tr("Rename"));
++    if (isShown())
++        rebuildContent();
++}
++
++std::unique_ptr<ui::View> BatchRenameDialog::createContent()
++{
++    auto layout = std::make_unique<ui::ColumnLayout>();
++    layout->setSpacing(12);
++
++    auto* title = layout->addChild<ui::Label>(format(tr("Rename {count} Items:"), {{"count", std::to_string(m_items.size())}}));
++    title->setWeight(600);
++    title->setLayoutHints({.fillWidth = true});
++
++    auto* mode = layout->addChild<ui::ComboBox>(
++            std::vector<std::string> {tr("Replace Text"), tr("Add Text"), tr("Format")});
++    mode->setName("batchrename:mode");
++    mode->setCurrentIndex(int(m_rename.mode));
++    mode->setLayoutHints({.preferredWidth = 200});
++    mode->onActivated = [this](int index) {
++        m_rename.mode = BatchRename::Mode(index);
++        // Not from inside the box's own handling.
++        base::EventLoop::current()->post([this, alive = std::weak_ptr(m_alive)] {
++            if (!alive.expired() && isShown())
++                rebuildContent();
++        });
++    };
++
++    const auto addRow = [&] {
++        auto* row = layout->addChild<ui::RowLayout>();
++        row->setSpacing(8);
++        row->setLayoutHints({.fillWidth = true});
++        return row;
++    };
++    const auto addField = [this](ui::RowLayout* row, const char* label, const char* name, std::string& text) {
++        row->addChild<ui::Label>(label);
++        auto* field = row->addChild<ui::TextField>();
++        field->setName(name);
++        field->setText(text);
++        field->setLayoutHints({.fillWidth = true});
++        field->onTextChanged = [this, field, &text] {
++            text = field->text();
++            update();
++        };
++        field->onAccepted = [this] { accept(); };
++        return field;
++    };
++    const auto addPlace = [this](ui::RowLayout* row, bool& before, const char* name) {
++        auto* place = row->addChild<ui::ComboBox>(std::vector<std::string> {tr("after name"), tr("before name")});
++        place->setName(name);
++        place->setCurrentIndex(before ? 1 : 0);
++        place->setLayoutHints({.preferredWidth = 150});
++        place->onActivated = [this, &before](int index) {
++            before = index == 1;
++            update();
++        };
++    };
++
++    ui::TextField* first = nullptr;
++    switch (m_rename.mode) {
++    case BatchRename::Mode::ReplaceText: {
++        ui::RowLayout* row = addRow();
++        first = addField(row, tr("Find:"), "batchrename:find", m_rename.find);
++        addField(row, tr("Replace with:"), "batchrename:replacement", m_rename.replacement);
++        break;
++    }
++    case BatchRename::Mode::AddText: {
++        ui::RowLayout* row = addRow();
++        first = addField(row, tr("Text:"), "batchrename:added", m_rename.added);
++        addPlace(row, m_rename.addedBefore, "batchrename:addedPlace");
++        break;
++    }
++    case BatchRename::Mode::Format: {
++        ui::RowLayout* kind = addRow();
++        kind->addChild<ui::Label>(tr("Name Format:"));
++        auto* box = kind->addChild<ui::ComboBox>(
++                std::vector<std::string> {tr("Name and Index"), tr("Name and Counter"), tr("Name and Date")});
++        box->setName("batchrename:format");
++        box->setCurrentIndex(int(m_rename.format));
++        box->setLayoutHints({.fillWidth = true});
++        kind->addChild<ui::Label>(tr("Where:"));
++        addPlace(kind, m_rename.numberBefore, "batchrename:numberPlace");
++        ui::RowLayout* text = addRow();
++        first = addField(text, tr("Custom Format:"), "batchrename:custom", m_rename.custom);
++        auto* startLabel = text->addChild<ui::Label>(tr("Start numbers at:"));
++        auto* start = text->addChild<ui::TextField>();
++        start->setName("batchrename:start");
++        start->setText(m_startText);
++        start->setValidator([](const std::string& typed) {
++            return typed.size() <= 6 && typed.find_first_not_of("0123456789") == std::string::npos;
++        });
++        start->setLayoutHints({.preferredWidth = 72});
++        start->onTextChanged = [this, start] {
++            m_startText = start->text();
++            update();
++        };
++        start->onAccepted = [this] { accept(); };
++        // A date is not counted.
++        const auto enable = [this, startLabel, start] {
++            const bool counted = m_rename.format != BatchRename::Format::Date;
++            startLabel->setEnabled(counted);
++            start->setEnabled(counted);
++        };
++        enable();
++        box->onActivated = [this, enable](int index) {
++            m_rename.format = BatchRename::Format(index);
++            enable();
++            update();
++        };
++        break;
++    }
++    }
++
++    auto* end = addRow();
++    m_example = end->addChild<ui::Label>();
++    m_example->setName("batchrename:example");
++    m_example->setColor(ui::ColorId::DisabledText);
++    m_example->setElide(ui::Label::Elide::Right);
++    m_example->setLayoutHints({.fillWidth = true});
++    auto* cancel = end->addChild<ui::DialogButton>(tr("Cancel"));
++    cancel->onClicked = [this] { done(); };
++    m_accept = end->addChild<ui::DialogButton>(tr("Rename"), true);
++    m_accept->setName("batchrename:accept");
++    m_accept->onClicked = [this] { accept(); };
++    update();
++    base::EventLoop::current()->post([this, first, alive = std::weak_ptr(m_alive), made = ++m_contents] {
++        if (!alive.expired() && isShown() && made == m_contents) {
++            first->setFocus();
++            first->selectAll();
++        }
++    });
++    return layout;
++}
++
++static bool existsAt(const std::string& path)
++{
++    struct stat info;
++    return ::lstat(path.c_str(), &info) == 0;
++}
++
++void BatchRenameDialog::update()
++{
++    if (!m_example || !m_accept)
++        return;
++    m_rename.start = m_startText.empty() ? 0 : std::atoi(m_startText.c_str());
++    const std::vector<std::string> names = m_rename.names(m_items, m_now);
++    const auto [problem, name] = checkNames(m_items, names, existsAt);
++    const bool wrong = problem != RenameProblem::None && problem != RenameProblem::Nothing;
++    std::string text;
++    switch (problem) {
++    case RenameProblem::None:
++    case RenameProblem::Nothing:
++        text = format(tr("Example: {name}"), {{"name", names.front()}});
++        break;
++    case RenameProblem::Empty:
++        text = format(tr("Nothing would be left of “{name}”."), {{"name", name}});
++        break;
++    case RenameProblem::Dots:
++    case RenameProblem::Slash:
++        text = format(tr("“{name}” is not a possible name."), {{"name", name}});
++        break;
++    case RenameProblem::TooLong:
++        text = tr("The names would be too long.");
++        break;
++    case RenameProblem::Taken:
++        text = format(tr("The name “{name}” is already taken."), {{"name", name}});
++        break;
++    }
++    m_example->setText(text);
++    m_example->setColor(wrong ? ui::ColorRecipe(ui::accent::red) : ui::ColorRecipe(ui::ColorId::DisabledText));
++    m_accept->setEnabled(problem == RenameProblem::None);
++}
++
++void BatchRenameDialog::accept()
++{
++    // Files may have come since the last key.
++    update();
++    if (!m_accept->isEnabled())
++        return;
++    const std::vector<std::string> names = m_rename.names(m_items, m_now);
++    if (onRename)
++        onRename(m_urls, names);
++    done();
++}
++
++void BatchRenameDialog::done()
++{
++    hide();
++    m_example = nullptr;
++    m_accept = nullptr;
++    if (onDone)
++        onDone();
++}
++
++} // namespace fm
+diff --git a/src/dialogs/batchrenamedialog.h b/src/dialogs/batchrenamedialog.h
+new file mode 100644
+index 0000000..1a9ef90
+--- /dev/null
++++ b/src/dialogs/batchrenamedialog.h
+@@ -0,0 +1,51 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "core/batchrename.h"
++#include "core/fileitem.h"
++#include "dialogs/framelessdialog.h"
++
++#include <ctime>
++#include <functional>
++#include <memory>
++#include <string>
++#include <vector>
++
++namespace cutefish::ui {
++class DialogButton;
++class Label;
++}
++
++namespace fm {
++
++// New names for several items at once: text replaced, text added, or a format
++// with a number or the date, with an example of what comes out.
++class BatchRenameDialog : public FramelessDialog
++{
++public:
++    explicit BatchRenameDialog(const FileItemList& items);
++
++    void retranslate() override;
++
++    RenameAll onRename;
++    std::function<void()> onDone;
++
++private:
++    std::unique_ptr<ui::View> createContent();
++    void update();
++    void accept();
++    void done();
++
++    std::vector<std::string> m_urls;
++    std::vector<BatchRename::Item> m_items;
++    BatchRename m_rename;
++    std::string m_startText = "1";
++    std::time_t m_now;
++    ui::Label* m_example = nullptr;
++    ui::DialogButton* m_accept = nullptr;
++    int m_contents = 0;
++    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
++};
++
++} // namespace fm
+diff --git a/src/model/foldermodel.cpp b/src/model/foldermodel.cpp
+index 4542847..62dc247 100644
+--- a/src/model/foldermodel.cpp
++++ b/src/model/foldermodel.cpp
+@@ -34,6 +34,7 @@
+ #include <filesystem>
+ #include <functional>
+ #include <regex>
++#include <set>
+ #include <sys/stat.h>
+ #include <system_error>
+ #include <thread>
+@@ -1283,6 +1284,69 @@ void FolderModel::rename(int row, const std::string& name)
+     });
+ }
+ 
++void FolderModel::renameAll(const std::vector<std::string>& urls, const std::vector<std::string>& names)
++{
++    std::vector<BatchRename::Item> items;
++    std::vector<std::pair<std::string, std::string>> changes;
++    for (size_t i = 0; i < urls.size() && i < names.size(); ++i) {
++        const auto path = base::url::toLocalFile(urls[i]);
++        if (!path)
++            return;
++        const std::string folder = parentPath(*path);
++        items.push_back({folder, path->substr(path->rfind('/') + 1), false});
++        if (names[i] != items.back().name)
++            changes.emplace_back(urls[i], base::url::fromLocalFile(folder + '/' + names[i]));
++    }
++    std::vector<std::string> sources;
++    std::vector<std::string> targets;
++    for (const auto& [from, to] : renameSteps(items, names)) {
++        sources.push_back(base::url::fromLocalFile(from));
++        targets.push_back(base::url::fromLocalFile(to));
++    }
++    if (sources.empty())
++        return;
++
++    // The view follows the items whose new name nobody else gives up; the
++    // others come and go with the listing.
++    const std::set<std::string> old(urls.begin(), urls.end());
++    std::erase_if(changes, [&old](const auto& change) { return old.contains(change.second); });
++    for (const auto& [from, to] : changes) {
++        m_contents.expectRename(from, to);
++        renaming.emit(from, to);
++    }
++    const OperationTaskPtr task = OperationsClient::instance().moveEach(sources, targets);
++    whenFinished(task, m_alive, [this, changes](const OperationTask& outcome) {
++        if (!outcome.error() && !outcome.wasCanceled())
++            return;
++        for (const auto& [from, to] : changes) {
++            const auto path = base::url::toLocalFile(from);
++            // Done before the one that failed
++            if (!path || ::access(path->c_str(), F_OK) != 0)
++                continue;
++            m_contents.forgetRename(from, to);
++            renameFailed.emit(from, to);
++        }
++    });
++}
++
++void FolderModel::openBatchRenameDialog()
++{
++    if (!m_host || !action("rename").enabled)
++        return;
++    FileItemList items;
++    for (const int row : selectedRows()) {
++        if (!item(row)->isLocalFile())
++            return;
++        items.push_back(item(row));
++    }
++    if (items.size() < 2)
++        return;
++    m_host->showBatchRename(items, [this, alive = m_alive](const auto& urls, const auto& names) {
++        if (*alive)
++            renameAll(urls, names);
++    });
++}
++
+ void FolderModel::copy()
+ {
+     if (m_selection.empty() || !action("copy").enabled)
+@@ -2122,6 +2186,9 @@ void FolderModel::updateActions()
+     m_clipboardTypes.clear();
+ 
+     set("rename", !trash && !(items.front()->isLocalFile() && isStandardFolder(items.front()->path)), canMoveItems);
++    if (rows.size() > 1)
++        set("rename", !trash, canMoveItems && !hasStandardFolder && !hasRemoteFiles);
++    m_actions["rename"].text = rows.size() > 1 ? tr("Rename…") : tr("Rename");
+     set("trash", !trash, canMoveItems && !hasStandardFolder);
+     set("emptyTrash", trash && count() > 0, true);
+     set("del", trash && canMoveItems, true);
+diff --git a/src/model/foldermodel.h b/src/model/foldermodel.h
+index c2dba0d..d63e7ed 100644
+--- a/src/model/foldermodel.h
++++ b/src/model/foldermodel.h
+@@ -3,6 +3,7 @@
+ 
+ #pragma once
+ 
++#include "core/batchrename.h"
+ #include "core/common.h"
+ #include "core/fileitem.h"
+ #include "core/lister.h"
+@@ -35,6 +36,12 @@ public:
+ 
+     virtual void openFolders(const std::vector<std::string>& paths) = 0;
+     virtual void showProperties(const FileItemList& items) = 0;
++    // New names for several items; the model gives them, for as long as it lives.
++    virtual void showBatchRename(const FileItemList& items, RenameAll rename)
++    {
++        (void)items;
++        (void)rename;
++    }
+     virtual void showOpenWith(const std::string& url) = 0;
+     virtual void confirmDelete(const std::vector<std::string>& urls) = 0;
+     virtual void confirmEmptyTrash() = 0;
+@@ -209,6 +216,9 @@ public:
+     void newFolder();
+     void newTextFile();
+     void rename(int row, const std::string& name);
++    // One step for undo, in the order the names become free.
++    void renameAll(const std::vector<std::string>& urls, const std::vector<std::string>& names);
++    void openBatchRenameDialog();
+     void copy();
+     void cut();
+     void paste();
+diff --git a/src/ops/operations.cpp b/src/ops/operations.cpp
+index 31edb5f..6891e55 100644
+--- a/src/ops/operations.cpp
++++ b/src/ops/operations.cpp
+@@ -558,6 +558,34 @@ OperationTaskPtr OperationsClient::rename(const std::string& source, const std::
+     return submit(Operation::Rename, {source}, destination, ConflictPolicy::Ask);
+ }
+ 
++OperationTaskPtr OperationsClient::moveEach(const std::vector<std::string>& sources,
++                                            const std::vector<std::string>& targets)
++{
++    auto task = std::make_shared<OperationTask>(
++            initialSnapshot(operationName(Operation::Rename), sources, targets.empty() ? std::string() : targets.front()));
++    if (!m_bus) {
++        task->finish({{"finished", Variant(true)},
++                      {"errorCode", Variant(int32_t(ENOTCONN))},
++                      {"errorString", Variant(std::string(tr("The session bus cannot be reached.")))}});
++        return task;
++    }
++    call(m_manager,
++            "SubmitMoves",
++            [this, task](const base::dbus::Reply& reply) {
++                const auto path = reply.value<base::dbus::ObjectPath>();
++                if (!path) {
++                    task->finish({{"finished", Variant(true)},
++                                  {"errorCode", Variant(int32_t(EIO))},
++                                  {"errorString", Variant(reply.error().message)}});
++                    announce(task);
++                    return;
++                }
++                attach(path->path, task, true);
++            },
++            sources, targets);
++    return task;
++}
++
+ OperationTaskPtr OperationsClient::trash(const std::vector<std::string>& sources)
+ {
+     return submit(Operation::Trash, sources);
+diff --git a/src/ops/operations.h b/src/ops/operations.h
+index 511ad30..42bf4c1 100644
+--- a/src/ops/operations.h
++++ b/src/ops/operations.h
+@@ -150,6 +150,8 @@ public:
+     OperationTaskPtr remove(const std::vector<std::string>& sources);
+     OperationTaskPtr mkdir(const std::string& destination);
+     OperationTaskPtr rename(const std::string& source, const std::string& destination);
++    // Each source to its own target, in this order and as one step for undo.
++    OperationTaskPtr moveEach(const std::vector<std::string>& sources, const std::vector<std::string>& targets);
+     OperationTaskPtr trash(const std::vector<std::string>& sources);
+     OperationTaskPtr restore(const std::vector<std::string>& sources);
+     OperationTaskPtr emptyTrash();
+diff --git a/src/views/foldermenu.cpp b/src/views/foldermenu.cpp
+index 9310054..8f28a19 100644
+--- a/src/views/foldermenu.cpp
++++ b/src/views/foldermenu.cpp
+@@ -36,7 +36,12 @@ void triggerAction(FolderModel& model, const std::string& name)
+         {"trash", [](FolderModel& m) { m.moveSelectedToTrash(); }},
+         {"emptyTrash", [](FolderModel& m) { m.emptyTrash(); }},
+         {"del", [](FolderModel& m) { m.openDeleteDialog(); }},
+-        {"rename", [](FolderModel& m) { m.requestRename.emit(); }},
++        {"rename", [](FolderModel& m) {
++             if (m.selectedRows().size() > 1)
++                 m.openBatchRenameDialog();
++             else
++                 m.requestRename.emit();
++         }},
+         {"terminal", [](FolderModel& m) { m.openInTerminal(); }},
+         {"wallpaper", [](FolderModel& m) { m.setWallpaperSelected(); }},
+         {"properties", [](FolderModel& m) { m.openPropertiesDialog(); }},
+diff --git a/src/views/folderview.cpp b/src/views/folderview.cpp
+index 4691005..05a4972 100644
+--- a/src/views/folderview.cpp
++++ b/src/views/folderview.cpp
+@@ -296,12 +296,19 @@ bool FolderView::isRenaming() const
+ 
+ void FolderView::rename()
+ {
+-    if (m_currentIndex < 0 || m_editor)
++    if (m_editor)
+         return;
+     // What the selection allows now, as the menu would see it.
+     m_model.prepareContextMenu();
+     if (!m_model.action("rename").enabled)
+         return;
++    if (m_model.selectedRows().size() > 1) {
++        m_model.openBatchRenameDialog();
++        return;
++    }
++    // Select All leaves no current item, which only the field of one name needs.
++    if (m_currentIndex < 0)
++        return;
+ 
+     const int row = rowOf(m_currentIndex);
+     const FileItemPtr item = m_model.item(row);
+diff --git a/src/views/folderwindow.cpp b/src/views/folderwindow.cpp
+index cb92ef6..8b0467c 100644
+--- a/src/views/folderwindow.cpp
++++ b/src/views/folderwindow.cpp
+@@ -2089,6 +2089,11 @@ void FolderWindow::openFolders(const std::vector<std::string>& paths)
+     m_host->openFolders(paths);
+ }
+ 
++void FolderWindow::showBatchRename(const FileItemList& items, RenameAll rename)
++{
++    m_host->showBatchRename(items, std::move(rename), m_window.get());
++}
++
+ void FolderWindow::showProperties(const FileItemList& items)
+ {
+     m_host->showProperties(items, m_window.get());
+diff --git a/src/views/folderwindow.h b/src/views/folderwindow.h
+index 2ebea3c..90d515e 100644
+--- a/src/views/folderwindow.h
++++ b/src/views/folderwindow.h
+@@ -43,6 +43,12 @@ public:
+     virtual class FolderWindow* openFolderWindow(const FolderPage::Start& start, ui::Window* from) = 0;
+     virtual void openFolders(const std::vector<std::string>& paths) = 0;
+     virtual void showProperties(const FileItemList& items, ui::Window* parent) = 0;
++    virtual void showBatchRename(const FileItemList& items, RenameAll rename, ui::Window* parent)
++    {
++        (void)items;
++        (void)rename;
++        (void)parent;
++    }
+     virtual void showOpenWith(const std::string& url, ui::Window* parent) = 0;
+     virtual void confirmDelete(const std::vector<std::string>& urls, ui::Window* parent) = 0;
+     virtual void confirmEmptyTrash(ui::Window* parent) = 0;
+@@ -105,6 +111,7 @@ public:
+     // FolderModelHost.
+     void openFolders(const std::vector<std::string>& paths) override;
+     void showProperties(const FileItemList& items) override;
++    void showBatchRename(const FileItemList& items, RenameAll rename) override;
+     void showOpenWith(const std::string& url) override;
+     void confirmDelete(const std::vector<std::string>& urls) override;
+     void confirmEmptyTrash() override;
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index fbfd097..8ca4301 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -29,7 +29,7 @@ target_link_libraries(permissions-tests PRIVATE fm-core GTest::gtest_main)
+ gtest_discover_tests(permissions-tests)
+ 
+ # The models and the UI on a headless application, on a bus of their own.
+-add_executable(filemanager-tests testmain.cpp chooser_test.cpp foldermodel_test.cpp places_test.cpp preview_test.cpp
++add_executable(filemanager-tests testmain.cpp batchrename_test.cpp chooser_test.cpp foldermodel_test.cpp places_test.cpp preview_test.cpp
+     launcher_test.cpp positioner_test.cpp shortcut_test.cpp header_test.cpp gridcolumns_test.cpp columnview_test.cpp
+     previewclient_test.cpp drop_test.cpp dsstore_test.cpp diskimagewindow_test.cpp properties_test.cpp
+     openwith_test.cpp quicklook_test.cpp mainmenu_test.cpp network_test.cpp toolbar_test.cpp timetravel_test.cpp
+diff --git a/tests/batchrename_test.cpp b/tests/batchrename_test.cpp
+new file mode 100644
+index 0000000..2e80ecc
+--- /dev/null
++++ b/tests/batchrename_test.cpp
+@@ -0,0 +1,196 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "testutil.h"
++
++#include "core/batchrename.h"
++#include "dialogs/batchrenamedialog.h"
++
++#include "base/event_loop.h"
++#include "base/url.h"
++#include "ui/application.h"
++#include "ui/combo_box.h"
++#include "ui/dialog_window.h"
++#include "ui/image.h"
++#include "ui/label.h"
++#include "ui/test_input.h"
++#include "ui/text_field.h"
++#include "ui/window.h"
++
++#include <gtest/gtest.h>
++
++#include <cstdlib>
++#include <map>
++#include <set>
++
++using namespace cutefish;
++using fm::BatchRename;
++using fm::RenameProblem;
++using Names = std::vector<std::string>;
++
++extern ui::Application* s_app;
++
++namespace {
++
++std::vector<BatchRename::Item> items(const Names& names)
++{
++    std::vector<BatchRename::Item> result;
++    for (const std::string& name : names)
++        result.push_back({"/d", name, false});
++    return result;
++}
++
++Names renamed(const BatchRename& rename, const Names& names)
++{
++    return rename.names(items(names), 0);
++}
++
++// Carries the steps out on a map of names to contents; false when one meets a name in use.
++bool carryOut(const Names& from, const Names& to, std::map<std::string, std::string>& files)
++{
++    for (const std::string& name : from)
++        files["/d/" + name] = name;
++    for (const auto& [source, target] : fm::renameSteps(items(from), to)) {
++        if (!files.contains(source) || files.contains(target))
++            return false;
++        files[target] = files[source];
++        files.erase(source);
++    }
++    return true;
++}
++
++} // namespace
++
++TEST(BatchRenameTest, TextIsReplacedEverywhereInTheName)
++{
++    BatchRename rename;
++    EXPECT_EQ(renamed(rename, {"a.txt"}), Names {"a.txt"});
++    rename.find = "IMG_";
++    rename.replacement = "Urlaub ";
++    EXPECT_EQ(renamed(rename, {"IMG_1.jpg", "xIMG_IMG_", "b"}), (Names {"Urlaub 1.jpg", "xUrlaub Urlaub ", "b"}));
++    rename.find = "a";
++    rename.replacement = "aa";
++    EXPECT_EQ(renamed(rename, {"banana"}), Names {"baanaanaa"});
++}
++
++TEST(BatchRenameTest, AddedTextLeavesTheExtension)
++{
++    BatchRename rename {.mode = BatchRename::Mode::AddText, .added = " neu"};
++    EXPECT_EQ(renamed(rename, {"a.txt", "a.tar.gz", ".hidden", "Dr. Who", "plain"}),
++              (Names {"a neu.txt", "a neu.tar.gz", ".hidden neu", "Dr. Who neu", "plain neu"}));
++    EXPECT_EQ(rename.names({{"/d", "v1.0", true}}, 0), Names {"v1.0 neu"});
++    rename.added = "x-";
++    rename.addedBefore = true;
++    EXPECT_EQ(renamed(rename, {"a.txt"}), Names {"x-a.txt"});
++}
++
++TEST(BatchRenameTest, FormatsCount)
++{
++    BatchRename rename {.mode = BatchRename::Mode::Format, .custom = "Bild ", .start = 9};
++    EXPECT_EQ(renamed(rename, {"b.jpg", "a.png"}), (Names {"Bild 9.jpg", "Bild 10.png"}));
++    rename.format = BatchRename::Format::Counter;
++    EXPECT_EQ(renamed(rename, {"b.jpg"}), Names {"Bild 00009.jpg"});
++    rename.numberBefore = true;
++    EXPECT_EQ(renamed(rename, {"b.jpg"}), Names {"00009Bild .jpg"});
++    rename.numberBefore = false;
++    rename.format = BatchRename::Format::Date;
++    const Names dated = renamed(rename, {"a.jpg", "b.jpg", "c.png"});
++    EXPECT_EQ(std::set<std::string>(dated.begin(), dated.end()).size(), 3u);
++    EXPECT_TRUE(dated[1].ends_with(" 2.jpg")) << dated[1];
++}
++
++TEST(BatchRenameTest, NamesAreChecked)
++{
++    const auto check = [](const Names& from, const Names& to) {
++        return fm::checkNames(items(from), to, [](const std::string& path) { return path == "/d/there"; }).first;
++    };
++    EXPECT_EQ(check({"a", "b"}, {"b", "c"}), RenameProblem::None);
++    EXPECT_EQ(check({"a", "b"}, {"a", "b"}), RenameProblem::Nothing);
++    EXPECT_EQ(check({"a", "b"}, {"c", "c"}), RenameProblem::Taken);
++    EXPECT_EQ(check({"a", "b"}, {"there", "c"}), RenameProblem::Taken);
++    EXPECT_EQ(check({"there", "b"}, {"x", "there"}), RenameProblem::None);
++    EXPECT_EQ(check({"a", "b"}, {"", "c"}), RenameProblem::Empty);
++    EXPECT_EQ(check({"a", "b"}, {"x/y", "c"}), RenameProblem::Slash);
++    EXPECT_EQ(check({"a", "b"}, {"..", "c"}), RenameProblem::Dots);
++    EXPECT_EQ(check({"a", "b"}, {std::string(256, 'x'), "c"}), RenameProblem::TooLong);
++}
++
++TEST(BatchRenameTest, NoStepMeetsANameInUse)
++{
++    const std::vector<std::pair<Names, Names>> cases = {
++        {{"1", "2", "3"}, {"2", "3", "4"}},
++        {{"3", "2", "1"}, {"2", "1", "0"}},
++        {{"1", "2"}, {"2", "1"}},
++        {{"1", "2", "3", "4", "5"}, {"2", "3", "1", "5", "4"}},
++        {{"1", "2", "3"}, {"1", "3", "2"}},
++        {{"a", "b"}, {"x", "y"}},
++    };
++    for (const auto& [from, to] : cases) {
++        std::map<std::string, std::string> files;
++        ASSERT_TRUE(carryOut(from, to, files)) << from.front() << " to " << to.front();
++        ASSERT_EQ(files.size(), from.size());
++        for (size_t i = 0; i < from.size(); ++i)
++            EXPECT_EQ(files["/d/" + to[i]], from[i]);
++    }
++    EXPECT_TRUE(fm::renameSteps(items({"a"}), {"a"}).empty());
++}
++
++TEST(BatchRenameDialogTest, ShowsAnExampleAndRenames)
++{
++    fmtest::TemporaryDir directory;
++    fm::FileItemList files;
++    for (const char* name : {"IMG_1.jpg", "IMG_2.jpg"}) {
++        ASSERT_TRUE(fmtest::writeFile(directory.filePath(name)));
++        fm::FileItem item;
++        item.path = directory.filePath(name);
++        item.url = base::url::fromLocalFile(item.path);
++        item.name = name;
++        files.push_back(std::make_shared<const fm::FileItem>(item));
++    }
++    ASSERT_TRUE(fmtest::writeFile(directory.filePath("There1.jpg")));
++
++    fm::BatchRenameDialog dialog(files);
++    Names urls;
++    Names names;
++    dialog.onRename = [&](const Names& from, const Names& to) { urls = from; names = to; };
++    dialog.show();
++    const auto find = [&](const std::string& name) -> ui::View* {
++        const std::function<ui::View*(ui::View*)> search = [&](ui::View* view) -> ui::View* {
++            if (view->name() == name)
++                return view;
++            for (const auto& child : view->children()) {
++                if (ui::View* found = search(child.get()))
++                    return found;
++            }
++            return nullptr;
++        };
++        return search(dialog.window()->contentView());
++    };
++    const auto picture = [&](const char* name) {
++        const ui::Image image = dialog.window()->grab();
++        if (const char* shots = std::getenv("SHOTS"))
++            image.savePng(std::string(shots) + "/batchrename-" + name + ".png");
++    };
++    const auto example = [&] { return static_cast<ui::Label*>(find("batchrename:example"))->text(); };
++    EXPECT_EQ(example(), "Example: IMG_1.jpg");
++    EXPECT_FALSE(find("batchrename:accept")->isEnabled());
++    static_cast<ui::TextField*>(find("batchrename:find"))->setText("IMG_");
++    static_cast<ui::TextField*>(find("batchrename:replacement"))->setText("Holiday ");
++    EXPECT_EQ(example(), "Example: Holiday 1.jpg");
++    EXPECT_TRUE(find("batchrename:accept")->isEnabled());
++    picture("replace");
++
++    static_cast<ui::ComboBox*>(find("batchrename:mode"))->onActivated(2);
++    ASSERT_TRUE(fmtest::runUntil(*base::EventLoop::current(), [&] { return find("batchrename:custom") != nullptr; }));
++    EXPECT_EQ(example(), "Example: File1.jpg");
++    picture("format");
++    static_cast<ui::TextField*>(find("batchrename:custom"))->setText("There");
++    EXPECT_FALSE(find("batchrename:accept")->isEnabled());
++    EXPECT_EQ(example(), "The name “There1.jpg” is already taken.");
++    picture("taken");
++    static_cast<ui::TextField*>(find("batchrename:start"))->setText("2");
++    EXPECT_TRUE(find("batchrename:accept")->isEnabled());
++    static_cast<ui::TextField*>(find("batchrename:start"))->onAccepted();
++    EXPECT_EQ(names, (Names {"There2.jpg", "There3.jpg"}));
++    EXPECT_EQ(urls.size(), 2u);
++    EXPECT_FALSE(dialog.isShown());
++}
+diff --git a/tests/fileoperationsdaemon_test.cpp b/tests/fileoperationsdaemon_test.cpp
+index af535a1..6633ad8 100644
+--- a/tests/fileoperationsdaemon_test.cpp
++++ b/tests/fileoperationsdaemon_test.cpp
+@@ -500,3 +500,46 @@ TEST_F(FileOperationsDaemonTest, SplitArchiveWithoutFirstPartFails)
+     EXPECT_EQ(result.at("errorString").value<std::string>(), "The first part of this multi-part archive is missing");
+     EXPECT_EQ(entries(directory.path()), (std::vector<std::string> {"data.7z.002", "data.7z.003"}));
+ }
++
++// Several renames in one task: names handed on, and all of it undone and redone in one step.
++TEST_F(FileOperationsDaemonTest, MovesToNamesOfTheirOwnAreOneStep)
++{
++    file::TemporaryDirectory directory(paths::runtimeDirectory(), "moves");
++    const auto path = [&](const std::string& name) { return directory.path() + '/' + name; };
++    for (const char* name : {"1", "2", "3"})
++        ASSERT_TRUE(file::writeAtomically(path(name), name));
++    const auto urls = [&](const std::vector<std::string>& names) {
++        std::vector<std::string> result;
++        for (const std::string& name : names)
++            result.push_back(url::fromLocalFile(path(name)));
++        return result;
++    };
++    const auto contents = [&] {
++        std::string result;
++        for (const std::string& name : entries(directory.path()))
++            result += name + '=' + file::read(path(name)).value_or("?") + ' ';
++        return result;
++    };
++    const auto call = [&](const char* method) {
++        const auto task = manager().call(method).value<dbus::ObjectPath>();
++        return task && !flag(waitForFinish(task->path), "canceled");
++    };
++    EXPECT_FALSE(manager().call("SubmitMoves", urls({"1"}), urls({})).value<dbus::ObjectPath>());
++
++    const auto task = manager().call("SubmitMoves", urls({"3", "2", "1"}), urls({"4", "3", "2"})).value<dbus::ObjectPath>();
++    ASSERT_TRUE(task);
++    EXPECT_EQ(waitForFinish(task->path).at("errorCode").value<int32_t>(), 0);
++    EXPECT_EQ(contents(), "2=1 3=2 4=3 ");
++    EXPECT_TRUE(call("Undo"));
++    EXPECT_EQ(contents(), "1=1 2=2 3=3 ");
++    EXPECT_FALSE(manager().call("CanUndo").value<bool>().value_or(true));
++    EXPECT_TRUE(call("Redo"));
++    EXPECT_EQ(contents(), "2=1 3=2 4=3 ");
++
++    // Somebody else's file is never replaced.
++    ASSERT_TRUE(file::writeAtomically(path("5"), "5"));
++    const auto taken = manager().call("SubmitMoves", urls({"2"}), urls({"5"})).value<dbus::ObjectPath>();
++    ASSERT_TRUE(taken);
++    EXPECT_NE(waitForFinish(taken->path).at("errorCode").value<int32_t>(), 0);
++    EXPECT_EQ(contents(), "2=1 3=2 4=3 5=5 ");
++}
+diff --git a/tests/foldermodel_test.cpp b/tests/foldermodel_test.cpp
+index 37bbdb4..f41149e 100644
+--- a/tests/foldermodel_test.cpp
++++ b/tests/foldermodel_test.cpp
+@@ -1013,3 +1013,52 @@ TEST(FolderSizeCacheTest, RecountKeepsTheKnownCount)
+     cache.reset();
+     EXPECT_EQ(cache.count(dir.path()), -1);
+ }
++
++// Several selected files go to the dialog, and the names it gives are one step.
++TEST(FolderModelTest, SeveralFilesAreRenamedTogether)
++{
++    fm::OperationsClient::instance();
++    base::Process daemon;
++    ASSERT_TRUE(daemon.start(FILEMANAGER_DAEMON));
++    auto bus = base::dbus::Connection::open(base::dbus::Connection::Bus::Session, &loop());
++    ASSERT_TRUE(bus);
++    const base::dbus::Proxy manager(bus.get(), "org.cutefish.FileOperations", "/org/cutefish/FileOperations",
++                                    "org.cutefish.FileOperations.Manager1");
++    ASSERT_TRUE(runUntil(loop(), [&] { return manager.call("CanUndo").value<bool>().has_value(); }));
++
++    TemporaryDir directory;
++    for (const char* name : {"1", "2", "3"})
++        ASSERT_TRUE(writeFile(directory.filePath(name), name));
++    FolderModel folder;
++    folder.setUrl(directory.path());
++    ASSERT_TRUE(runUntil(loop(), [&] { return ready(folder) && folder.count() == 3; }));
++    folder.setSelected(folder.rowForUrl(url(directory.filePath("1"))));
++    folder.prepareContextMenu();
++    EXPECT_EQ(folder.action("rename").text, "Rename");
++    folder.selectAll();
++    folder.prepareContextMenu();
++    EXPECT_EQ(folder.action("rename").text, "Rename…");
++    EXPECT_TRUE(folder.action("rename").visible);
++    EXPECT_TRUE(folder.action("rename").enabled);
++
++    fm::OperationTaskPtr task;
++    const base::Subscription added = fm::OperationsClient::instance().taskAdded.connect(
++            [&](fm::OperationTaskPtr started) { task = started; });
++    const auto paths = [&](const std::vector<std::string>& names) {
++        std::vector<std::string> urls;
++        for (const std::string& name : names)
++            urls.push_back(url(directory.filePath(name)));
++        return urls;
++    };
++    folder.renameAll(paths({"1", "2", "3"}), {"2", "1", "c"});
++    ASSERT_TRUE(runUntil(loop(), [&] { return task && task->isFinished(); }));
++    EXPECT_EQ(task->error(), 0);
++    ASSERT_TRUE(runUntil(loop(), [&] { return folder.count() == 3 && folder.rowForUrl(url(directory.filePath("c"))) >= 0; }));
++    EXPECT_EQ(base::file::read(directory.filePath("1")), "2");
++    EXPECT_EQ(base::file::read(directory.filePath("2")), "1");
++    EXPECT_EQ(base::file::read(directory.filePath("c")), "3");
++    EXPECT_TRUE(folder.isSelected(folder.rowForUrl(url(directory.filePath("c")))));
++
++    daemon.terminate();
++    EXPECT_TRUE(daemon.waitForFinished(std::chrono::seconds(3)));
++}
+diff --git a/tests/shortcut_test.cpp b/tests/shortcut_test.cpp
+index 35311ed..cfd9d3e 100644
+--- a/tests/shortcut_test.cpp
++++ b/tests/shortcut_test.cpp
+@@ -226,6 +226,35 @@ TEST(ShortcutTest, F2RenamesTheCurrentItem)
+     EXPECT_TRUE(page.view()->isRenaming());
+ }
+ 
++// Select All makes no item current; F2 still asks for the names of all of them.
++TEST(ShortcutTest, F2RenamesEverythingSelected)
++{
++    struct RenameHost : Host {
++        void showBatchRename(const fm::FileItemList& items, fm::RenameAll) override { asked = items.size(); }
++        size_t asked = 0;
++    };
++    base::EventLoop& loop = s_app->loop();
++    fmtest::TemporaryDir directory;
++    fmtest::writeFile(directory.filePath("a.txt"));
++    fmtest::writeFile(directory.filePath("b.txt"));
++    RenameHost host;
++    fm::FolderPage::Start start;
++    start.url = base::url::fromLocalFile(directory.path());
++    ui::Window window;
++    window.resize({900, 580});
++    auto owned = std::make_unique<fm::FolderPage>(&host, start);
++    fm::FolderPage& page = *owned;
++    window.setContentView(std::move(owned));
++    window.show();
++    fm::FolderModel& model = page.model();
++    ASSERT_TRUE(runUntil(loop, [&] { return model.status() == fm::FolderModel::Status::Ready && model.count() == 2; }));
++    window.grab();
++    model.selectAll();
++    press(page, 0xffbf, ui::NoModifier);
++    EXPECT_EQ(host.asked, 2u);
++    EXPECT_FALSE(page.view()->isRenaming());
++}
++
+ // An item selected without becoming current, as a band selects it, is where the arrow keys start.
+ TEST(ShortcutTest, ArrowKeysMoveFromTheSelection)
+ {

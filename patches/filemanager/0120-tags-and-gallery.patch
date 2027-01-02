@@ -1,0 +1,3051 @@
+File manager: tags and the gallery
+
+Tags as in the Finder: coloured dots beside the names, a row of them in the
+context menu, a list in the sidebar that opens all files with a tag. They are
+kept in the extended attribute user.xdg.tags. And the fourth view, the gallery.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 58075ae..76fa949 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -121,6 +121,7 @@ add_library(fm-core STATIC
+     src/core/mounts.cpp
+     src/core/network.cpp
+     src/core/permissions.cpp
++    src/core/tags.cpp
+     src/core/thumbnails.cpp
+     src/core/timetravel.cpp
+     src/core/windowsdiscovery.cpp
+@@ -147,6 +148,7 @@ add_library(fm-ui STATIC
+     src/views/folderpage.cpp
+     src/views/folderview.cpp
+     src/views/folderwindow.cpp
++    src/views/galleryview.cpp
+     src/views/gridview.cpp
+     src/views/icongridview.cpp
+     src/views/listview.cpp
+@@ -156,6 +158,7 @@ add_library(fm-ui STATIC
+     src/views/renameeditor.cpp
+     src/views/sidebar.cpp
+     src/views/style.cpp
++    src/views/tagdots.cpp
+     src/views/timetravelwindow.cpp
+     src/views/toolbar.cpp
+     src/views/viewmodebuttons.cpp
+@@ -169,6 +172,7 @@ add_library(fm-ui STATIC
+     src/dialogs/progressrow.cpp
+     src/dialogs/propertiesdialog.cpp
+     src/dialogs/serverdialogs.cpp
++    src/dialogs/tagsdialog.cpp
+     src/dialogs/unlockdialog.cpp
+     src/chooser/chooserwindow.cpp
+     src/desktop/desktopview.cpp
+diff --git a/po/de.po b/po/de.po
+index 332823e..2ea7853 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1660,3 +1660,63 @@ msgstr "Die Namen wären zu lang."
+ #: src/dialogs/batchrenamedialog.cpp
+ msgid "The name “{name}” is already taken."
+ msgstr "Der Name „{name}“ ist bereits vergeben."
++
++#: src/model/foldermodel.cpp
++msgid "Tags…"
++msgstr "Tags …"
++
++#: src/dialogs/tagsdialog.cpp
++msgid "Tags"
++msgstr "Tags"
++
++#: src/core/tags.cpp
++msgid "Red"
++msgstr "Rot"
++
++#: src/core/tags.cpp
++msgid "Orange"
++msgstr "Orange"
++
++#: src/core/tags.cpp
++msgid "Yellow"
++msgstr "Gelb"
++
++#: src/core/tags.cpp
++msgid "Green"
++msgstr "Grün"
++
++#: src/core/tags.cpp
++msgid "Blue"
++msgstr "Blau"
++
++#: src/core/tags.cpp
++msgid "Purple"
++msgstr "Lila"
++
++#: src/core/tags.cpp
++msgid "Gray"
++msgstr "Grau"
++
++#: src/dialogs/tagsdialog.cpp
++msgid "New Tag"
++msgstr "Neuer Tag"
++
++#: src/dialogs/tagsdialog.cpp
++msgid "The tag could not be saved: {reason}"
++msgstr "Der Tag konnte nicht gesichert werden: {reason}"
++
++#: src/views/foldermenu.cpp
++msgid "Add Tag “{name}”"
++msgstr "Tag „{name}“ hinzufügen"
++
++#: src/views/foldermenu.cpp
++msgid "Remove Tag “{name}”"
++msgstr "Tag „{name}“ entfernen"
++
++#: src/views/sidebar.cpp
++msgid "Remove from Sidebar"
++msgstr "Aus der Seitenleiste entfernen"
++
++#: src/views/viewmodebuttons.cpp
++msgid "as Gallery"
++msgstr "Als Galerie"
+diff --git a/src/app/application.cpp b/src/app/application.cpp
+index 791692a..5ccc452 100644
+--- a/src/app/application.cpp
++++ b/src/app/application.cpp
+@@ -407,6 +407,11 @@ void Application::showProperties(const FileItemList& items, ui::Window* parent)
+     m_dialogs->properties(items, parent);
+ }
+ 
++void Application::showTags(const FileItemList& items, ui::Window* parent)
++{
++    m_dialogs->tags(items, parent);
++}
++
+ void Application::showBatchRename(const FileItemList& items, RenameAll rename, ui::Window* parent)
+ {
+     m_dialogs->batchRename(items, std::move(rename), parent);
+diff --git a/src/app/application.h b/src/app/application.h
+index f14a18b..f417d92 100644
+--- a/src/app/application.h
++++ b/src/app/application.h
+@@ -64,6 +64,7 @@ public:
+     FolderWindow* openFolderWindow(const FolderPage::Start& start, ui::Window* from) override;
+     void openFolders(const std::vector<std::string>& paths) override;
+     void showProperties(const FileItemList& items, ui::Window* parent) override;
++    void showTags(const FileItemList& items, ui::Window* parent) override;
+     void showBatchRename(const FileItemList& items, RenameAll rename, ui::Window* parent) override;
+     void showOpenWith(const std::string& url, ui::Window* parent) override;
+     void confirmDelete(const std::vector<std::string>& urls, ui::Window* parent) override;
+diff --git a/src/app/dialogs.cpp b/src/app/dialogs.cpp
+index b9ab601..278023c 100644
+--- a/src/app/dialogs.cpp
++++ b/src/app/dialogs.cpp
+@@ -3,8 +3,10 @@
+ 
+ #include "app/dialogs.h"
+ #include "core/launcher.h"
++#include "core/notifications.h"
+ #include "core/standardfolders.h"
+ #include "dialogs/batchrenamedialog.h"
++#include "dialogs/tagsdialog.h"
+ #include "dialogs/iotaskdialog.h"
+ #include "dialogs/openwithdialog.h"
+ #include "dialogs/propertiesdialog.h"
+@@ -116,6 +118,19 @@ void Dialogs::properties(const FileItemList& items, ui::Window* parent)
+     raw->show();
+ }
+ 
++void Dialogs::tags(const FileItemList& items, ui::Window* parent)
++{
++    if (items.empty())
++        return;
++    auto dialog = std::make_unique<TagsDialog>(items);
++    TagsDialog* raw = dialog.get();
++    raw->onFailed = [](const std::string& message) { notifications::show("cutefish-filemanager", "dialog-error", message, 5000); };
++    raw->onDone = [this, raw] { remove(raw); };
++    raw->setParentWindow(parent);
++    add(std::move(dialog), parent);
++    raw->show();
++}
++
+ void Dialogs::batchRename(const FileItemList& items, RenameAll rename, ui::Window* parent)
+ {
+     if (items.empty())
+diff --git a/src/app/dialogs.h b/src/app/dialogs.h
+index c55655b..ffb1443 100644
+--- a/src/app/dialogs.h
++++ b/src/app/dialogs.h
+@@ -37,6 +37,7 @@ public:
+     void confirmEmptyTrash(ui::Window* parent);
+     void confirmLaunch(const std::string& path, ui::Window* parent);
+     void properties(const FileItemList& items, ui::Window* parent);
++    void tags(const FileItemList& items, ui::Window* parent);
+     void batchRename(const FileItemList& items, RenameAll rename, ui::Window* parent);
+     void openWith(const std::string& url, ui::Window* parent);
+ 
+diff --git a/src/core/fileitem.cpp b/src/core/fileitem.cpp
+index ed44635..ebb97b6 100644
+--- a/src/core/fileitem.cpp
++++ b/src/core/fileitem.cpp
+@@ -13,7 +13,7 @@ bool FileItem::sameMetadata(const FileItem& other) const
+     return url == other.url && text() == other.text() && sameStat(other) && isHidden == other.isHidden
+             && isWritable == other.isWritable && mimeType == other.mimeType && iconName == other.iconName
+             && targetUrl == other.targetUrl && typeDescription == other.typeDescription
+-            && originalPath == other.originalPath && deletionTime == other.deletionTime;
++            && originalPath == other.originalPath && deletionTime == other.deletionTime && tags == other.tags;
+ }
+ 
+ std::string formatSize(uint64_t bytes)
+diff --git a/src/core/fileitem.h b/src/core/fileitem.h
+index 00f8082..2bdb6a6 100644
+--- a/src/core/fileitem.h
++++ b/src/core/fileitem.h
+@@ -34,6 +34,7 @@ struct FileItem
+     // For an item at the top of a trash: where it was trashed from and when.
+     std::string originalPath;
+     int64_t deletionTime = 0;
++    std::vector<std::string> tags;
+     // The collation key of the name the folder sorts it by (a standard
+     // folder's shown name), made with the snapshot; empty until then.
+     std::string sortKey;
+diff --git a/src/core/lister.cpp b/src/core/lister.cpp
+index ec6424f..135b8b8 100644
+--- a/src/core/lister.cpp
++++ b/src/core/lister.cpp
+@@ -4,6 +4,7 @@
+ #include "core/lister.h"
+ #include "core/config.h"
+ #include "core/standardfolders.h"
++#include "core/tags.h"
+ 
+ #include "base/application_bundle.h"
+ #include "base/desktop_entry.h"
+@@ -64,6 +65,7 @@ FileItem DirectoryLister::snapshot(const files::FileItem& item)
+     result.isLink = item.isLink();
+     result.isHidden = item.isHidden();
+     result.isWritable = item.isWritable();
++    result.tags = tags::read(result.path);
+     return result;
+ }
+ 
+@@ -99,24 +101,24 @@ DirectoryLister::DirectoryLister()
+     });
+ 
+     m_subscriptions.push_back(m_lister.started.connect([this] {
+-        if (m_showsNetwork)
++        if (showsOther())
+             return;
+         started.emit();
+     }));
+     m_subscriptions.push_back(m_lister.completed.connect([this] {
+-        if (m_showsNetwork)
++        if (showsOther())
+             return;
+         m_reported.clear();
+         m_rootItem = snapshot(m_lister.rootItem());
+         completed.emit();
+     }));
+     m_subscriptions.push_back(m_lister.canceled.connect([this] {
+-        if (m_showsNetwork)
++        if (showsOther())
+             return;
+         canceled.emit();
+     }));
+     m_subscriptions.push_back(m_lister.error.connect([this](const std::string& message) {
+-        if (m_showsNetwork)
++        if (showsOther())
+             return;
+         // An unreadable folder is polled, and says every time that it can be
+         // neither watched nor listed.
+@@ -124,13 +126,13 @@ DirectoryLister::DirectoryLister()
+             error.emit(message);
+     }));
+     m_subscriptions.push_back(m_lister.itemsChanged.connect([this] {
+-        if (m_showsNetwork)
++        if (showsOther())
+             return;
+         m_rootItem = snapshot(m_lister.rootItem());
+         itemsChanged.emit();
+     }));
+     m_subscriptions.push_back(m_lister.directoryChanged.connect([this] {
+-        if (m_showsNetwork)
++        if (showsOther())
+             return;
+         directoryChanged.emit();
+     }));
+@@ -144,10 +146,18 @@ void DirectoryLister::openUrl(const std::string& url)
+     m_reported.clear();
+     m_network = m_showsNetwork = isNetworkUrl(url);
+     m_computerFilter.clear();
++    m_tagUrl = tags::isUrl(url) ? url : std::string();
++    m_tagged.reset();
+     if (m_network) {
+         listNetwork();
+         return;
+     }
++    if (!m_tagUrl.empty()) {
++        m_computersChanged.reset();
++        m_networkWatch.reset();
++        listTagged();
++        return;
++    }
+     m_computersChanged.reset();
+     m_networkWatch.reset();
+     m_lister.openUrl(files::Url(url));
+@@ -162,6 +172,7 @@ void DirectoryLister::search(const std::string& rootUrl, const std::string& text
+         listNetwork();
+         return;
+     }
++    m_tagged.reset();
+     m_lister.search(files::Url(rootUrl), text);
+ }
+ 
+@@ -172,6 +183,10 @@ void DirectoryLister::refresh()
+         listNetwork();
+         return;
+     }
++    if (m_tagged) {
++        listTagged();
++        return;
++    }
+     m_lister.updateDirectory(m_lister.url());
+ }
+ 
+@@ -197,8 +212,28 @@ void DirectoryLister::listNetwork()
+     });
+ }
+ 
++void DirectoryLister::listTagged()
++{
++    m_lister.stop();
++    m_rootItem = {};
++    m_rootItem.url = m_tagUrl;
++    m_rootItem.isDir = true;
++    m_tagged = std::make_unique<tags::Search>(homePath(), tags::tagOf(m_tagUrl));
++    m_tagged->onChanged = [this] { itemsChanged.emit(); };
++    m_tagged->onFinished = [this] {
++        itemsChanged.emit();
++        completed.emit();
++    };
++    base::EventLoop::current()->post([this, alive = std::weak_ptr(m_alive), search = m_tagged.get()] {
++        if (!alive.expired() && m_tagged.get() == search && search->isRunning())
++            started.emit();
++    });
++}
++
+ FileItemList DirectoryLister::computers() const
+ {
++    if (m_tagged)
++        return m_tagged->items();
+     FileItemList items;
+     if (!m_showsNetwork)
+         return items;
+diff --git a/src/core/lister.h b/src/core/lister.h
+index c6e104c..77bfde1 100644
+--- a/src/core/lister.h
++++ b/src/core/lister.h
+@@ -3,6 +3,7 @@
+ 
+ #pragma once
+ 
++#include "core/tags.h"
+ #include "core/common.h"
+ #include "core/fileitem.h"
+ #include "core/network.h"
+@@ -32,12 +33,12 @@ public:
+     DirectoryLister& operator=(const DirectoryLister&) = delete;
+ 
+     // As given to openUrl, or the trash's root.
+-    std::string url() const { return m_network ? kNetworkUrl : m_lister.url().toString(); }
+-    bool isListing() const { return !m_showsNetwork && m_lister.isListing(); }
++    std::string url() const { return m_network ? kNetworkUrl : !m_tagUrl.empty() ? m_tagUrl : m_lister.url().toString(); }
++    bool isListing() const { return !showsOther() && m_lister.isListing(); }
+     const FileItem& rootItem() const { return m_rootItem; }
+-    const files::FileItemList& items() const { return m_showsNetwork ? m_none : m_lister.items(); }
+-    // The computers, when it is the network that is listed: no files, so
+-    // items() has none of them.
++    const files::FileItemList& items() const { return showsOther() ? m_none : m_lister.items(); }
++    // The computers, when it is the network that is listed, or the files with
++    // the tag that is; items() has none of them.
+     FileItemList computers() const;
+ 
+     void setShowHiddenFiles(bool show) { m_lister.setShowHiddenFiles(show); }
+@@ -45,7 +46,9 @@ public:
+ 
+     void openUrl(const std::string& url);
+     void search(const std::string& rootUrl, const std::string& text);
+-    bool isSearching() const { return !m_showsNetwork && m_lister.isSearching(); }
++    bool isSearching() const { return !showsOther() && m_lister.isSearching(); }
++    // Files with a tag are listed, from many folders.
++    bool showsTagged() const { return m_tagged != nullptr; }
+     void refresh();
+     void stop() { m_lister.stop(); }
+ 
+@@ -67,6 +70,8 @@ public:
+ 
+ private:
+     void listNetwork();
++    void listTagged();
++    bool showsOther() const { return m_showsNetwork || m_tagged; }
+ 
+     files::DirectoryLister m_lister;
+     const files::FileItemList m_none;
+@@ -75,6 +80,9 @@ private:
+     bool m_network = false;
+     bool m_showsNetwork = false;
+     std::string m_computerFilter;
++    // The tag that is open; a search from there lists files of the home folder.
++    std::string m_tagUrl;
++    std::unique_ptr<tags::Search> m_tagged;
+     base::Subscription m_computersChanged;
+     std::shared_ptr<void> m_networkWatch;
+     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+diff --git a/src/core/preferences.h b/src/core/preferences.h
+index 01c4e02..1414ee1 100644
+--- a/src/core/preferences.h
++++ b/src/core/preferences.h
+@@ -26,6 +26,7 @@ public:
+         List = 0,
+         Grid = 1,
+         Columns = 2,
++        Gallery = 3,
+     };
+ 
+     // Sort columns, the directory model's.
+diff --git a/src/core/tags.cpp b/src/core/tags.cpp
+new file mode 100644
+index 0000000..4bf3dcb
+--- /dev/null
++++ b/src/core/tags.cpp
+@@ -0,0 +1,337 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "core/tags.h"
++#include "core/config.h"
++#include "core/lister.h"
++#include "core/standardfolders.h"
++
++#include "base/event_loop.h"
++#include "base/i18n.h"
++#include "base/settings.h"
++#include "base/strings.h"
++#include "base/url.h"
++
++#include <algorithm>
++#include <cerrno>
++#include <dirent.h>
++#include <set>
++#include <sys/stat.h>
++#include <sys/vfs.h>
++#include <sys/xattr.h>
++
++using cutefish::i18n::tr;
++using cutefish::i18n::trNoop;
++
++namespace fm::tags {
++
++static constexpr char kAttribute[] = "user.xdg.tags";
++static constexpr char kSetting[] = "Tags/custom";
++// Found files whose folders are followed; more only go stale.
++static constexpr size_t kMaxWatches = 256;
++
++struct Color
++{
++    const char* name;
++    uint32_t rgb;
++};
++
++static constexpr Color kColors[] = {
++    {trNoop("Red"), 0xff5f57},    {trNoop("Orange"), 0xff9f0a}, {trNoop("Yellow"), 0xffd60a},
++    {trNoop("Green"), 0x32d74b},  {trNoop("Blue"), 0x0a84ff},   {trNoop("Purple"), 0xbf5af2},
++    {trNoop("Gray"), 0x98989d},
++};
++
++bool isUrl(const std::string& url)
++{
++    return url.starts_with(kUrl);
++}
++
++std::string urlFor(const std::string& tag)
++{
++    return kUrl + base::url::percentEncoded(tag);
++}
++
++std::string tagOf(const std::string& url)
++{
++    return isUrl(url) ? base::url::percentDecoded(url.substr(sizeof(kUrl) - 1)) : std::string();
++}
++
++const std::vector<std::string>& colors()
++{
++    static const std::vector<std::string> names = [] {
++        std::vector<std::string> result;
++        for (const Color& color : kColors)
++            result.push_back(color.name);
++        return result;
++    }();
++    return names;
++}
++
++std::vector<std::string> known()
++{
++    std::vector<std::string> names = colors();
++    for (const std::string& name : base::Settings(settingsFile()).stringListValue(kSetting)) {
++        if (!name.empty() && std::find(names.begin(), names.end(), name) == names.end())
++            names.push_back(name);
++    }
++    return names;
++}
++
++std::string title(const std::string& tag)
++{
++    return color(tag) ? std::string(tr(tag.c_str())) : tag;
++}
++
++std::optional<uint32_t> color(const std::string& tag)
++{
++    for (const Color& color : kColors) {
++        if (tag == color.name)
++            return color.rgb;
++    }
++    return {};
++}
++
++std::string fromTitle(const std::string& text)
++{
++    const size_t first = text.find_first_not_of(" \t");
++    if (first == std::string::npos)
++        return {};
++    const std::string name = text.substr(first, text.find_last_not_of(" \t") + 1 - first);
++    // The attribute separates tags with commas.
++    if (name.find(',') != std::string::npos || name.size() > 200)
++        return {};
++    for (const std::string& color : colors()) {
++        if (name == color || name == title(color))
++            return color;
++    }
++    return name;
++}
++
++// Files on a server are asked one by one, over the network.
++static bool isRemote(const std::string& folder)
++{
++    thread_local std::string last;
++    thread_local bool remote = false;
++    if (folder != last) {
++        last = folder;
++        struct statfs info;
++        static constexpr unsigned long kRemote[] = {0x6969 /* NFS */, 0xff534d42 /* CIFS */, 0xfe534d42 /* SMB2 */,
++                                                    0x517b /* SMB */, 0x65735546 /* FUSE */};
++        remote = ::statfs(folder.c_str(), &info) != 0
++                || std::find(std::begin(kRemote), std::end(kRemote), uint32_t(info.f_type)) != std::end(kRemote);
++    }
++    return remote;
++}
++
++static std::vector<std::string> readHere(const std::string& path)
++{
++    char buffer[4096];
++    const ssize_t size = ::getxattr(path.c_str(), kAttribute, buffer, sizeof buffer);
++    std::vector<std::string> tags;
++    if (size <= 0)
++        return tags;
++    const std::string value(buffer, size_t(size));
++    for (size_t from = 0; from <= value.size();) {
++        const size_t end = std::min(value.find(',', from), value.size());
++        std::string tag = value.substr(from, end - from);
++        if (!tag.empty() && std::find(tags.begin(), tags.end(), tag) == tags.end())
++            tags.push_back(std::move(tag));
++        from = end + 1;
++    }
++    return tags;
++}
++
++std::vector<std::string> read(const std::string& path)
++{
++    if (path.empty() || isRemote(parentPath(path)))
++        return {};
++    return readHere(path);
++}
++
++int write(const std::string& path, const std::vector<std::string>& tags)
++{
++    std::string value;
++    for (const std::string& tag : tags)
++        value += (value.empty() ? "" : ",") + tag;
++    if (value.empty())
++        return ::removexattr(path.c_str(), kAttribute) == 0 || errno == ENODATA ? 0 : errno;
++    return ::setxattr(path.c_str(), kAttribute, value.data(), value.size(), 0) == 0 ? 0 : errno;
++}
++
++int setTag(const std::vector<std::string>& paths, const std::string& tag, bool on)
++{
++    int error = 0;
++    for (const std::string& path : paths) {
++        std::vector<std::string> tags = readHere(path);
++        const auto found = std::find(tags.begin(), tags.end(), tag);
++        if ((found != tags.end()) == on)
++            continue;
++        if (on)
++            tags.push_back(tag);
++        else
++            tags.erase(found);
++        if (const int failed = write(path, tags); failed && !error)
++            error = failed;
++    }
++    if (on) {
++        const std::vector<std::string> names = known();
++        if (std::find(names.begin(), names.end(), tag) == names.end()) {
++            base::Settings settings(settingsFile());
++            std::vector<std::string> custom = settings.stringListValue(kSetting);
++            custom.push_back(tag);
++            settings.setValue(kSetting, custom);
++            settings.sync();
++            knownChanged().emit();
++        }
++    }
++    written().emit();
++    return error;
++}
++
++void forget(const std::string& tag)
++{
++    base::Settings settings(settingsFile());
++    std::vector<std::string> custom = settings.stringListValue(kSetting);
++    if (std::erase(custom, tag) == 0)
++        return;
++    settings.setValue(kSetting, custom);
++    settings.sync();
++    knownChanged().emit();
++}
++
++base::Signal<>& knownChanged()
++{
++    static base::Signal<> signal;
++    return signal;
++}
++
++base::Signal<>& written()
++{
++    static base::Signal<> signal;
++    return signal;
++}
++
++static bool carries(const std::string& path, const std::string& tag)
++{
++    const std::vector<std::string> tags = readHere(path);
++    return std::find(tags.begin(), tags.end(), tag) != tags.end();
++}
++
++// Folders still to walk are kept here rather than on the stack, and other
++// filesystems under the root are left out.
++static void walk(const std::string& root, const std::string& tag, const std::atomic_bool& stop,
++                 const std::function<void(std::vector<std::string>)>& found)
++{
++    struct stat info;
++    if (::stat(root.c_str(), &info) != 0)
++        return;
++    const dev_t device = info.st_dev;
++    std::vector<std::string> folders {root};
++    while (!folders.empty() && !stop) {
++        const std::string folder = std::move(folders.back());
++        folders.pop_back();
++        DIR* directory = ::opendir(folder.c_str());
++        if (!directory)
++            continue;
++        std::vector<std::string> matches;
++        while (const dirent* entry = ::readdir(directory)) {
++            if (stop)
++                break;
++            if (entry->d_name[0] == '.')
++                continue;
++            const std::string path = folder + '/' + entry->d_name;
++            bool isFolder = entry->d_type == DT_DIR;
++            if (isFolder || entry->d_type == DT_UNKNOWN) {
++                if (::lstat(path.c_str(), &info) != 0)
++                    continue;
++                isFolder = S_ISDIR(info.st_mode);
++                // A btrfs subvolume has a device of its own, and is walked.
++                if (isFolder && info.st_dev != device && isRemote(path))
++                    continue;
++            }
++            if (entry->d_type != DT_LNK && carries(path, tag))
++                matches.push_back(path);
++            if (isFolder)
++                folders.push_back(path);
++        }
++        ::closedir(directory);
++        if (!matches.empty())
++            found(std::move(matches));
++    }
++}
++
++Search::Search(std::string root, std::string tag)
++    : m_tag(std::move(tag))
++{
++    base::EventLoop* loop = base::EventLoop::current();
++    m_job = base::ThreadPool::global().run(
++            [this, loop, root = std::move(root), tag = m_tag, stop = m_stop] {
++                walk(root, tag, *stop, [&](std::vector<std::string> paths) {
++                    loop->post([this, stop, paths = std::move(paths)] {
++                        if (!*stop)
++                            add(paths);
++                    });
++                });
++            },
++            [this] {
++                m_running = false;
++                if (onFinished)
++                    onFinished();
++            });
++    m_written = written().connect([this] { check(); });
++}
++
++Search::~Search()
++{
++    *m_stop = true;
++}
++
++void Search::add(const std::vector<std::string>& paths)
++{
++    for (const std::string& path : paths) {
++        m_items.push_back(std::make_shared<const FileItem>(DirectoryLister::makeItem(path)));
++        watch(parentPath(path));
++    }
++    if (onChanged)
++        onChanged();
++}
++
++void Search::watch(const std::string& folder)
++{
++    if (m_watches.contains(folder) || m_watches.size() >= kMaxWatches)
++        return;
++    m_watches[folder] = base::FileWatch::directory(folder, [this](const std::string&) {
++        if (m_checkPosted)
++            return;
++        m_checkPosted = true;
++        base::EventLoop::current()->post([this, stop = m_stop] {
++            if (*stop)
++                return;
++            m_checkPosted = false;
++            check();
++        });
++    });
++}
++
++void Search::check()
++{
++    FileItemList items;
++    bool changed = false;
++    for (const FileItemPtr& item : m_items) {
++        if (!carries(item->path, m_tag)) {
++            changed = true;
++            continue;
++        }
++        auto now = std::make_shared<const FileItem>(DirectoryLister::makeItem(item->path));
++        const bool same = now->sameMetadata(*item);
++        changed |= !same;
++        items.push_back(same ? item : now);
++    }
++    if (!changed)
++        return;
++    m_items = std::move(items);
++    if (onChanged)
++        onChanged();
++}
++
++} // namespace fm::tags
+diff --git a/src/core/tags.h b/src/core/tags.h
+new file mode 100644
+index 0000000..e9c2143
+--- /dev/null
++++ b/src/core/tags.h
+@@ -0,0 +1,87 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "core/common.h"
++#include "core/fileitem.h"
++
++#include "base/file_watcher.h"
++#include "base/signal.h"
++#include "base/thread_pool.h"
++
++#include <atomic>
++#include <cstdint>
++#include <functional>
++#include <map>
++#include <memory>
++#include <optional>
++#include <string>
++#include <vector>
++
++namespace fm::tags {
++
++// The files that carry a tag, listed as a folder: this and the tag's name.
++inline constexpr char kUrl[] = "tags:/";
++bool isUrl(const std::string& url);
++std::string urlFor(const std::string& tag);
++std::string tagOf(const std::string& url);
++
++// The seven colours every user has, by the names kept in the files.
++const std::vector<std::string>& colors();
++// Those, then the tags the user made, which have no colour.
++std::vector<std::string> known();
++// The name shown: a colour's in the session language.
++std::string title(const std::string& tag);
++// 0xRRGGBB; none for a tag without a colour.
++std::optional<uint32_t> color(const std::string& tag);
++// A typed name as a tag: a colour's shown name gives the colour. Empty when
++// it cannot be one.
++std::string fromTitle(const std::string& text);
++
++// A file's tags, in the extended attribute user.xdg.tags that other file
++// managers read and write too. None for files on a server, which would be
++// asked for every one.
++std::vector<std::string> read(const std::string& path);
++// 0, or the errno.
++int write(const std::string& path, const std::vector<std::string>& tags);
++
++// Adds the tag to all of the files, or takes it from them.
++int setTag(const std::vector<std::string>& paths, const std::string& tag, bool on);
++// Forgets a tag the user made; files keep it.
++void forget(const std::string& tag);
++
++// The known tags changed, and a file's were written here.
++base::Signal<>& knownChanged();
++base::Signal<>& written();
++
++// Finds the files in the home folder that carry a tag, on a worker; hidden
++// folders are left out.
++class Search
++{
++public:
++    Search(std::string root, std::string tag);
++    ~Search();
++
++    const FileItemList& items() const { return m_items; }
++    bool isRunning() const { return m_running; }
++
++    std::function<void()> onChanged;
++    std::function<void()> onFinished;
++
++private:
++    void add(const std::vector<std::string>& paths);
++    // Takes out what has gone or lost the tag.
++    void check();
++    void watch(const std::string& folder);
++
++    std::string m_tag;
++    FileItemList m_items;
++    std::map<std::string, base::FileWatch> m_watches;
++    bool m_running = true;
++    bool m_checkPosted = false;
++    base::Subscription m_written;
++    std::shared_ptr<std::atomic_bool> m_stop = std::make_shared<std::atomic_bool>(false);
++    base::Job m_job;
++};
++
++} // namespace fm::tags
+diff --git a/src/desktop/desktopview.cpp b/src/desktop/desktopview.cpp
+index 8c77259..99bad11 100644
+--- a/src/desktop/desktopview.cpp
++++ b/src/desktop/desktopview.cpp
+@@ -161,9 +161,9 @@ protected:
+             m_shadow->contentChanged();
+         }
+ 
+-        const double labelWidth = width - kLabelInset * 2;
++        const double labelWidth = width - kLabelInset * 2 - tagInset();
+         const double labelHeight = m_label->heightForWidth(labelWidth);
+-        const ui::RectF label {centeredStart(width, labelWidth), m_iconItem.y + iconSize + kLabelSpacing, labelWidth,
++        const ui::RectF label {centeredStart(width, labelWidth + tagInset()) + tagInset(), m_iconItem.y + iconSize + kLabelSpacing, labelWidth,
+                                labelHeight};
+         m_label->setGeometry(label);
+         // A whole number of device pixels: each line's baseline rounds onto
+@@ -173,6 +173,7 @@ protected:
+         const double drop = std::max(1.0, std::round(scale)) / scale;
+         m_raised->setGeometry({label.x, label.y + drop, label.width, label.height});
+         m_halo->setGeometry({label.x - 8, label.y - 8 + drop, label.width + 16, label.height + 16});
++        layoutTags();
+     }
+ 
+ private:
+diff --git a/src/desktop/desktopwindow.cpp b/src/desktop/desktopwindow.cpp
+index 70277b2..4bed74b 100644
+--- a/src/desktop/desktopwindow.cpp
++++ b/src/desktop/desktopwindow.cpp
+@@ -376,6 +376,7 @@ void DesktopWindow::buildMainMenu()
+     const size_t quickLook = file->addItem(tr("Quick Look"), [this] { m_preview->toggle(); });
+     file->addSeparator();
+     rows->add(file, "addToSidebar");
++    rows->add(file, "tags");
+     file->addSeparator();
+     const size_t trash = rows->add(file, "trash");
+     file->addSeparator();
+@@ -577,6 +578,11 @@ void DesktopWindow::showItem(const std::string& url)
+     m_host.openFolderWindow(FolderPage::Start::showing(url), nullptr);
+ }
+ 
++void DesktopWindow::showTags(const FileItemList& items)
++{
++    m_host.showTags(items, nullptr);
++}
++
+ void DesktopWindow::showBatchRename(const FileItemList& items, RenameAll rename)
+ {
+     m_host.showBatchRename(items, std::move(rename), nullptr);
+diff --git a/src/desktop/desktopwindow.h b/src/desktop/desktopwindow.h
+index 62a1dea..42b3b2e 100644
+--- a/src/desktop/desktopwindow.h
++++ b/src/desktop/desktopwindow.h
+@@ -49,6 +49,7 @@ public:
+     // FolderModelHost.
+     void openFolders(const std::vector<std::string>& paths) override;
+     void showProperties(const FileItemList& items) override;
++    void showTags(const FileItemList& items) override;
+     void showBatchRename(const FileItemList& items, RenameAll rename) override;
+     void showOpenWith(const std::string& url) override;
+     void confirmDelete(const std::vector<std::string>& urls) override;
+diff --git a/src/dialogs/tagsdialog.cpp b/src/dialogs/tagsdialog.cpp
+new file mode 100644
+index 0000000..dc3e6d5
+--- /dev/null
++++ b/src/dialogs/tagsdialog.cpp
+@@ -0,0 +1,131 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "dialogs/tagsdialog.h"
++#include "core/tags.h"
++#include "views/tagdots.h"
++
++#include "base/event_loop.h"
++#include "base/i18n.h"
++#include "ui/cell_layout.h"
++#include "ui/check_box.h"
++#include "ui/dialog_window.h"
++#include "ui/label.h"
++#include "ui/layout.h"
++#include "ui/text_field.h"
++
++#include <algorithm>
++#include <cstring>
++
++using cutefish::i18n::format;
++using cutefish::i18n::tr;
++
++namespace fm {
++
++static constexpr double kWidth = 300;
++static constexpr double kPadding = 20;
++
++TagsDialog::TagsDialog(const FileItemList& items)
++    : FramelessDialog(tr("Tags"), false)
++{
++    for (const FileItemPtr& item : items)
++        m_paths.push_back(item->path);
++    for (const std::string& tag : tags::known()) {
++        m_on[tag] = std::all_of(items.begin(), items.end(), [&tag](const FileItemPtr& item) {
++            return std::find(item->tags.begin(), item->tags.end(), tag) != item->tags.end();
++        });
++    }
++    // One given elsewhere, which this user has not made.
++    for (const FileItemPtr& item : items) {
++        for (const std::string& tag : item->tags)
++            m_on.try_emplace(tag, items.size() == 1);
++    }
++    setContentFactory([this] { return createContent(); }, kWidth, kPadding);
++    onCloseRequested = [this] { done(); };
++}
++
++void TagsDialog::retranslate()
++{
++    setTitle(tr("Tags"));
++    if (isShown())
++        rebuildContent();
++}
++
++std::unique_ptr<ui::View> TagsDialog::createContent()
++{
++    auto layout = std::make_unique<ui::ColumnLayout>();
++    layout->setSpacing(8);
++    auto* field = layout->addChild<ui::TextField>();
++    field->setName("tags:new");
++    field->setPlaceholder(tr("New Tag"));
++    field->setText(m_typed);
++    field->setLayoutHints({.fillWidth = true});
++    field->onTextChanged = [this, field] { m_typed = field->text(); };
++    field->onAccepted = [this] {
++        if (m_typed.empty())
++            done();
++        else
++            addTyped();
++    };
++
++    std::vector<std::string> names = tags::known();
++    for (const auto& [tag, on] : m_on) {
++        if (std::find(names.begin(), names.end(), tag) == names.end())
++            names.push_back(tag);
++    }
++    for (const std::string& tag : names) {
++        auto* row = layout->addChild<ui::RowLayout>();
++        row->setSpacing(8);
++        row->setLayoutHints({.fillWidth = true});
++        auto* box = row->addChild<ui::CheckBox>(tags::title(tag));
++        box->setName("tags:" + tag);
++        box->setChecked(m_on[tag]);
++        box->setLayoutHints({.fillWidth = true});
++        box->onToggled = [this, tag](bool on) { set(tag, on); };
++        auto* dot = row->addChild<TagDots>();
++        dot->setTags({tag});
++    }
++
++    auto* end = layout->addChild<ui::DialogButton>(tr("Done"), true);
++    end->setLayoutHints({.horizontalAlignment = ui::Alignment::End});
++    end->onClicked = [this] {
++        if (!m_typed.empty())
++            addTyped();
++        done();
++    };
++    // Ready to type, also for a second tag.
++    base::EventLoop::current()->post([this, field, alive = std::weak_ptr(m_alive), made = ++m_contents] {
++        if (!alive.expired() && isShown() && made == m_contents)
++            field->setFocus();
++    });
++    return layout;
++}
++
++void TagsDialog::set(const std::string& tag, bool on)
++{
++    m_on[tag] = on;
++    if (const int error = tags::setTag(m_paths, tag, on); error && onFailed)
++        onFailed(format(tr("The tag could not be saved: {reason}"), {{"reason", std::strerror(error)}}));
++}
++
++void TagsDialog::addTyped()
++{
++    const std::string tag = tags::fromTitle(m_typed);
++    if (tag.empty())
++        return;
++    m_typed.clear();
++    set(tag, true);
++    // Not from inside the field's own handling.
++    base::EventLoop::current()->post([this, alive = std::weak_ptr(m_alive)] {
++        if (!alive.expired() && isShown())
++            rebuildContent();
++    });
++}
++
++void TagsDialog::done()
++{
++    hide();
++    if (onDone)
++        onDone();
++}
++
++} // namespace fm
+diff --git a/src/dialogs/tagsdialog.h b/src/dialogs/tagsdialog.h
+new file mode 100644
+index 0000000..c342cb7
+--- /dev/null
++++ b/src/dialogs/tagsdialog.h
+@@ -0,0 +1,42 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "core/fileitem.h"
++#include "dialogs/framelessdialog.h"
++
++#include <functional>
++#include <map>
++#include <memory>
++#include <string>
++#include <vector>
++
++namespace fm {
++
++// The tags of some files: every known one to switch, and a field for a new one.
++class TagsDialog : public FramelessDialog
++{
++public:
++    explicit TagsDialog(const FileItemList& items);
++
++    void retranslate() override;
++
++    // Another reason than being closed: the file could not be written.
++    std::function<void(const std::string& message)> onFailed;
++    std::function<void()> onDone;
++
++private:
++    std::unique_ptr<ui::View> createContent();
++    void set(const std::string& tag, bool on);
++    void addTyped();
++    void done();
++
++    std::vector<std::string> m_paths;
++    // Carried by all of the files.
++    std::map<std::string, bool> m_on;
++    std::string m_typed;
++    int m_contents = 0;
++    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
++};
++
++} // namespace fm
+diff --git a/src/model/foldermodel.cpp b/src/model/foldermodel.cpp
+index 62dc247..ce8be64 100644
+--- a/src/model/foldermodel.cpp
++++ b/src/model/foldermodel.cpp
+@@ -488,6 +488,7 @@ void FolderModel::setUrl(const std::string& url)
+     const bool trash = url.starts_with("trash:/");
+     const std::string resolved = trash ? std::string("trash:/")
+             : isNetworkUrl(url)        ? std::string(kNetworkUrl)
++            : tags::isUrl(url)         ? url
+                                        : resolve(url);
+ 
+     // Opening a folder ends a search; opening the searched one lists it again.
+@@ -538,6 +539,8 @@ std::string FolderModel::folderName(const std::string& url)
+         return tr("Trash");
+     if (isNetworkUrl(url))
+         return tr("Network");
++    if (tags::isUrl(url))
++        return tags::title(tags::tagOf(url));
+     std::string path = url;
+     while (path.size() > 1 && path.back() == '/')
+         path.pop_back();
+@@ -584,7 +587,7 @@ void FolderModel::setOpensFoldersInWindows(bool inWindows)
+ 
+ void FolderModel::up()
+ {
+-    if (isNetwork())
++    if (isNetwork() || isTag())
+         return;
+     std::string child = resolvedUrl();
+     std::string parent = upUrl(child);
+@@ -1052,7 +1055,7 @@ void FolderModel::setActsInSelectedFolder(bool acts)
+ 
+ FileItemPtr FolderModel::selectedTarget() const
+ {
+-    if (!m_actsInSelectedFolder || m_selection.size() != 1 || isTrash() || m_lister.isSearching())
++    if (!m_actsInSelectedFolder || m_selection.size() != 1 || isTrash() || listsResults())
+         return nullptr;
+     const auto rows = selectedRows();
+     const FileItemPtr folder = rows.empty() ? nullptr : item(rows.front());
+@@ -1069,7 +1072,7 @@ std::optional<FolderModel::Target> FolderModel::newFilesTarget() const
+     if (const FileItemPtr folder = selectedTarget())
+         return Target {folder->url, folder->path, folder->isWritable, true};
+     if (!m_actsInSelectedFolder || m_status != Status::Listing || !m_selection.empty() || m_pendingSelection.empty()
+-        || isTrash() || m_lister.isSearching()) {
++        || isTrash() || listsResults()) {
+         if (rootItem().path.empty())
+             return std::nullopt;
+         return Target {shown, rootItem().path, rootItem().isWritable, false};
+@@ -1329,6 +1332,34 @@ void FolderModel::renameAll(const std::vector<std::string>& urls, const std::vec
+     });
+ }
+ 
++int FolderModel::taggedCount(const std::string& tag) const
++{
++    int count = 0;
++    for (const int row : selectedRows()) {
++        const std::vector<std::string>& tags = item(row)->tags;
++        count += std::find(tags.begin(), tags.end(), tag) != tags.end();
++    }
++    return count;
++}
++
++void FolderModel::toggleTag(const std::string& tag)
++{
++    std::vector<std::string> paths;
++    for (const int row : selectedRows())
++        paths.push_back(item(row)->path);
++    if (!paths.empty() && action("tags").enabled)
++        tags::setTag(paths, tag, taggedCount(tag) < int(paths.size()));
++}
++
++void FolderModel::openTagsDialog()
++{
++    FileItemList items;
++    for (const int row : selectedRows())
++        items.push_back(item(row));
++    if (m_host && !items.empty() && action("tags").enabled)
++        m_host->showTags(items);
++}
++
+ void FolderModel::openBatchRenameDialog()
+ {
+     if (!m_host || !action("rename").enabled)
+@@ -1924,7 +1955,7 @@ std::string FolderModel::dropTargetUrl(int row) const
+             return {};
+         return file->path.empty() ? file->url : base::url::fromLocalFile(file->path);
+     }
+-    if (m_lister.isSearching())
++    if (listsResults())
+         return {};
+     const FileItem& root = rootItem();
+     if (!root.path.empty())
+@@ -2110,6 +2141,7 @@ void FolderModel::createActions()
+         {"copyPath", tr("Copy as Pathname")},
+         {"addToSidebar", tr("Add to Sidebar")},
+         {"showOriginal", tr("Show Original")},
++        {"tags", tr("Tags…")},
+         {"undo", tr("Undo")},
+         {"redo", tr("Redo")},
+     };
+@@ -2141,7 +2173,7 @@ void FolderModel::updateActions()
+         }
+     }
+ 
+-    const bool searching = m_lister.isSearching();
++    const bool searching = listsResults();
+     // Search results come from many folders; each must let its file go.
+     const bool canMoveItems = !items.empty()
+             && (searching ? std::all_of(items.begin(), items.end(),
+@@ -2208,10 +2240,12 @@ void FolderModel::updateActions()
+             return file->isDir && file->isLocalFile();
+         }) && !(rows.empty() && (m_isDesktop || searching)));
+     set("showOriginal", !trash && rows.size() == 1 && items.front()->isLink && items.front()->isLocalFile(), true);
++    set("tags", !trash && !rows.empty() && !hasRemoteFiles,
++        std::all_of(items.begin(), items.end(), [](const FileItemPtr& file) { return file->isWritable && !file->isLink; }));
+     // Computers are no files: they open, and that is all.
+     if (network) {
+         for (const char* name : {"copy", "cut", "openWith", "newFolder", "newTextFile", "paste", "rename", "trash",
+-                                 "terminal", "properties", "duplicate", "copyPath", "addToSidebar"})
++                                 "terminal", "properties", "duplicate", "copyPath", "addToSidebar", "tags"})
+             set(name, m_actions[name].visible, false);
+     }
+     set("undo", true, OperationsClient::instance().undoAvailable());
+diff --git a/src/model/foldermodel.h b/src/model/foldermodel.h
+index d63e7ed..604dd41 100644
+--- a/src/model/foldermodel.h
++++ b/src/model/foldermodel.h
+@@ -4,6 +4,7 @@
+ #pragma once
+ 
+ #include "core/batchrename.h"
++#include "core/tags.h"
+ #include "core/common.h"
+ #include "core/fileitem.h"
+ #include "core/lister.h"
+@@ -37,6 +38,7 @@ public:
+     virtual void openFolders(const std::vector<std::string>& paths) = 0;
+     virtual void showProperties(const FileItemList& items) = 0;
+     // New names for several items; the model gives them, for as long as it lives.
++    virtual void showTags(const FileItemList& items) { (void)items; }
+     virtual void showBatchRename(const FileItemList& items, RenameAll rename)
+     {
+         (void)items;
+@@ -121,6 +123,7 @@ public:
+     void setUrl(const std::string& url);
+     std::string resolvedUrl() const { return m_lister.url(); }
+     bool isTrash() const { return resolvedUrl().starts_with("trash:"); }
++    bool isTag() const { return tags::isUrl(resolvedUrl()); }
+     bool isNetwork() const { return isNetworkUrl(resolvedUrl()); }
+     // ~, ~/x, absolute paths and URLs, as the path bar takes them.
+     static std::string resolve(const std::string& url);
+@@ -199,12 +202,14 @@ public:
+     // The folder a search is in unless in home: the current one, or the one
+     // that was selected where new documents would go into it.
+     std::string searchFolder() const { return m_searchTarget ? m_searchTarget->path : m_url; }
+-    std::string searchFolderUrl() const { return m_searchTarget ? m_searchTarget->url : resolvedUrl(); }
++    std::string searchFolderUrl() const { return m_searchTarget ? m_searchTarget->url : isTag() ? resolve("~") : resolvedUrl(); }
+     bool searchHome() const { return m_searchHome; }
+     void setSearchHome(bool home);
+     bool searchBusy() const { return m_searchBusy; }
+     void showInFolder();
+     bool isSearching() const { return m_lister.isSearching(); }
++    // What is listed is no folder: found files, or those with a tag.
++    bool listsResults() const { return m_lister.isSearching() || m_lister.showsTagged(); }
+ 
+     bool showHiddenFiles() const { return m_showHiddenFiles; }
+     // In every folder model of the process, the desktop's included.
+@@ -219,6 +224,11 @@ public:
+     // One step for undo, in the order the names become free.
+     void renameAll(const std::vector<std::string>& urls, const std::vector<std::string>& names);
+     void openBatchRenameDialog();
++    // How many of the selected files carry the tag.
++    int taggedCount(const std::string& tag) const;
++    // Gives the tag to every selected file, or takes it when all have it.
++    void toggleTag(const std::string& tag);
++    void openTagsDialog();
+     void copy();
+     void cut();
+     void paste();
+diff --git a/src/model/pathbarmodel.cpp b/src/model/pathbarmodel.cpp
+index 34ed4eb..67f5bad 100644
+--- a/src/model/pathbarmodel.cpp
++++ b/src/model/pathbarmodel.cpp
+@@ -5,6 +5,7 @@
+ #include "core/common.h"
+ #include "core/mounts.h"
+ #include "core/network.h"
++#include "core/tags.h"
+ #include "core/standardfolders.h"
+ 
+ #include "base/collator.h"
+@@ -33,6 +34,10 @@ std::vector<Crumb> pathCrumbs(const std::string& url, std::string* resolved)
+         crumbs.push_back({tr("Trash"), path});
+         return crumbs;
+     }
++    if (tags::isUrl(path)) {
++        crumbs.push_back({tags::title(tags::tagOf(path)), path});
++        return crumbs;
++    }
+     if (isNetworkUrl(path)) {
+         crumbs.push_back({tr("Network"), kNetworkUrl});
+         return crumbs;
+diff --git a/src/model/places.cpp b/src/model/places.cpp
+index 1ce18aa..61070c9 100644
+--- a/src/model/places.cpp
++++ b/src/model/places.cpp
+@@ -36,6 +36,7 @@ using cutefish::i18n::trNoop;
+ static constexpr const char* kFavorites = trNoop("Favorites");
+ static constexpr const char* kLocations = trNoop("Locations");
+ static constexpr const char* kInternalDrives = trNoop("Internal Drives");
++static constexpr const char* kTags = trNoop("Tags");
+ 
+ static std::string settingsPath()
+ {
+@@ -204,6 +205,19 @@ PlacesModel::~PlacesModel()
+     *m_alive = false;
+ }
+ 
++void PlacesModel::showTags()
++{
++    std::erase_if(m_items, [](const Place& place) { return place.isTag(); });
++    for (const std::string& tag : tags::known()) {
++        Place place;
++        place.name = tags::title(tag);
++        place.url = tags::urlFor(tag);
++        place.category = kTags;
++        m_items.push_back(place);
++    }
++    changed.emit();
++}
++
+ void PlacesModel::retranslate()
+ {
+     for (Place& place : m_items) {
+@@ -213,6 +227,10 @@ void PlacesModel::retranslate()
+             place.name = tr("Trash");
+             continue;
+         }
++        if (place.isTag()) {
++            place.name = tags::title(tags::tagOf(place.url));
++            continue;
++        }
+         if (place.url == kNetworkUrl) {
+             place.name = tr("Network");
+             continue;
+@@ -281,6 +299,8 @@ void PlacesModel::syncMounts()
+ // Internal Drives.
+ static int sectionOrder(const PlacesModel::Place& place)
+ {
++    if (place.isTag())
++        return 4;
+     if (place.category == kInternalDrives)
+         return 3;
+     if (place.category != kLocations)
+@@ -542,6 +562,12 @@ bool PlacesModel::canDropInto(const std::vector<std::string>& urls, int row, uin
+     if (urls.empty() || row < 0 || row >= count())
+         return false;
+     const Place& place = at(row);
++    if (place.isTag()) {
++        return std::all_of(urls.begin(), urls.end(), [](const std::string& url) {
++            const auto local = base::url::toLocalFile(url);
++            return local && ::access(local->c_str(), W_OK) == 0;
++        });
++    }
+     const bool toTrash = place.url.starts_with("trash:");
+     const std::string target = cleanPath(place.path());
+     if (!toTrash) {
+@@ -570,6 +596,12 @@ uint32_t PlacesModel::dropActions(const std::vector<std::string>& urls, int row,
+     if (row < 0 || row >= count())
+         return ui::NoAction;
+     const Place& place = at(row);
++    // The files stay where they are, whichever it is called.
++    if (place.isTag()) {
++        if (!canDropInto(urls, row, ui::CopyAction))
++            return ui::NoAction;
++        return sourceActions & ui::CopyAction ? ui::CopyAction : sourceActions & ui::MoveAction;
++    }
+     if (place.url.starts_with("trash:")) {
+         if ((sourceActions & ui::MoveAction) && canDropInto(urls, row, ui::MoveAction))
+             return ui::MoveAction;
+@@ -595,6 +627,12 @@ bool PlacesModel::dropInto(const std::vector<std::string>& urls, int row, uint32
+     if (!canDropInto(urls, row, action))
+         return false;
+     const Place& place = at(row);
++    if (place.isTag()) {
++        std::vector<std::string> paths;
++        for (const std::string& url : urls)
++            paths.push_back(*base::url::toLocalFile(url));
++        return tags::setTag(paths, tags::tagOf(place.url), true) == 0;
++    }
+     if (place.url.starts_with("trash:"))
+         OperationsClient::instance().trash(urls);
+     else if (action == ui::CopyAction)
+diff --git a/src/model/places.h b/src/model/places.h
+index 7e059f1..5d4e57d 100644
+--- a/src/model/places.h
++++ b/src/model/places.h
+@@ -4,6 +4,7 @@
+ #pragma once
+ 
+ #include "core/common.h"
++#include "core/tags.h"
+ 
+ #include "base/dbus.h"
+ #include "base/signal.h"
+@@ -46,6 +47,7 @@ public:
+         bool accessible = false;
+ 
+         bool isDevice() const { return !udi.empty(); }
++        bool isTag() const { return tags::isUrl(url); }
+         bool setupNeeded() const { return (hasFilesystem || locked) && !accessible; }
+         // A local path, or the URL for the trash.
+         std::string path() const;
+@@ -65,6 +67,8 @@ public:
+     // The standard folders' and the trash's names in the language of now.
+     void retranslate();
+     int favoriteCount() const;
++    // The tags at the end, for the sidebar.
++    void showTags();
+ 
+     bool canAddFavorites(const std::vector<std::string>& urls) const;
+     bool addFavorites(const std::vector<std::string>& urls, int before);
+diff --git a/src/views/foldermenu.cpp b/src/views/foldermenu.cpp
+index 8f28a19..d675e06 100644
+--- a/src/views/foldermenu.cpp
++++ b/src/views/foldermenu.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "views/foldermenu.h"
+ #include "core/launcher.h"
++#include "core/tags.h"
+ #include "model/foldermodel.h"
+ 
+ #include "base/i18n.h"
+@@ -12,6 +13,7 @@
+ #include <map>
+ #include <vector>
+ 
++using cutefish::i18n::format;
+ using cutefish::i18n::tr;
+ 
+ namespace fm {
+@@ -50,6 +52,7 @@ void triggerAction(FolderModel& model, const std::string& name)
+         {"showHidden", [](FolderModel& m) { m.setShowHiddenFiles(!m.showHiddenFiles()); }},
+         {"openInNewWindow", [](FolderModel& m) { m.openInNewWindow(); }},
+         {"openInNewTab", [](FolderModel& m) { m.openInNewTab(); }},
++        {"tags", [](FolderModel& m) { m.openTagsDialog(); }},
+         {"undo", [](FolderModel& m) { m.undo(); }},
+         {"redo", [](FolderModel& m) { m.redo(); }},
+     };
+@@ -172,6 +175,25 @@ std::unique_ptr<ui::Menu> createFolderMenu(FolderModel& model, std::function<voi
+     item("trash", selection);
+     item("del", selection);
+     item("rename", selection);
++    if (selection && model.action("tags").visible) {
++        separator(true);
++        if (model.action("tags").enabled) {
++            menu->addSeparator();
++            pendingSeparator = false;
++            FolderModel* target = &model;
++            const int selected = int(model.selectedRows().size());
++            std::vector<ui::MenuSwatch> dots;
++            for (const std::string& tag : tags::colors()) {
++                const bool all = model.taggedCount(tag) == selected;
++                dots.push_back({ui::Color::rgb(*tags::color(tag)), all,
++                                format(all ? tr("Remove Tag “{name}”") : tr("Add Tag “{name}”"),
++                                       {{"name", tags::title(tag)}}),
++                                [target, tag] { target->toggleTag(tag); }});
++            }
++            menu->addSwatches(std::move(dots));
++        }
++        item("tags", true);
++    }
+     separator(selection && (model.action("terminal").visible || model.action("wallpaper").visible));
+     item("terminal", selection);
+     item("wallpaper", selection);
+diff --git a/src/views/folderpage.cpp b/src/views/folderpage.cpp
+index 8da344b..208d3eb 100644
+--- a/src/views/folderpage.cpp
++++ b/src/views/folderpage.cpp
+@@ -8,6 +8,7 @@
+ #include "core/standardfolders.h"
+ #include "model/foldermodel.h"
+ #include "views/columnbrowser.h"
++#include "views/galleryview.h"
+ #include "views/gridview.h"
+ #include "views/listview.h"
+ #include "views/mainmenu.h"
+@@ -261,6 +262,8 @@ void FolderPage::retranslate()
+         m_view->retranslate();
+     if (m_columns)
+         m_columns->retranslate();
++    if (m_gallery)
++        m_gallery->retranslate();
+     m_pathStrip->update();
+     requestLayout();
+ }
+@@ -343,9 +346,12 @@ void FolderPage::createView(bool focus)
+     if (m_view) {
+         // The name being typed, as in the Finder; one that cannot be is dropped.
+         m_view->commitRename();
+-        std::shared_ptr<View> old = takeChild(m_columns ? static_cast<View*>(m_columns) : m_view);
++        std::shared_ptr<View> old = takeChild(m_columns       ? static_cast<View*>(m_columns)
++                                              : m_gallery ? static_cast<View*>(m_gallery)
++                                                          : m_view);
+         base::EventLoop::current()->post([old] {});
+         m_columns = nullptr;
++        m_gallery = nullptr;
+     }
+ 
+     FolderView* view;
+@@ -353,6 +359,14 @@ void FolderPage::createView(bool focus)
+         view = addChild<FolderListView>(*m_model);
+     else if (m_viewMethod == Preferences::Columns)
+         view = createColumns();
++    else if (m_viewMethod == Preferences::Gallery) {
++        m_gallery = addChild<GalleryView>(*m_model);
++        m_gallery->onContextMenu = [this](ui::PointF position) {
++            if (onContextMenu)
++                onContextMenu(position);
++        };
++        view = m_gallery->strip();
++    }
+     else
+         view = addChild<FolderGridView>(*m_model);
+     if (auto* grid = dynamic_cast<FolderGridView*>(view))
+@@ -368,7 +382,7 @@ void FolderPage::createView(bool focus)
+ 
+     // Inside the view, so the list's column header stays above the blur.
+     m_backdrop = nullptr;
+-    if (!m_columns) {
++    if (!m_columns && !m_gallery) {
+         m_backdrop = view->addChild<ui::HeaderBackdrop>(view);
+         m_backdrop->setBaseColor(ui::Theme::current().secondBackground);
+         m_backdrop->setSeparatorVisible(m_viewMethod != Preferences::List);
+@@ -421,6 +435,9 @@ void FolderPage::layout()
+     if (m_columns) {
+         m_columns->setGeometry(rect);
+         m_columns->setInsets(m_headerHeight, searching ? 28 : 0);
++    } else if (m_gallery) {
++        m_gallery->setGeometry(rect);
++        m_gallery->setInsets(m_headerHeight, searching ? 28 : 0);
+     } else if (m_view) {
+         m_view->setGeometry(rect);
+         if (m_viewMethod == Preferences::List)
+diff --git a/src/views/folderpage.h b/src/views/folderpage.h
+index db9d93e..cf347c0 100644
+--- a/src/views/folderpage.h
++++ b/src/views/folderpage.h
+@@ -24,6 +24,7 @@ namespace fm {
+ 
+ class FolderModel;
+ class ColumnBrowser;
++class GalleryView;
+ class FolderModelHost;
+ class FolderView;
+ class PreviewClient;
+@@ -117,6 +118,7 @@ private:
+     FolderView* m_view = nullptr;
+     // Holds the view in the columns mode, null in the others.
+     ColumnBrowser* m_columns = nullptr;
++    GalleryView* m_gallery = nullptr;
+     std::string m_columnsRoot;
+     base::Subscription m_shownChanged;
+     // Null in the columns mode, whose columns have their own.
+diff --git a/src/views/folderview.cpp b/src/views/folderview.cpp
+index 05a4972..e931ae9 100644
+--- a/src/views/folderview.cpp
++++ b/src/views/folderview.cpp
+@@ -45,7 +45,7 @@ public:
+ 
+     bool acceptsPointer() const override { return true; }
+     bool acceptsFocus() const override { return true; }
+-    ui::SizeF sizeHint() const override { return {0, heightForWidth(0)}; }
++    ui::SizeF sizeHint() const override { return {m_view->minimumContentWidth(), heightForWidth(0)}; }
+     double heightForWidth(double) const override { return m_view->minimumContentHeight(); }
+ 
+     void setPointerHandlers()
+diff --git a/src/views/folderview.h b/src/views/folderview.h
+index e3a4a73..7319961 100644
+--- a/src/views/folderview.h
++++ b/src/views/folderview.h
+@@ -165,6 +165,8 @@ protected:
+     // The arrow keys and the rest of the navigation; true when taken.
+     virtual bool navigate(const ui::KeyEvent& event) = 0;
+     virtual double minimumContentHeight() const;
++    // For a view that scrolls sideways.
++    virtual double minimumContentWidth() const { return 0; }
+     // Pixels from the band's edge to the view's edges where autoscroll starts.
+     virtual double dragScrollEdge() const { return m_rubberBand ? 24 : 48; }
+     // Whether the content scrolls while dragging over the edges.
+diff --git a/src/views/folderwindow.cpp b/src/views/folderwindow.cpp
+index 8b0467c..5844a52 100644
+--- a/src/views/folderwindow.cpp
++++ b/src/views/folderwindow.cpp
+@@ -1063,8 +1063,9 @@ void FolderWindow::addShortcuts()
+     window.addShortcut(ui::ControlModifier, '1', [this] { chooseView(Preferences::Grid); });
+     window.addShortcut(ui::ControlModifier, '2', [this] { chooseView(Preferences::List); });
+     window.addShortcut(ui::ControlModifier, '3', [this] { chooseView(Preferences::Columns); });
++    window.addShortcut(ui::ControlModifier, '4', [this] { chooseView(Preferences::Gallery); });
+     window.addShortcut(ui::ControlModifier | ui::ShiftModifier, 'p', [this] {
+-        if (showsColumns())
++        if (showsPreviewPane())
+             Preferences::instance().setShowPreview(!Preferences::instance().showPreview());
+     });
+     // A disk image's window has no tabs and no search field.
+@@ -1098,10 +1099,11 @@ void FolderWindow::chooseView(int method)
+     preferences.setViewMethod(method);
+ }
+ 
+-bool FolderWindow::showsColumns() const
++bool FolderWindow::showsPreviewPane() const
+ {
+     const FolderPage* page = currentPage();
+-    return page && !page->model().isTrash() && Preferences::instance().viewMethod() == Preferences::Columns;
++    const int method = Preferences::instance().viewMethod();
++    return page && !page->model().isTrash() && (method == Preferences::Columns || method == Preferences::Gallery);
+ }
+ 
+ static bool onVolume(const std::string& path, const std::string& root)
+@@ -1516,7 +1518,7 @@ void FolderWindow::updateToolbar()
+         {"trash", !trash && model.hasSelection()},
+         {"info", !trash},
+         {"eject", ejectablePlace() >= 0},
+-        {"preview", showsColumns()},
++        {"preview", showsPreviewPane()},
+         {"quickLook", !trash && model.hasSelection()},
+     };
+     for (const auto& [item, button] : m_root->row->buttons) {
+@@ -1567,7 +1569,7 @@ void FolderWindow::useToolbarItem(const std::string& item, ToolbarButton* button
+     } else if (item == "connect") {
+         m_sidebar->connectToServer();
+     } else if (item == "preview") {
+-        if (showsColumns())
++        if (showsPreviewPane())
+             Preferences::instance().setShowPreview(!Preferences::instance().showPreview());
+     } else if (item == "quickLook") {
+         page->toggleQuickLook();
+@@ -1607,6 +1609,7 @@ void FolderWindow::showToolbarOverflow()
+             add(tr("as List"), Preferences::List);
+             if (!trash)
+                 add(tr("as Columns"), Preferences::Columns);
++            add(tr("as Gallery"), Preferences::Gallery);
+             continue;
+         }
+         // Later: some open a menu, in the place of this one.
+@@ -1779,6 +1782,7 @@ void FolderWindow::buildMainMenu()
+     const size_t quickLook = file->addItem(tr("Quick Look"), onPage([](FolderPage& page) { page.toggleQuickLook(); }));
+     file->addSeparator();
+     addAction(file, "addToSidebar");
++    addAction(file, "tags");
+     const size_t ejectRow = file->addItem(tr("Eject"), [this] { eject(); });
+     file->addSeparator();
+     const size_t trash = addAction(file, "trash");
+@@ -1840,6 +1844,8 @@ void FolderWindow::buildMainMenu()
+     view->setItemKeyEquivalent(list, "2", control);
+     const size_t columns = view->addItem(tr("as Columns"), [this] { chooseView(Preferences::Columns); });
+     view->setItemKeyEquivalent(columns, "3", control);
++    const size_t gallery = view->addItem(tr("as Gallery"), [this] { chooseView(Preferences::Gallery); });
++    view->setItemKeyEquivalent(gallery, "4", control);
+     view->addSeparator();
+     ui::Menu* sort = view->addSubmenu(tr("Sort By"));
+     view->addSeparator();
+@@ -1855,7 +1861,7 @@ void FolderWindow::buildMainMenu()
+         view->addSeparator();
+         view->addItem(tr("Customize Toolbar…"), [this] { customizeToolbar(); });
+     }
+-    view->onAboutToShow = [this, prepare, view, icons, list, columns, hidden, preview] {
++    view->onAboutToShow = [this, prepare, view, icons, list, columns, gallery, hidden, preview] {
+         prepare();
+         const Preferences& preferences = Preferences::instance();
+         view->setItemChecked(icons, preferences.viewMethod() == Preferences::Grid);
+@@ -1864,9 +1870,10 @@ void FolderWindow::buildMainMenu()
+         const bool inColumns = preferences.viewMethod() == Preferences::Columns;
+         view->setItemChecked(list, preferences.viewMethod() == Preferences::List || (trash && inColumns));
+         view->setItemChecked(columns, inColumns);
++        view->setItemChecked(gallery, preferences.viewMethod() == Preferences::Gallery);
+         view->setItemVisible(columns, !trash);
+         view->setItemText(preview, preferences.showPreview() ? tr("Hide Preview") : tr("Show Preview"));
+-        view->setItemEnabled(preview, showsColumns());
++        view->setItemEnabled(preview, showsPreviewPane());
+         if (ui::commandKeys())
+             view->setItemKeyEquivalent(hidden, ".", ui::ControlModifier | ui::ShiftModifier);
+         else
+@@ -2089,6 +2096,11 @@ void FolderWindow::openFolders(const std::vector<std::string>& paths)
+     m_host->openFolders(paths);
+ }
+ 
++void FolderWindow::showTags(const FileItemList& items)
++{
++    m_host->showTags(items, m_window.get());
++}
++
+ void FolderWindow::showBatchRename(const FileItemList& items, RenameAll rename)
+ {
+     m_host->showBatchRename(items, std::move(rename), m_window.get());
+diff --git a/src/views/folderwindow.h b/src/views/folderwindow.h
+index 90d515e..69d9dc6 100644
+--- a/src/views/folderwindow.h
++++ b/src/views/folderwindow.h
+@@ -43,6 +43,11 @@ public:
+     virtual class FolderWindow* openFolderWindow(const FolderPage::Start& start, ui::Window* from) = 0;
+     virtual void openFolders(const std::vector<std::string>& paths) = 0;
+     virtual void showProperties(const FileItemList& items, ui::Window* parent) = 0;
++    virtual void showTags(const FileItemList& items, ui::Window* parent)
++    {
++        (void)items;
++        (void)parent;
++    }
+     virtual void showBatchRename(const FileItemList& items, RenameAll rename, ui::Window* parent)
+     {
+         (void)items;
+@@ -111,6 +116,7 @@ public:
+     // FolderModelHost.
+     void openFolders(const std::vector<std::string>& paths) override;
+     void showProperties(const FileItemList& items) override;
++    void showTags(const FileItemList& items) override;
+     void showBatchRename(const FileItemList& items, RenameAll rename) override;
+     void showOpenWith(const std::string& url) override;
+     void confirmDelete(const std::vector<std::string>& urls) override;
+@@ -178,7 +184,8 @@ private:
+     void addShortcuts();
+     // The View menu's and the keys' choice of a Preferences::ViewMethod.
+     void chooseView(int method);
+-    bool showsColumns() const;
++    // The columns or the gallery, which have a place for the preview.
++    bool showsPreviewPane() const;
+ 
+     FileManagerHost* m_host;
+     const Kind m_kind;
+diff --git a/src/views/galleryview.cpp b/src/views/galleryview.cpp
+new file mode 100644
+index 0000000..85ad5ac
+--- /dev/null
++++ b/src/views/galleryview.cpp
+@@ -0,0 +1,270 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "views/galleryview.h"
++#include "core/preferences.h"
++#include "model/foldermodel.h"
++#include "views/previewcolumn.h"
++#include "views/style.h"
++#include "views/tagdots.h"
++
++#include "ui/color_provider.h"
++#include "ui/icon.h"
++#include "ui/keys.h"
++#include "ui/image_view.h"
++#include "ui/label.h"
++#include "ui/painter.h"
++#include "ui/theme.h"
++#include "ui/window.h"
++
++#include <algorithm>
++#include <cmath>
++
++namespace fm {
++
++static constexpr double kCell = 64;
++static constexpr double kIcon = 48;
++static constexpr double kEdge = 8;
++static constexpr double kInformationWidth = 260;
++// The window keeps a picture before it keeps the information.
++static constexpr double kMinimumStage = 280;
++
++// A file in the strip: its picture alone, on a plate when selected.
++class GalleryItem : public IconItem
++{
++public:
++    explicit GalleryItem(GalleryStrip* view)
++        : IconItem(view, 0, 0)
++    {
++        addIconViews();
++        addLabelView();
++        // They stand beside a name, and the strip shows none.
++        m_tags->setOpacity(0);
++    }
++
++protected:
++    bool bindItem(const FileItem&, int) override { return false; }
++
++    void layout() override
++    {
++        const double size = geometry().width;
++        layoutIcon({0, (size - kIcon) / 2, size, kIcon}, 14);
++        m_overlay->setVisible(false);
++    }
++
++    void paint(ui::Painter& painter) override
++    {
++        if (m_selected)
++            painter.drawRoundedRect(localRect().shrunk({1, 1, 1, 1}), {8, 0, ui::Corners::Circular},
++                                    style::textAlpha(0.16));
++        IconItem::paint(painter);
++    }
++};
++
++GalleryStrip::GalleryStrip(FolderModel& model)
++    : IconGridView(model)
++{
++    setName("galleryStrip");
++    m_iconSize = kIcon;
++    setScrollDirections(true, false);
++}
++
++std::unique_ptr<IconItem> GalleryStrip::makeItem()
++{
++    return std::make_unique<GalleryItem>(this);
++}
++
++double GalleryStrip::minimumContentWidth() const
++{
++    return std::max(geometry().width, model().count() * kCell + 2 * kEdge);
++}
++
++ui::RectF GalleryStrip::cellRect(int index) const
++{
++    // Few files stand in the middle.
++    const double start = std::max(kEdge, std::floor((geometry().width - model().count() * kCell) / 2));
++    return {start + index * kCell, std::round((geometry().height - bottomInset() - kCell) / 2), kCell, kCell};
++}
++
++int GalleryStrip::indexAt(ui::PointF content) const
++{
++    const ui::RectF first = cellRect(0);
++    if (content.y < first.y || content.y >= first.y + kCell || content.x < first.x)
++        return -1;
++    const int index = int(std::floor((content.x - first.x) / kCell));
++    return index < model().count() ? index : -1;
++}
++
++void GalleryStrip::revealIndex(int index)
++{
++    if (index < 0)
++        return;
++    const ui::RectF cell = cellRect(index);
++    const double left = scrollPosition().x;
++    const double right = left + geometry().width;
++    // With its neighbour, which tells that there is more.
++    if (cell.x - kCell < left)
++        setScrollPosition({std::max(0.0, cell.x - kCell), 0});
++    else if (cell.x + 2 * kCell > right)
++        setScrollPosition({std::min(minimumContentWidth(), cell.x + 2 * kCell) - geometry().width, 0});
++}
++
++void GalleryStrip::rectangleSelect(const ui::RectF& band)
++{
++    std::vector<int> indices;
++    for (int index = 0; index < model().count(); ++index) {
++        const ui::RectF cell = cellRect(index);
++        if (cell.x < band.x + band.width && band.x < cell.x + cell.width && cell.y < band.y + band.height
++            && band.y < cell.y + cell.height)
++            indices.push_back(index);
++    }
++    applyRectangleSelection(indices);
++}
++
++// The strip shows no names: the editor stands at the foot of the picture.
++std::optional<ui::RectF> GalleryStrip::labelRect(int index) const
++{
++    const ui::RectF cell = cellRect(index);
++    const ui::PointF origin = fromContent({cell.x, cell.y});
++    const double width = std::min(220.0, geometry().width);
++    const double line = style::fontHeight();
++    return ui::RectF {std::clamp(origin.x + (kCell - width) / 2, 0.0, geometry().width - width),
++                      origin.y + kCell - line - 2, width, line};
++}
++
++void GalleryStrip::updateItems()
++{
++    const int count = model().count();
++    const double left = scrollPosition().x;
++    const double start = cellRect(0).x;
++    const int first = std::max(0, int(std::floor((left - start) / kCell)));
++    const int last = std::min(count - 1, int(std::floor((left + geometry().width - start) / kCell)));
++    recycleItems([first, last](int index) { return index >= first && index <= last; });
++    for (int index = first; index <= last; ++index)
++        showItem(index);
++}
++
++bool GalleryStrip::navigate(const ui::KeyEvent& event)
++{
++    const int count = model().count();
++    int step = 0;
++    if (event.key == ui::key::Left || event.key == ui::key::Up)
++        step = -1;
++    else if (event.key == ui::key::Right || event.key == ui::key::Down)
++        step = 1;
++    else
++        return false;
++    if (count <= 0)
++        return true;
++    const int from = keyboardIndex(step > 0);
++    const int next = from < 0 ? 0 : from + step;
++    if (next < 0 || next >= count)
++        return true;
++    setCurrentIndex(next);
++    updateSelection(event.modifiers);
++    return true;
++}
++
++bool GalleryStrip::scroll(const ui::ScrollEvent& event)
++{
++    // A wheel turns one way only: along the strip.
++    ui::ScrollEvent along = event;
++    if (std::abs(event.deltaY) > std::abs(event.deltaX) || std::abs(event.value120Y) > std::abs(event.value120X)) {
++        along.deltaX = event.deltaY;
++        along.value120X = event.value120Y;
++    }
++    along.deltaY = 0;
++    along.value120Y = 0;
++    return FolderView::scroll(along);
++}
++
++GalleryView::GalleryView(FolderModel& model)
++    : m_model(model)
++{
++    setName("galleryView");
++    m_stage = addChild<PreviewColumn>();
++    m_stage->setName("galleryStage");
++    m_stage->setParts(PreviewColumn::Parts::Picture);
++    m_information = addChild<PreviewColumn>();
++    m_information->setName("galleryInformation");
++    m_information->setParts(PreviewColumn::Parts::Information);
++    m_strip = addChild<GalleryStrip>(model);
++    for (PreviewColumn* part : {m_stage, m_information}) {
++        part->onPress = [this](int clickCount) {
++            m_strip->contentView()->setFocus();
++            if (clickCount == 2)
++                m_model.openSelected();
++        };
++        part->onContextMenu = [this](ui::PointF position) {
++            if (onContextMenu)
++                onContextMenu(position);
++        };
++    }
++    m_subscriptions.push_back(model.selectionChanged.connect([this] { update(); }));
++    m_subscriptions.push_back(model.rowsChanged.connect([this](const ContentsChange&) { update(); }));
++    m_subscriptions.push_back(model.statusChanged.connect([this] { update(); }));
++    m_subscriptions.push_back(model.urlChanged.connect([this] {
++        m_fresh = true;
++        update();
++    }));
++    m_subscriptions.push_back(Preferences::instance().changed.connect([this] { requestLayout(); }));
++    update();
++}
++
++void GalleryView::setInsets(double top, double bottom)
++{
++    m_topInset = top;
++    m_bottomInset = bottom;
++    requestLayout();
++}
++
++void GalleryView::update()
++{
++    if (m_fresh && m_model.count() > 0 && m_model.status() == FolderModel::Status::Ready) {
++        m_fresh = false;
++        if (!m_model.hasSelection()) {
++            // Comes back here with it.
++            m_strip->setCurrentIndex(0);
++            m_model.setSelected(0);
++            return;
++        }
++    }
++    const std::vector<int> rows = m_model.selectedRows();
++    int row = m_strip->currentRow();
++    if (std::find(rows.begin(), rows.end(), row) == rows.end())
++        row = rows.empty() ? -1 : rows.front();
++    const FileItemPtr item = row < 0 ? nullptr : m_model.item(row);
++    for (PreviewColumn* part : {m_stage, m_information}) {
++        if (item)
++            part->setItem(item, m_model.fileTypeText(row), m_model.showsThumbnail(row));
++    }
++    if (m_stage->isVisible() != bool(item)) {
++        m_stage->setVisible(bool(item));
++        requestLayout();
++    }
++    requestPaint();
++}
++
++void GalleryView::layout()
++{
++    const double width = geometry().width;
++    const double height = std::max(0.0, geometry().height - GalleryStrip::height - m_bottomInset);
++    const bool information = m_stage->isVisible() && Preferences::instance().showPreview()
++            && width >= kMinimumStage + kInformationWidth;
++    const double side = information ? kInformationWidth : 0;
++    m_information->setVisible(information);
++    m_stage->setGeometry({0, 0, width - side, height});
++    m_stage->setInsets(m_topInset, 0);
++    m_information->setGeometry({width - side, 0, side, height});
++    m_information->setInsets(m_topInset, 0);
++    m_strip->setGeometry({0, height, width, GalleryStrip::height + m_bottomInset});
++    m_strip->setBottomInset(m_bottomInset);
++}
++
++void GalleryView::paint(ui::Painter& painter)
++{
++    painter.fillRect(localRect(), ui::Theme::current().secondBackground);
++    const double line = 1 / painter.scale();
++    painter.fillRect({0, m_strip->geometry().y, geometry().width, line}, ui::color(ui::ColorId::HeaderSeparator));
++}
++
++} // namespace fm
+diff --git a/src/views/galleryview.h b/src/views/galleryview.h
+new file mode 100644
+index 0000000..2f2fc22
+--- /dev/null
++++ b/src/views/galleryview.h
+@@ -0,0 +1,71 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "views/icongridview.h"
++
++#include "base/signal.h"
++#include "ui/view.h"
++
++#include <functional>
++#include <vector>
++
++namespace fm {
++
++class PreviewColumn;
++
++// The folder's files as a strip of small pictures, side by side.
++class GalleryStrip : public IconGridView
++{
++public:
++    explicit GalleryStrip(FolderModel& model);
++
++    static constexpr double height = 84;
++
++    ui::RectF cellRect(int index) const override;
++    void revealIndex(int index) override;
++
++protected:
++    std::unique_ptr<IconItem> makeItem() override;
++    int indexAt(ui::PointF content) const override;
++    void rectangleSelect(const ui::RectF& band) override;
++    std::optional<ui::RectF> labelRect(int index) const override;
++    void updateItems() override;
++    bool navigate(const ui::KeyEvent& event) override;
++    double minimumContentWidth() const override;
++    double minimumContentHeight() const override { return geometry().height; }
++    bool scroll(const ui::ScrollEvent& event) override;
++};
++
++// The gallery, as in the Finder: the selected file large, what is known about
++// it beside it, and the folder's files in a strip below.
++class GalleryView : public ui::View
++{
++public:
++    explicit GalleryView(FolderModel& model);
++
++    GalleryStrip* strip() const { return m_strip; }
++    void setInsets(double top, double bottom);
++    void retranslate() { update(); }
++
++    std::function<void(ui::PointF windowPosition)> onContextMenu;
++
++protected:
++    void layout() override;
++    void paint(ui::Painter& painter) override;
++
++private:
++    // Shows the file the selection is on. An opened folder starts on its first.
++    void update();
++
++    FolderModel& m_model;
++    PreviewColumn* m_stage;
++    PreviewColumn* m_information;
++    GalleryStrip* m_strip;
++    double m_topInset = 0;
++    double m_bottomInset = 0;
++    bool m_fresh = true;
++    std::vector<base::Subscription> m_subscriptions;
++};
++
++} // namespace fm
+diff --git a/src/views/gridview.cpp b/src/views/gridview.cpp
+index 291b503..22c5c5f 100644
+--- a/src/views/gridview.cpp
++++ b/src/views/gridview.cpp
+@@ -166,10 +166,12 @@ protected:
+         layoutIcon({centeredStart(width, iconItemWidth), kSmallSpacing, iconItemWidth, iconSize}, 16);
+         updateThumbnailTint();
+ 
+-        const double labelWidth = cellWidth - kLabelInset;
++        const double labelWidth = cellWidth - kLabelInset - tagInset();
+         const double labelHeight = m_label->heightForWidth(labelWidth);
+-        m_label->setGeometry({centeredStart(width, labelWidth), kSmallSpacing + iconSize + kSmallSpacing, labelWidth,
+-                              labelHeight});
++        // The dots and the name stand in the middle together.
++        m_label->setGeometry({centeredStart(width, labelWidth + tagInset()) + tagInset(),
++                              kSmallSpacing + iconSize + kSmallSpacing, labelWidth, labelHeight});
++        layoutTags();
+     }
+ 
+ private:
+@@ -191,12 +193,13 @@ private:
+         const double iconItemWidth = iconSize + kLargeSpacing * 2;
+         layoutIcon({0, kSmallSpacing, iconItemWidth, iconSize}, 16);
+         updateThumbnailTint();
+-        const double labelWidth = std::max(0.0, geometry().width - iconItemWidth);
++        const double labelWidth = std::max(0.0, geometry().width - iconItemWidth - tagInset());
+         const double labelHeight = m_label->heightForWidth(labelWidth);
+         const double y = kSmallSpacing + (iconSize - labelHeight) / 2;
+         const ui::Window* window = this->window();
+         const double scale = window ? window->scale() : 1;
+         m_label->setGeometry({iconItemWidth, std::round(y * scale) / scale, labelWidth, labelHeight});
++        layoutTags();
+     }
+ 
+     FolderGridView* m_grid;
+diff --git a/src/views/icongridview.cpp b/src/views/icongridview.cpp
+index 990b32f..72c9a29 100644
+--- a/src/views/icongridview.cpp
++++ b/src/views/icongridview.cpp
+@@ -5,6 +5,7 @@
+ #include "core/thumbnails.h"
+ #include "model/foldermodel.h"
+ #include "views/style.h"
++#include "views/tagdots.h"
+ 
+ #include "ui/cell_layout.h"
+ #include "ui/icon.h"
+@@ -138,6 +139,9 @@ void IconGridView::paintDragItem(int, ui::Painter&, const ui::RectF&)
+ {
+ }
+ 
++// Clear of the selection behind the name.
++static constexpr double kTagSpacing = 6;
++
+ IconItem::IconItem(IconGridView* view, double selectionHPadding, double selectionVPadding)
+     : m_view(view)
+     , m_selectionHPadding(selectionHPadding)
+@@ -165,6 +169,9 @@ void IconItem::addLabelView()
+     m_label->setWrap(true);
+     m_label->setTextAlignment(ui::Label::TextAlignment::Center);
+     m_label->setElide(ui::Label::Elide::Right);
++    m_tags = addChild<TagDots>();
++    m_tags->setName("tagDots");
++    m_tags->setVisible(false);
+ }
+ 
+ void IconItem::recycle()
+@@ -229,6 +236,8 @@ void IconItem::bind(int index, int row)
+     m_label->setVisible(labelShown);
+     if (bindItem(*item, row))
+         changed = true;
++    if (m_tags->setTags(item->tags))
++        changed = true;
+     if (!changed)
+         return;
+     requestLayout();
+@@ -340,6 +349,24 @@ void IconItem::paint(ui::Painter& painter)
+     }
+ }
+ 
++double IconItem::tagInset() const
++{
++    return m_tags->width() > 0 ? m_tags->width() + kTagSpacing : 0;
++}
++
++void IconItem::layoutTags()
++{
++    const auto line = m_label->lineGeometry(0);
++    if (m_tags->width() <= 0 || !line)
++        return;
++    const ui::RectF box = m_label->geometry();
++    const double lineWidth = std::min(box.width, line->width);
++    const double x = m_labelLeading ? box.x + lineWidth + kTagSpacing
++                                    : box.x + (box.width - lineWidth) / 2 - kTagSpacing - m_tags->width();
++    m_tags->setGeometry({std::round(x), std::round(box.y + line->top + (line->height - TagDots::size) / 2),
++                         m_tags->width(), TagDots::size});
++}
++
+ double IconItem::paintedWidth() const
+ {
+     double width = 0;
+diff --git a/src/views/icongridview.h b/src/views/icongridview.h
+index 927c572..8c52401 100644
+--- a/src/views/icongridview.h
++++ b/src/views/icongridview.h
+@@ -24,6 +24,7 @@ class ThemeIcon;
+ namespace fm {
+ 
+ class IconItem;
++class TagDots;
+ 
+ // What the browser's grid and the desktop share: icon items on cells, made
+ // for the cells that show and reused for others.
+@@ -100,6 +101,10 @@ protected:
+     void layoutIcon(const ui::RectF& iconItem, double emblemSize);
+     void paint(ui::Painter& painter) override;
+     double paintedWidth() const;
++    // What the dots before the name take from its width; the dots are placed
++    // once the name is.
++    double tagInset() const;
++    void layoutTags();
+ 
+     IconGridView* m_view;
+     int m_index = -1;
+@@ -110,6 +115,7 @@ protected:
+     ui::ImageView* m_thumbnail = nullptr;
+     ui::ThemeIcon* m_overlay = nullptr;
+     ui::Label* m_label = nullptr;
++    TagDots* m_tags = nullptr;
+     // The name starts at its box's start instead of its centre.
+     bool m_labelLeading = false;
+ 
+diff --git a/src/views/listview.cpp b/src/views/listview.cpp
+index cc10f1c..46ee96d 100644
+--- a/src/views/listview.cpp
++++ b/src/views/listview.cpp
+@@ -7,6 +7,7 @@
+ #include "core/thumbnails.h"
+ #include "model/foldermodel.h"
+ #include "views/style.h"
++#include "views/tagdots.h"
+ 
+ #include "base/i18n.h"
+ #include "ui/color_provider.h"
+@@ -320,6 +321,9 @@ public:
+         m_emblem->setImageProviderLookup(true);
+         m_name = addChild<ui::Label>();
+         m_name->setElide(ui::Label::Elide::Middle);
++        m_tags = addChild<TagDots>();
++        m_tags->setName("tagDots");
++        m_tags->setVisible(false);
+         for (ui::Label*& label : m_columns) {
+             label = addChild<ui::Label>();
+             label->setElide(ui::Label::Elide::Right);
+@@ -394,6 +398,9 @@ public:
+         m_name->setColor(primary);
+         m_name->setOpacity(textOpacity);
+         m_name->setVisible(m_list->renamingIndex() != index);
++        m_tags->setHighlighted(highlighted);
++        if (m_tags->setTags(item->tags))
++            requestLayout();
+ 
+         m_chevron->setVisible(showsChevron());
+         m_chevron->setColor(secondary);
+@@ -415,6 +422,7 @@ public:
+     {
+         const double cellPadding = m_boundColumns.cellPadding;
+         return cellPadding + ListColumns::iconSize + kSmallSpacing + 2 + std::ceil(m_name->sizeHint().width)
++                + (m_tags->width() > 0 ? kSmallSpacing + m_tags->width() : 0)
+                 + (showsChevron() ? kSmallSpacing + kChevronSize : 0) + cellPadding;
+     }
+ 
+@@ -443,6 +451,11 @@ protected:
+             m_chevron->setGeometry({nameRight, centeredStart(height, kChevronSize), kChevronSize, kChevronSize});
+             nameRight -= kSmallSpacing;
+         }
++        if (const double dots = m_tags->width(); dots > 0) {
++            nameRight -= dots;
++            m_tags->setGeometry({nameRight, centeredStart(height, TagDots::size), dots, TagDots::size});
++            nameRight -= kSmallSpacing;
++        }
+         const ui::SizeF nameHint = m_name->sizeHint();
+         m_name->setGeometry({nameX, centeredStart(height, nameHint.height), std::max(0.0, nameRight - nameX),
+                              nameHint.height});
+@@ -625,6 +638,7 @@ private:
+     ui::ImageView* m_thumbnail;
+     ui::ThemeIcon* m_emblem;
+     ui::Label* m_name;
++    TagDots* m_tags;
+     // Original location, size, kind, date.
+     ui::Label* m_columns[4];
+     // Marks a folder in a column.
+diff --git a/src/views/mainmenu.cpp b/src/views/mainmenu.cpp
+index 6fd550b..fbc5a9c 100644
+--- a/src/views/mainmenu.cpp
++++ b/src/views/mainmenu.cpp
+@@ -49,7 +49,7 @@ void ActionRows::update()
+     // Without a selection the folder's actions apply to the folder itself;
+     // these act on selected items only.
+     static const std::set<std::string> onSelection {"open", "openWith", "showInFolder", "rename",
+-                                                    "compress", "trash", "restore", "del"};
++                                                    "compress", "trash", "restore", "del", "tags"};
+     for (const Row& row : m_rows) {
+         const FolderModel::Action& action = model->action(row.name);
+         row.menu->setItemText(row.index, action.text);
+diff --git a/src/views/previewcolumn.cpp b/src/views/previewcolumn.cpp
+index 256bd59..21c8b92 100644
+--- a/src/views/previewcolumn.cpp
++++ b/src/views/previewcolumn.cpp
+@@ -56,6 +56,14 @@ PreviewColumn::PreviewColumn()
+     }
+ }
+ 
++void PreviewColumn::setParts(Parts parts)
++{
++    m_parts = parts;
++    for (ui::Label* label : {m_name, m_details, m_heading})
++        label->setVisible(parts != Parts::Picture);
++    requestLayout();
++}
++
+ void PreviewColumn::setItem(const FileItemPtr& item, const std::string& kind, bool thumbnail)
+ {
+     const bool sameFile = m_item && m_item->path == item->path && thumbnail == m_thumbnail;
+@@ -83,7 +91,7 @@ void PreviewColumn::setItem(const FileItemPtr& item, const std::string& kind, bo
+         {tr("Last opened"), item->accessed},
+     };
+     for (size_t i = 0; i < m_rows.size(); ++i) {
+-        m_rows[i].shown = times[i].second > 0;
++        m_rows[i].shown = m_parts != Parts::Picture && times[i].second > 0;
+         m_rows[i].title->setText(times[i].first);
+         m_rows[i].value->setText(dates::columnTime(times[i].second));
+         m_rows[i].title->setVisible(m_rows[i].shown);
+@@ -164,6 +172,15 @@ void PreviewColumn::layout()
+         return;
+     const double width = std::max(0.0, geometry().width - 2 * kMargin);
+     double y = geometry().height - m_bottomInset - kMargin;
++    const double top = m_topInset + kMargin;
++    if (m_parts == Parts::Information) {
++        // From the top, as far as it takes.
++        double needed = 4 + m_heading->sizeHint().height + 12 + m_details->sizeHint().height + 2
++                + m_name->heightForWidth(width);
++        for (const Row& row : m_rows)
++            needed += row.shown ? kRowHeight : 0;
++        y = std::min(y, top + needed);
++    }
+     // From the bottom: the picture has what is left.
+     for (auto row = m_rows.rbegin(); row != m_rows.rend(); ++row) {
+         if (!row->shown)
+@@ -182,12 +199,18 @@ void PreviewColumn::layout()
+         label->setGeometry({kMargin, y, width, height});
+         y -= gap;
+     };
+-    y -= 4;
+-    place(m_heading, m_heading->sizeHint().height, 12);
+-    place(m_details, m_details->sizeHint().height, 2);
+-    place(m_name, m_name->heightForWidth(width), kMargin);
++    if (m_parts != Parts::Picture) {
++        y -= 4;
++        place(m_heading, m_heading->sizeHint().height, 12);
++        place(m_details, m_details->sizeHint().height, 2);
++        place(m_name, m_name->heightForWidth(width), kMargin);
++    }
++    if (m_parts == Parts::Information) {
++        m_picture->setVisible(false);
++        m_icon->setVisible(false);
++        return;
++    }
+ 
+-    const double top = m_topInset + kMargin;
+     const ui::SizeF area {width, std::max(kMinimumPicture, y - top)};
+     loadPicture(area);
+     const bool pictured = m_pictureSize.width > 0;
+diff --git a/src/views/previewcolumn.h b/src/views/previewcolumn.h
+index 272113a..6966cc4 100644
+--- a/src/views/previewcolumn.h
++++ b/src/views/previewcolumn.h
+@@ -29,6 +29,14 @@ public:
+ 
+     PreviewColumn();
+ 
++    // The gallery has the picture and what is known in places of their own.
++    enum class Parts {
++        Both,
++        Picture,
++        Information,
++    };
++    void setParts(Parts parts);
++
+     // The kind as the list's column has it; thumbnail when the file has one.
+     void setItem(const FileItemPtr& item, const std::string& kind, bool thumbnail);
+     void setInsets(double top, double bottom);
+@@ -52,6 +60,7 @@ private:
+     // Whether the file's picture is bigger than the one that is there.
+     bool canGrow() const;
+ 
++    Parts m_parts = Parts::Both;
+     FileItemPtr m_item;
+     bool m_thumbnail = false;
+     double m_topInset = 0;
+diff --git a/src/views/sidebar.cpp b/src/views/sidebar.cpp
+index ee981ee..f359bbe 100644
+--- a/src/views/sidebar.cpp
++++ b/src/views/sidebar.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "views/sidebar.h"
+ #include "core/drop.h"
++#include "core/tags.h"
+ #include "dialogs/placesdialogs.h"
+ #include "model/places.h"
+ #include "views/style.h"
+@@ -197,6 +198,7 @@ protected:
+             row.rect = {0, y, width, rowHeight};
+             const bool checked = i == m_selected;
+             const ui::Color color = !active ? theme.disabledText : checked ? theme.highlight : theme.text;
++            row.icon->setVisible(!place.isTag());
+             row.icon->setIconName(place.iconName);
+             row.icon->setColor(color);
+             const double iconX = snap(inset + kSmallSpacing);
+@@ -260,6 +262,18 @@ protected:
+                                     rejected ? style::kDanger : theme.highlight);
+         }
+ 
++        for (int i = 0; i < places.count() && size_t(i) < m_rows.size(); ++i) {
++            if (!places.at(i).isTag())
++                continue;
++            const ui::RectF icon = m_rows[size_t(i)].icon->geometry();
++            const double size = snap(12);
++            const ui::RectF dot {icon.x + snap((icon.width - size) / 2), icon.y + snap((icon.height - size) / 2), size, size};
++            const auto color = tags::color(tags::tagOf(places.at(i).url));
++            painter.drawRoundedRect(dot, {size / 2, 0, ui::Corners::Circular},
++                                    color ? ui::Color::rgb(*color) : ui::Color {0, 0, 0, 0}, color ? 0 : 1,
++                                    theme.disabledText);
++        }
++
+         // Where a dragged folder would be pinned among the favourites.
+         if (m_dropIndex >= 0) {
+             const double x = inset + kSmallSpacing;
+@@ -387,6 +401,10 @@ protected:
+                     places.removeFavorite(current);
+             });
+         }
++        if (place.isTag() && !tags::color(tags::tagOf(place.url))) {
++            m_menu->addSeparator();
++            m_menu->addItem(tr("Remove from Sidebar"), [tag = tags::tagOf(place.url)] { tags::forget(tag); });
++        }
+         if (eject || unmount)
+             m_menu->addSeparator();
+         if (eject) {
+@@ -566,7 +584,8 @@ SideBar::SideBar(double headerHeight)
+         if (onClicked)
+             onClicked(path);
+     }));
+-    m_list->rebuild();
++    m_subscriptions.push_back(tags::knownChanged().connect([this] { m_places->showTags(); }));
++    m_places->showTags();
+ }
+ 
+ SideBar::~SideBar() = default;
+diff --git a/src/views/tagdots.cpp b/src/views/tagdots.cpp
+new file mode 100644
+index 0000000..a0da72d
+--- /dev/null
++++ b/src/views/tagdots.cpp
+@@ -0,0 +1,58 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "views/tagdots.h"
++#include "core/tags.h"
++#include "views/style.h"
++
++#include "ui/painter.h"
++#include "ui/theme.h"
++
++namespace fm {
++
++static constexpr size_t kMaximum = 3;
++static constexpr double kStep = 5;
++
++bool TagDots::setTags(const std::vector<std::string>& tags)
++{
++    std::vector<ui::Color> colors;
++    for (const std::string& tag : tags) {
++        if (const auto color = tags::color(tag))
++            colors.push_back(ui::Color::rgb(*color));
++    }
++    if (colors.size() > kMaximum)
++        colors.erase(colors.begin(), colors.end() - kMaximum);
++    if (colors == m_colors)
++        return false;
++    const double before = width();
++    m_colors = std::move(colors);
++    setVisible(!m_colors.empty());
++    requestPaint();
++    return width() != before;
++}
++
++void TagDots::setHighlighted(bool highlighted)
++{
++    if (highlighted == m_highlighted)
++        return;
++    m_highlighted = highlighted;
++    requestPaint();
++}
++
++double TagDots::width() const
++{
++    return m_colors.empty() ? 0 : size + double(m_colors.size() - 1) * kStep;
++}
++
++void TagDots::paint(ui::Painter& painter)
++{
++    // The newest on top, at the end, each set apart by a rim.
++    for (size_t i = 0; i < m_colors.size(); ++i) {
++        const ui::Color rim = m_highlighted       ? style::selectedTextColor()
++                              : m_colors.size() > 1 ? ui::Theme::current().secondBackground
++                                                    : m_colors[i];
++        painter.drawRoundedRect({double(i) * kStep, 0, size, size}, {size / 2, 0, ui::Corners::Circular}, m_colors[i], 1,
++                                rim);
++    }
++}
++
++} // namespace fm
+diff --git a/src/views/tagdots.h b/src/views/tagdots.h
+new file mode 100644
+index 0000000..3bf0f79
+--- /dev/null
++++ b/src/views/tagdots.h
+@@ -0,0 +1,39 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "core/common.h"
++
++#include "ui/geometry.h"
++#include "ui/view.h"
++
++#include <string>
++#include <vector>
++
++namespace fm {
++
++// A file's tags beside its name: a dot for each colour, the last three, one
++// over the other. Tags without a colour show nothing.
++class TagDots : public ui::View
++{
++public:
++    static constexpr double size = 10;
++
++    // Returns whether the width changed.
++    bool setTags(const std::vector<std::string>& tags);
++    // On a selected row: a white rim keeps a dot of the selection's own colour visible.
++    void setHighlighted(bool highlighted);
++    // 0 without a dot.
++    double width() const;
++
++    ui::SizeF sizeHint() const override { return {width(), size}; }
++
++protected:
++    void paint(ui::Painter& painter) override;
++
++private:
++    std::vector<ui::Color> m_colors;
++    bool m_highlighted = false;
++};
++
++} // namespace fm
+diff --git a/src/views/viewmodebuttons.cpp b/src/views/viewmodebuttons.cpp
+index cd786c6..3a7b42f 100644
+--- a/src/views/viewmodebuttons.cpp
++++ b/src/views/viewmodebuttons.cpp
+@@ -70,6 +70,8 @@ protected:
+             paintGrid(painter, bounds, ink);
+         } else if (m_mode == Preferences::Columns) {
+             paintColumns(painter, bounds, ink);
++        } else if (m_mode == Preferences::Gallery) {
++            paintGallery(painter, bounds, ink);
+         } else {
+             painter.translate({(bounds.x + bounds.width / 2.0) / painter.scale() - painter.offset().x,
+                                (bounds.y + bounds.height / 2.0) / painter.scale() - painter.offset().y});
+@@ -118,6 +120,26 @@ private:
+             painter.fillRect(box(left + i * (column + stroke), top + stroke, stroke, height - 2 * stroke), ink);
+     }
+ 
++    // A picture over a row of small ones.
++    static void paintGallery(ui::Painter& painter, ui::Rect bounds, ui::Color ink)
++    {
++        const double scale = painter.scale();
++        const int stroke = painter.borderWidth(0.9);
++        const int dot = int(std::round(2 * scale));
++        const int gap = int(std::round(1.5 * scale));
++        const int width = 4 * dot + 3 * gap;
++        const int picture = int(std::round(7 * scale));
++        const int left = bounds.x + (bounds.width - width) / 2;
++        const int top = bounds.y + (bounds.height - picture - gap - dot) / 2;
++        const auto box = [&](int x, int y, int w, int h) {
++            return ui::RectF {x / scale - painter.offset().x, y / scale - painter.offset().y, w / scale, h / scale};
++        };
++        painter.multiplyOpacity(std::min(1.0, 0.9 * scale / stroke));
++        painter.strokeRoundedRect(box(left, top, width, picture), 1.5, ink, stroke, ui::Corners::Circular);
++        for (int i = 0; i < 4; ++i)
++            painter.fillRect(box(left + i * (dot + gap), top + picture + gap, dot, dot), ink);
++    }
++
+     Preferences::ViewMethod m_mode;
+     ui::Path m_outline;
+     ui::Path m_dots;
+@@ -132,6 +154,8 @@ ViewModeButtons::ViewModeButtons()
+     m_list->setName("listButton");
+     m_columns = addChild<ViewModeButton>(Preferences::Columns);
+     m_columns->setName("columnsButton");
++    m_gallery = addChild<ViewModeButton>(Preferences::Gallery);
++    m_gallery->setName("galleryButton");
+     m_icons->onClicked = [this] {
+         if (!m_icons->isChecked())
+             choose(Preferences::Grid);
+@@ -142,6 +166,7 @@ ViewModeButtons::ViewModeButtons()
+             choose(Preferences::List);
+     };
+     m_columns->onClicked = [this] { choose(Preferences::Columns); };
++    m_gallery->onClicked = [this] { choose(Preferences::Gallery); };
+     retranslate();
+ }
+ 
+@@ -156,6 +181,7 @@ void ViewModeButtons::retranslate()
+     m_icons->setToolTip(tr("as Icons"));
+     m_list->setToolTip(tr("as List"));
+     m_columns->setToolTip(tr("as Columns"));
++    m_gallery->setToolTip(tr("as Gallery"));
+ }
+ 
+ void ViewModeButtons::updateMode(bool arranged, bool trash)
+@@ -171,15 +197,17 @@ void ViewModeButtons::updateMode(bool arranged, bool trash)
+     }
+     m_list->setChecked(method == Preferences::List);
+     m_columns->setChecked(method == Preferences::Columns);
++    m_gallery->setChecked(method == Preferences::Gallery);
+     // The grid also stands in for a method this version does not know.
+-    m_icons->setChecked(!m_list->isChecked() && !m_columns->isChecked());
++    m_icons->setChecked(!m_list->isChecked() && !m_columns->isChecked() && !m_gallery->isChecked());
+     m_list->setEnabled(!arranged);
+     m_columns->setEnabled(!arranged);
++    m_gallery->setEnabled(!arranged);
+ }
+ 
+ ui::SizeF ViewModeButtons::sizeHint() const
+ {
+-    return {(m_columns->isVisible() ? 3 : 2) * kItemWidth + 2 * kEndPadding, kHeight};
++    return {(m_columns->isVisible() ? 4 : 3) * kItemWidth + 2 * kEndPadding, kHeight};
+ }
+ 
+ ui::RectF ViewModeButtons::visualRect() const
+@@ -192,6 +220,7 @@ void ViewModeButtons::layout()
+     m_icons->setGeometry({kEndPadding, 0, kItemWidth, kHeight});
+     m_list->setGeometry({kEndPadding + kItemWidth, 0, kItemWidth, kHeight});
+     m_columns->setGeometry({kEndPadding + 2 * kItemWidth, 0, kItemWidth, kHeight});
++    m_gallery->setGeometry({kEndPadding + (m_columns->isVisible() ? 3 : 2) * kItemWidth, 0, kItemWidth, kHeight});
+ }
+ 
+ void ViewModeButtons::paint(ui::Painter& painter)
+diff --git a/src/views/viewmodebuttons.h b/src/views/viewmodebuttons.h
+index 1b24f63..dc53402 100644
+--- a/src/views/viewmodebuttons.h
++++ b/src/views/viewmodebuttons.h
+@@ -40,6 +40,7 @@ private:
+     ui::HeaderButton* m_icons;
+     ui::HeaderButton* m_list;
+     ui::HeaderButton* m_columns;
++    ui::HeaderButton* m_gallery;
+ };
+ 
+ } // namespace fm
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 8ca4301..bf467e2 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -29,7 +29,7 @@ target_link_libraries(permissions-tests PRIVATE fm-core GTest::gtest_main)
+ gtest_discover_tests(permissions-tests)
+ 
+ # The models and the UI on a headless application, on a bus of their own.
+-add_executable(filemanager-tests testmain.cpp batchrename_test.cpp chooser_test.cpp foldermodel_test.cpp places_test.cpp preview_test.cpp
++add_executable(filemanager-tests testmain.cpp batchrename_test.cpp chooser_test.cpp foldermodel_test.cpp gallery_test.cpp places_test.cpp tags_test.cpp preview_test.cpp
+     launcher_test.cpp positioner_test.cpp shortcut_test.cpp header_test.cpp gridcolumns_test.cpp columnview_test.cpp
+     previewclient_test.cpp drop_test.cpp dsstore_test.cpp diskimagewindow_test.cpp properties_test.cpp
+     openwith_test.cpp quicklook_test.cpp mainmenu_test.cpp network_test.cpp toolbar_test.cpp timetravel_test.cpp
+diff --git a/tests/fileoperationsdaemon_test.cpp b/tests/fileoperationsdaemon_test.cpp
+index 6633ad8..2b0ed46 100644
+--- a/tests/fileoperationsdaemon_test.cpp
++++ b/tests/fileoperationsdaemon_test.cpp
+@@ -17,6 +17,7 @@
+ #include <filesystem>
+ #include <functional>
+ #include <sys/stat.h>
++#include <sys/xattr.h>
+ #include <thread>
+ 
+ using namespace cutefish::base;
+@@ -501,6 +502,29 @@ TEST_F(FileOperationsDaemonTest, SplitArchiveWithoutFirstPartFails)
+     EXPECT_EQ(entries(directory.path()), (std::vector<std::string> {"data.7z.002", "data.7z.003"}));
+ }
+ 
++// A copy keeps what the user gave the file, its tags among it.
++TEST_F(FileOperationsDaemonTest, CopiesKeepTags)
++{
++    file::TemporaryDirectory directory(paths::runtimeDirectory(), "tags");
++    const std::string folder = directory.path() + "/folder";
++    ASSERT_EQ(::mkdir(folder.c_str(), 0700), 0);
++    ASSERT_TRUE(file::writeAtomically(folder + "/a", "a"));
++    if (::setxattr(folder.c_str(), "user.xdg.tags", "Blue", 4, 0) != 0)
++        GTEST_SKIP() << "no extended attributes here";
++    ASSERT_EQ(::setxattr((folder + "/a").c_str(), "user.xdg.tags", "Red,Work", 8, 0), 0);
++    ASSERT_EQ(::mkdir((directory.path() + "/to").c_str(), 0700), 0);
++    const std::string task = submit(0, {url::fromLocalFile(folder)}, url::fromLocalFile(directory.path() + "/to"), 0);
++    ASSERT_FALSE(task.empty());
++    ASSERT_EQ(waitForFinish(task).at("errorCode").value<int32_t>(), 0);
++    const auto tags = [](const std::string& path) {
++        char value[64];
++        const ssize_t size = ::getxattr(path.c_str(), "user.xdg.tags", value, sizeof value);
++        return std::string(value, size_t(std::max<ssize_t>(size, 0)));
++    };
++    EXPECT_EQ(tags(directory.path() + "/to/folder"), "Blue");
++    EXPECT_EQ(tags(directory.path() + "/to/folder/a"), "Red,Work");
++}
++
+ // Several renames in one task: names handed on, and all of it undone and redone in one step.
+ TEST_F(FileOperationsDaemonTest, MovesToNamesOfTheirOwnAreOneStep)
+ {
+diff --git a/tests/gallery_test.cpp b/tests/gallery_test.cpp
+new file mode 100644
+index 0000000..a4f0bdd
+--- /dev/null
++++ b/tests/gallery_test.cpp
+@@ -0,0 +1,87 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "testutil.h"
++
++#include "core/preferences.h"
++#include "model/foldermodel.h"
++#include "views/galleryview.h"
++
++#include "base/event_loop.h"
++#include "base/url.h"
++#include "ui/application.h"
++#include "ui/bitmap.h"
++#include "ui/image.h"
++#include "ui/keys.h"
++#include "ui/test_input.h"
++#include "ui/window.h"
++
++#include <gtest/gtest.h>
++
++#include <cstdlib>
++#include <filesystem>
++
++using namespace cutefish;
++using namespace fm;
++
++static base::EventLoop& loop()
++{
++    return *base::EventLoop::current();
++}
++
++static void picture(ui::Window& window, const char* name)
++{
++    const ui::Image image = window.grab();
++    if (const char* shots = std::getenv("SHOTS"))
++        image.savePng(std::string(shots) + "/gallery-" + name + ".png");
++}
++
++TEST(GalleryTest, ShowsTheSelectedFileAndWalksTheStrip)
++{
++    fmtest::TemporaryDir directory;
++    for (int i = 10; i < 50; ++i)
++        ASSERT_TRUE(fmtest::writeFile(directory.filePath("file" + std::to_string(i) + ".txt")));
++    std::filesystem::create_directory(directory.filePath("folder"));
++    FolderModel model;
++    model.setUrl(directory.path());
++    ui::Window window;
++    auto content = std::make_unique<GalleryView>(model);
++    GalleryView& view = *content;
++    window.setContentView(std::move(content));
++    window.resize({900, 600});
++    window.show();
++    view.setInsets(40, 0);
++    ASSERT_TRUE(fmtest::runUntil(loop(), [&] { return model.status() == FolderModel::Status::Ready && model.count() == 41; }));
++    window.grab();
++    // An opened folder starts on its first file.
++    EXPECT_EQ(model.selectedRows(), std::vector<int> {0});
++    GalleryStrip& strip = *view.strip();
++    EXPECT_GT(strip.cellRect(40).x, 900);
++
++    const auto press = [&](int key) {
++        ui::KeyEvent event;
++        event.key = key;
++        strip.sendKey(event);
++    };
++    press(ui::key::Right);
++    EXPECT_EQ(model.selectedRows(), std::vector<int> {1});
++    press(ui::key::Left);
++    press(ui::key::Left);
++    EXPECT_EQ(model.selectedRows(), std::vector<int> {0});
++    for (int i = 0; i < 40; ++i)
++        press(ui::key::Right);
++    EXPECT_EQ(model.selectedRows(), std::vector<int> {40});
++    // The strip came along.
++    EXPECT_GT(strip.scrollPosition().x, 0);
++    picture(window, "end");
++
++    strip.setScrollPosition({0, 0});
++    window.grab();
++    const ui::RectF cell = strip.cellRect(2);
++    const double y = strip.geometry().y + cell.y + cell.height / 2;
++    ui::TestInput::click(window, {cell.x + cell.width / 2, y});
++    EXPECT_EQ(model.selectedRows(), std::vector<int> {2});
++    picture(window, "start");
++    Preferences::instance().setShowPreview(false);
++    picture(window, "noinformation");
++    Preferences::instance().setShowPreview(true);
++}
+diff --git a/tests/header_test.cpp b/tests/header_test.cpp
+index 0a1211d..319e36a 100644
+--- a/tests/header_test.cpp
++++ b/tests/header_test.cpp
+@@ -84,9 +84,10 @@ TEST(HeaderTest, ViewModeButtonsSwitchAndFollowPreferences)
+     auto* icons = dynamic_cast<ui::HeaderButton*>(findView(window.contentView(), "iconsButton"));
+     auto* list = dynamic_cast<ui::HeaderButton*>(findView(window.contentView(), "listButton"));
+     auto* columns = dynamic_cast<ui::HeaderButton*>(findView(window.contentView(), "columnsButton"));
++    auto* gallery = findView(window.contentView(), "galleryButton");
+     auto* search = findView(window.contentView(), "searchButton");
+     auto* back = findView(window.contentView(), "backButton");
+-    ASSERT_TRUE(icons && list && columns && search && back);
++    ASSERT_TRUE(icons && list && columns && gallery && search && back);
+     const auto center = [](ui::View* view) {
+         return view->mapToWindow({view->geometry().width / 2, view->geometry().height / 2});
+     };
+@@ -103,7 +104,8 @@ TEST(HeaderTest, ViewModeButtonsSwitchAndFollowPreferences)
+         EXPECT_EQ(center(list).x - center(icons).x, icons->geometry().width);
+         EXPECT_EQ(center(columns).x - center(list).x, list->geometry().width);
+         auto* group = icons->parent();
+-        EXPECT_EQ(center(group).x, (center(icons).x + center(columns).x) / 2);
++        EXPECT_EQ(center(gallery).x - center(columns).x, list->geometry().width);
++        EXPECT_EQ(center(group).x, (center(icons).x + center(gallery).x) / 2);
+         const double gap = search->mapToWindow({}).x - group->mapToWindow({group->geometry().width, 0}).x;
+         EXPECT_DOUBLE_EQ(gap, 6);
+     }
+@@ -423,9 +425,9 @@ TEST(HeaderTest, DigitsChooseTheView)
+     digit('3');
+     EXPECT_EQ(preferences.viewMethod(), fm::Preferences::Columns);
+     EXPECT_EQ(folderWindow.currentPage()->view()->name(), "FolderColumnView");
+-    // The gallery's in the Finder.
+     digit('4');
+-    EXPECT_EQ(preferences.viewMethod(), fm::Preferences::Columns);
++    EXPECT_EQ(preferences.viewMethod(), fm::Preferences::Gallery);
++    EXPECT_EQ(folderWindow.currentPage()->view()->name(), "galleryStrip");
+     digit('2');
+     EXPECT_EQ(preferences.viewMethod(), fm::Preferences::List);
+     digit('1');
+diff --git a/tests/tags_test.cpp b/tests/tags_test.cpp
+new file mode 100644
+index 0000000..c2afc4a
+--- /dev/null
++++ b/tests/tags_test.cpp
+@@ -0,0 +1,207 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "testutil.h"
++
++#include "core/config.h"
++#include "core/standardfolders.h"
++#include "core/tags.h"
++#include "dialogs/tagsdialog.h"
++#include "model/foldermodel.h"
++#include "model/places.h"
++#include "views/foldermenu.h"
++#include "views/gridview.h"
++#include "views/listview.h"
++#include "views/sidebar.h"
++
++#include "base/event_loop.h"
++#include "base/url.h"
++#include "ui/application.h"
++#include "ui/drag.h"
++#include "ui/image.h"
++#include "ui/menu.h"
++#include "ui/test_input.h"
++#include "ui/window.h"
++
++#include <gtest/gtest.h>
++
++#include <algorithm>
++#include <cstdlib>
++#include <filesystem>
++
++#include <unistd.h>
++
++using namespace cutefish;
++using namespace fm;
++using Names = std::vector<std::string>;
++
++namespace {
++
++base::EventLoop& loop()
++{
++    return *base::EventLoop::current();
++}
++
++void picture(ui::Window& window, const char* name)
++{
++    const ui::Image image = window.grab();
++    if (const char* shots = std::getenv("SHOTS"))
++        image.savePng(std::string(shots) + "/tags-" + name + ".png");
++}
++
++class TagsTest : public ::testing::Test
++{
++protected:
++    void SetUp() override
++    {
++        before = settingsFile();
++        setSettingsFile(settings.filePath("filemanager.conf"));
++        // Of its own: other runs may share the home folder.
++        folder = homePath() + "/tags-test-" + std::to_string(::getpid());
++        std::filesystem::create_directories(folder + "/sub");
++        for (const char* name : {"a.txt", "b.txt", "sub/c.txt"})
++            ASSERT_TRUE(fmtest::writeFile(folder + '/' + name, "x"));
++        if (tags::write(folder + "/a.txt", {"Red"}) != 0)
++            GTEST_SKIP() << "no extended attributes here";
++        tags::write(folder + "/a.txt", {});
++    }
++    void TearDown() override
++    {
++        std::filesystem::remove_all(folder);
++        setSettingsFile(before);
++    }
++    std::string path(const std::string& name) const { return folder + '/' + name; }
++
++    fmtest::TemporaryDir settings;
++    std::string folder;
++    std::string before;
++};
++
++} // namespace
++
++TEST_F(TagsTest, AreKeptInTheFile)
++{
++    EXPECT_EQ(tags::read(path("a.txt")), Names {});
++    EXPECT_EQ(tags::setTag({path("a.txt"), path("b.txt")}, "Red", true), 0);
++    EXPECT_EQ(tags::setTag({path("a.txt")}, "Work", true), 0);
++    EXPECT_EQ(tags::read(path("a.txt")), (Names {"Red", "Work"}));
++    EXPECT_EQ(tags::known().back(), "Work");
++    EXPECT_EQ(tags::known().size(), 8u);
++    EXPECT_EQ(tags::setTag({path("a.txt")}, "Red", false), 0);
++    EXPECT_EQ(tags::read(path("a.txt")), Names {"Work"});
++    tags::forget("Work");
++    EXPECT_EQ(tags::known().size(), 7u);
++    EXPECT_EQ(tags::read(path("a.txt")), Names {"Work"});
++    EXPECT_NE(tags::setTag({path("missing")}, "Red", true), 0);
++}
++
++TEST_F(TagsTest, TypedNames)
++{
++    EXPECT_EQ(tags::fromTitle("  Work "), "Work");
++    EXPECT_EQ(tags::fromTitle("a,b"), "");
++    EXPECT_EQ(tags::fromTitle("  "), "");
++    EXPECT_EQ(tags::tagOf(tags::urlFor("Büro 1/2")), "Büro 1/2");
++}
++
++TEST_F(TagsTest, FolderFollowsAndTheMenuSwitches)
++{
++    FolderModel model;
++    model.setUrl(folder);
++    ASSERT_TRUE(fmtest::runUntil(loop(), [&] { return model.status() == FolderModel::Status::Ready && model.count() == 3; }));
++    const int row = model.rowForUrl(base::url::fromLocalFile(path("a.txt")));
++    model.setSelected(row);
++    model.prepareContextMenu();
++    ASSERT_TRUE(model.action("tags").enabled);
++    model.toggleTag("Green");
++    // Written by another program too: the folder is what is watched.
++    ASSERT_TRUE(fmtest::runUntil(loop(), [&] { return model.taggedCount("Green") == 1; }));
++    model.selectAll();
++    EXPECT_EQ(model.taggedCount("Green"), 1);
++    // Some have it: all get it, then none.
++    model.toggleTag("Green");
++    ASSERT_TRUE(fmtest::runUntil(loop(), [&] { return model.taggedCount("Green") == 3; }));
++    model.toggleTag("Green");
++    ASSERT_TRUE(fmtest::runUntil(loop(), [&] { return model.taggedCount("Green") == 0; }));
++}
++
++TEST_F(TagsTest, ATagListsItsFiles)
++{
++    ASSERT_EQ(tags::setTag({path("a.txt"), path("sub/c.txt")}, "Blue", true), 0);
++    FolderModel model;
++    model.setUrl(tags::urlFor("Blue"));
++    EXPECT_TRUE(model.isTag());
++    EXPECT_EQ(FolderModel::folderName(model.resolvedUrl()), "Blue");
++    ASSERT_TRUE(fmtest::runUntil(loop(), [&] { return model.status() == FolderModel::Status::Ready && model.count() == 2; }));
++    model.setSelected(0);
++    model.prepareContextMenu();
++    EXPECT_TRUE(model.action("showInFolder").visible);
++    EXPECT_TRUE(model.action("trash").enabled);
++    EXPECT_FALSE(model.action("newFolder").visible);
++    // One that loses the tag or goes away leaves the list.
++    tags::setTag({path("a.txt")}, "Blue", false);
++    ASSERT_TRUE(fmtest::runUntil(loop(), [&] { return model.count() == 1; }));
++    std::filesystem::remove(path("sub/c.txt"));
++    ASSERT_TRUE(fmtest::runUntil(loop(), [&] { return model.count() == 0; }));
++    model.setUrl(folder);
++    ASSERT_TRUE(fmtest::runUntil(loop(), [&] { return model.status() == FolderModel::Status::Ready && model.count() == 3; }));
++    EXPECT_FALSE(model.isTag());
++}
++
++TEST_F(TagsTest, SidebarListsThemAndTakesFiles)
++{
++    PlacesModel places(false, settings.filePath("filemanager.conf"));
++    const int before = places.count();
++    places.showTags();
++    ASSERT_EQ(places.count(), before + 7);
++    const Names urls {base::url::fromLocalFile(path("a.txt"))};
++    EXPECT_EQ(places.dropActions(urls, before, ui::CopyAction | ui::MoveAction), uint32_t(ui::CopyAction));
++    EXPECT_TRUE(places.dropInto(urls, before, ui::CopyAction));
++    EXPECT_EQ(tags::read(path("a.txt")), Names {"Red"});
++}
++
++TEST_F(TagsTest, Pictures)
++{
++    tags::setTag({path("a.txt")}, "Red", true);
++    tags::setTag({path("a.txt"), path("sub")}, "Green", true);
++    tags::setTag({path("a.txt")}, "Blue", true);
++    tags::setTag({path("b.txt")}, "Work", true);
++    FolderModel model;
++    model.setUrl(folder);
++    ASSERT_TRUE(fmtest::runUntil(loop(), [&] { return model.status() == FolderModel::Status::Ready && model.count() == 3; }));
++    model.setSelected(0);
++    {
++        ui::Window window;
++        window.setContentView(std::make_unique<FolderGridView>(model));
++        window.resize({700, 300});
++        window.show();
++        picture(window, "grid");
++    }
++    {
++        ui::Window window;
++        window.setContentView(std::make_unique<FolderListView>(model));
++        window.resize({700, 300});
++        window.show();
++        picture(window, "list");
++    }
++    {
++        ui::Window window;
++        window.setContentView(std::make_unique<SideBar>(40));
++        window.resize({220, 760});
++        window.show();
++        picture(window, "sidebar");
++    }
++    model.prepareContextMenu();
++    {
++        ui::Window window;
++        window.setContentView(std::make_unique<ui::View>());
++        window.resize({700, 700});
++        window.show();
++        auto menu = createFolderMenu(model);
++        menu->popup(&window, {10, 10});
++        ASSERT_TRUE(menu->window());
++        picture(*menu->window(), "menu");
++    }
++    FileItemList items {model.item(model.rowForUrl(base::url::fromLocalFile(path("a.txt"))))};
++    TagsDialog dialog(items);
++    dialog.show();
++    picture(*dialog.window(), "dialog");
++}
