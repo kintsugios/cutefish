@@ -1,0 +1,28 @@
+A new login starts with a fresh portal
+
+The user manager outlives a login as long as another session of the user is open, such as one
+over SSH, and the portal with it. After an update that portal is the old, deleted program. The
+compositor lets only programs record the screen whose path it knows, so every recording and
+remote connection was refused until the next start of the computer.
+
+Cutefish's reconnect (portal 00b5828, issue #7, pull request #6) is for a compositor that
+starts again, it doesn't help an old portal. KintsugiOS only: there is no request or pull
+request for this at Cutefish.
+
+diff --git a/session/application.cpp b/session/application.cpp
+index 7623bcb..14369ae 100644
+--- a/session/application.cpp
++++ b/session/application.cpp
+@@ -276,6 +276,12 @@ bool Application::syncDBusEnvironment()
+     if (!systemctl.empty())
+         runSync(systemctl, {"--user", "unset-environment", "GTK_IM_MODULE", "QT_IM_MODULE", "LC_ALL"});
+ 
++    // The user manager can outlive a login, and then so does our portal. After an update it is
++    // the deleted old program, which the compositor doesn't know by its path and refuses the
++    // screen. The next request starts the installed one.
++    if (!systemctl.empty())
++        runSync(systemctl, {"--user", "stop", "xdg-desktop-portal-cutefish.service"});
++
+     return exitCode == 0;
+ }
+ 

@@ -77,6 +77,8 @@ Not submitted yet:
 - a change drawn between two captured frames (`cutefish-compositor/0131`): [compositor #292](https://github.com/cutefishos/cutefish-compositor/pull/292), drop it once merged
 - "Always allow" for screen recording and its list (`cutefish-core/0106`, `xdg-desktop-portal-cutefish/0004`, `settings/0120`): no request there, KintsugiOS only at first
 - several displays in one recording (`cutefish-core/0107`, `xdg-desktop-portal-cutefish/0005`): no request there, KintsugiOS only at first
+- a fresh portal at login (`cutefish-core/0109`): no request for an updated portal; [portal #6](https://github.com/cutefishos/xdg-desktop-portal-cutefish/pull/6) is for a compositor that starts again. KintsugiOS only at first
+- releases in Software Update and one progress bar (`settings/0121`, `cutefish-core/0108`, `cutefish-framework/0103`): no request there, KintsugiOS only at first
 - X11 programs at the next whole scale (`cutefish-compositor/0134`): no request there, KintsugiOS only at first
 - resize edges on other desktops (`cutefish-toolkit/0002`): needs a rebase and a test first
 - the search (`cutefish-compositor/0105`): not as it is, as Cutefish doesn't want it [inside the compositor](https://github.com/cutefishos/cutefish-compositor/pull/89)
