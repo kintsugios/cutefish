@@ -1,0 +1,906 @@
+Restore Files from Time Travel: Other Backup, for a new computer
+
+Asks for the disk or server, its name and password, the computer and its recovery key, and
+hands them to the installer service, which only reads that backup. Needs the package
+kintsugios-time-travel 0.5.0 and its installer service.
+
+diff --git a/po/de.po b/po/de.po
+index fd7e4d2..132daf2 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -590,6 +590,39 @@ msgstr "Verbunden"
+ msgid "Needs a user name; join it after the installation"
+ msgstr "Braucht einen Benutzernamen, später einrichten"
+ 
++msgid "Address"
++msgstr "Adresse"
++
++msgid "nas.local/Backups"
++msgstr "nas.local/Backups"
++
++msgid "Login"
++msgstr "Anmeldung"
++
++msgid "Name"
++msgstr "Name"
++
++msgid "Recovery key"
++msgstr "Wiederherstellungsschlüssel"
++
++msgid "Whose Backup Is It?"
++msgstr "Von welchem Computer ist das Backup?"
++
++msgid "Where Is the Backup?"
++msgstr "Wo ist das Backup?"
++
++msgid "The recovery key was shown when Time Travel was set up on that computer."
++msgstr "Den Wiederherstellungsschlüssel hat Time Travel beim Einrichten dort angezeigt."
++
++msgid "Connect the backup disk, or choose the server in your network. The backup is only read."
++msgstr "Schließe die Backup-Festplatte an oder wähle den Server. Das Backup wird nur gelesen."
++
++msgid "Other Backup…"
++msgstr "Anderes Backup …"
++
++msgid "Search Again"
++msgstr "Erneut suchen"
++
+ #: src/kintsugiospages.cpp
+ msgid "Secured"
+ msgstr "Gesichert"
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 46dae5e..d2cc220 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -4,6 +4,8 @@ pkg_check_modules(InstallerIcu REQUIRED IMPORTED_TARGET icu-uc icu-i18n)
+ add_library(installer-ui STATIC
+     backend.cpp
+     backend.h
++    backuppage.cpp
++    backuppage.h
+     components.cpp
+     components.h
+     encryptionpage.cpp
+diff --git a/src/backend.cpp b/src/backend.cpp
+index a387599..a2fe921 100644
+--- a/src/backend.cpp
++++ b/src/backend.cpp
+@@ -142,6 +142,44 @@ void Backend::loadEarlierFiles(const std::string& language, Rows done)
+     m_statesCall = m_proxy->callAsync("GetEarlierFiles", rowsReply(std::move(done)), language);
+ }
+ 
++void Backend::loadBackupPlaces(const std::string& language, Rows done)
++{
++    if (!m_proxy) {
++        done({}, tr("The system bus cannot be reached."));
++        return;
++    }
++    m_backupCall = m_proxy->callAsync("GetBackupPlaces", rowsReply(std::move(done)), language);
++}
++
++void Backend::openBackupPlace(const std::string& language, const Row& login, Rows done)
++{
++    if (!m_proxy) {
++        done({}, tr("The system bus cannot be reached."));
++        return;
++    }
++    m_backupCall = m_proxy->callAsync("OpenBackupPlace", rowsReply(std::move(done)), language, login);
++}
++
++void Backend::openBackup(const std::string& computer, const std::string& recoveryKey,
++                         std::function<void(std::string error)> done)
++{
++    if (!m_proxy) {
++        done(tr("The system bus cannot be reached."));
++        return;
++    }
++    m_backupCall = m_proxy->callAsync(
++            "OpenBackup",
++            [done = std::move(done)](const dbus::Reply& reply) {
++                std::string problem;
++                if (reply.isError())
++                    problem = reply.error().message;
++                else if (!reply.read(problem))
++                    problem = tr("The installer service gave no answer.");
++                done(problem);
++            },
++            computer, recoveryKey);
++}
++
+ void Backend::loadPrograms(const std::string& language, Rows done)
+ {
+     if (!m_proxy) {
+diff --git a/src/backend.h b/src/backend.h
+index 92f5780..63fcb85 100644
+--- a/src/backend.h
++++ b/src/backend.h
+@@ -50,6 +50,12 @@ public:
+     void loadEarlierStates(const std::string& language, Rows done);
+     // The snapshots and backups of everybody's files, and the locked disks that may have some.
+     void loadEarlierFiles(const std::string& language, Rows done);
++    // Where the backup of another computer can be: kind "disk", "server" or "manual".
++    void loadBackupPlaces(const std::string& language, Rows done);
++    // The computers with a backup there.
++    void openBackupPlace(const std::string& language, const Row& login, Rows done);
++    // Adds the backups of one to the earlier files; an error for the user, or nothing.
++    void openBackup(const std::string& computer, const std::string& recoveryKey, std::function<void(std::string error)> done);
+     void loadKeyboards(const std::string& language, Rows done);
+     void loadPrograms(const std::string& language, Rows done);
+     // Opens an encrypted disk; an error for the user, or nothing.
+@@ -86,6 +92,7 @@ private:
+     cutefish::base::dbus::PendingCall m_connectCall;
+     cutefish::base::dbus::PendingCall m_targetsCall;
+     cutefish::base::dbus::PendingCall m_statesCall;
++    cutefish::base::dbus::PendingCall m_backupCall;
+     cutefish::base::dbus::PendingCall m_keyboardsCall;
+     cutefish::base::dbus::PendingCall m_programsCall;
+     cutefish::base::dbus::PendingCall m_unlockCall;
+diff --git a/src/backuppage.cpp b/src/backuppage.cpp
+new file mode 100644
+index 0000000..06386af
+--- /dev/null
++++ b/src/backuppage.cpp
+@@ -0,0 +1,279 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include "backuppage.h"
++
++#include "base/i18n.h"
++#include "ui/cell_layout.h"
++#include "ui/color_provider.h"
++#include "ui/list_view.h"
++#include "ui/progress_bar.h"
++#include "ui/text_field.h"
++#include "ui/theme.h"
++
++#include <algorithm>
++#include <utility>
++
++using namespace cutefish::ui;
++using cutefish::i18n::tr;
++
++static constexpr double kGap = 12;
++static constexpr double kBusySize = 22;
++static constexpr size_t kRows = 3;
++// With more of them half a row at the list's end says that it scrolls.
++static constexpr double kScrollingRows = 2.5;
++static constexpr int kMessageLines = 2;
++
++BackupPage::BackupPage()
++{
++    setThemeIcon("drive-harddisk");
++    m_card = content()->addChild<Card>();
++    m_card->setClipsChildren(true);
++    m_card->setChildClipRadius(kCardRadius);
++    m_list = m_card->addChild<ListView>();
++    m_list->setCornerRadius(kCardRadius);
++    m_list->setRowHeight(ChoiceRow::kTallHeight);
++    m_list->createItem = [this] {
++        auto row = std::make_unique<ChoiceRow>();
++        row->setCard(m_card);
++        return row;
++    };
++    m_list->bindItem = [this](View* item, size_t index) {
++        auto* choice = static_cast<ChoiceRow*>(item);
++        const Row& row = rows()[index];
++        const std::string kind = valueOf<std::string>(row, "kind");
++        const std::string id = valueOf<std::string>(row, "id");
++        choice->setIconName(kind == "disk"       ? "drive-harddisk-usb"
++                                    : kind == "computer" ? "computer"
++                                                         : "folder-remote");
++        choice->setTitle(valueOf<std::string>(row, "title"));
++        choice->setDetail(valueOf<std::string>(row, "disk"));
++        choice->setEnabled(!m_busy);
++        choice->setSelected(id == selectedId());
++        choice->setSeparatorVisible(index + 1 < rows().size());
++        choice->onClicked = [this, id] { select(id); };
++    };
++    m_form = content()->addChild<FormCard>();
++    m_addressCaption = addLabel(m_form, tr("Address"), 14);
++    m_address = addField(false);
++    // TRANSLATORS: In the empty field for a server and its shared folder.
++    m_address->setPlaceholder(tr("nas.local/Backups"));
++    // TRANSLATORS: Before the fields for the name and the password on a server.
++    m_loginCaption = addLabel(m_form, tr("Login"), 14);
++    m_user = addField(false);
++    m_user->setPlaceholder(tr("Name"));
++    m_password = addField(true);
++    m_password->setPlaceholder(tr("Password"));
++    m_keyCaption = addLabel(m_form, tr("Recovery key"), 14);
++    m_key = addField(false);
++    m_address->onAccepted = [this] { m_user->setFocus(); };
++    m_user->onAccepted = [this] { m_password->setFocus(); };
++    m_password->onAccepted = m_key->onAccepted = [this] {
++        if (onAccepted)
++            onAccepted();
++    };
++    m_message = addLabel(content(), {}, 13);
++    m_message->setTextAlignment(Label::TextAlignment::Center);
++    m_message->setWrap(true);
++    m_message->setMaximumLineCount(kMessageLines);
++    m_message->setElide(Label::Elide::Right);
++    m_busyIndicator = content()->addChild<BusyIndicator>();
++    show();
++}
++
++TextField* BackupPage::addField(bool password)
++{
++    TextField* field = m_form->addTextField();
++    if (password)
++        field->setEchoMode(TextField::EchoMode::Password);
++    field->onTextEdited = [this] {
++        setProblem({});
++        if (onChanged)
++            onChanged();
++    };
++    return field;
++}
++
++void BackupPage::show()
++{
++    setTitle(m_showsComputers ? tr("Whose Backup Is It?") : tr("Where Is the Backup?"));
++    setSubtitle(m_showsComputers
++                        ? tr("The recovery key was shown when Time Travel was set up on that computer.")
++                        : tr("Connect the backup disk, or choose the server in your network. The backup is only read."));
++    m_message->setText({});
++    m_list->setRowCount(rows().size());
++    m_list->reload();
++    requestLayout();
++    if (onChanged)
++        onChanged();
++}
++
++void BackupPage::setLoading()
++{
++    m_loading = true;
++    m_showsComputers = false;
++    m_places.clear();
++    show();
++}
++
++void BackupPage::setPlaces(std::vector<Row> places)
++{
++    m_loading = false;
++    m_places = std::move(places);
++    if (!selected())
++        m_place.clear();
++    show();
++}
++
++void BackupPage::setComputers(std::vector<Row> computers)
++{
++    m_showsComputers = true;
++    m_computers = std::move(computers);
++    m_computer = m_computers.size() == 1 ? valueOf<std::string>(m_computers.front(), "id") : std::string();
++    m_key->setText({});
++    show();
++    if (asksKey())
++        m_key->setFocus();
++}
++
++void BackupPage::showPlaces()
++{
++    m_showsComputers = false;
++    show();
++}
++
++void BackupPage::setBusy(bool busy)
++{
++    m_busy = busy;
++    if (busy)
++        m_message->setText({});
++    for (TextField* field : {m_address, m_user, m_password, m_key})
++        field->setEnabled(!busy);
++    m_list->reload();
++    requestLayout();
++}
++
++void BackupPage::setProblem(std::string problem)
++{
++    m_loading = false;
++    // To type it again at once.
++    if (!problem.empty() && (asksKey() || asksLogin()))
++        (asksKey() ? m_key : m_password)->setFocus();
++    m_message->setText(std::move(problem));
++    requestLayout();
++}
++
++const Row* BackupPage::selected() const
++{
++    const std::string& id = m_showsComputers ? m_computer : m_place;
++    const auto found = std::find_if(rows().begin(), rows().end(),
++                                    [&id](const Row& row) { return valueOf<std::string>(row, "id") == id; });
++    return found == rows().end() ? nullptr : &*found;
++}
++
++bool BackupPage::asksAddress() const
++{
++    return !m_showsComputers && selected() && valueOf<std::string>(*selected(), "kind") == "manual";
++}
++
++bool BackupPage::asksLogin() const
++{
++    return !m_showsComputers && selected() && valueOf<std::string>(*selected(), "kind") != "disk";
++}
++
++bool BackupPage::asksKey() const
++{
++    return m_showsComputers && selected();
++}
++
++void BackupPage::select(const std::string& id)
++{
++    // The password of one server is not for another.
++    if (id != selectedId())
++        (m_showsComputers ? m_key : m_password)->setText({});
++    selectedId() = id;
++    m_message->setText({});
++    m_list->reload();
++    requestLayout();
++    if (asksAddress())
++        m_address->setFocus();
++    else if (asksLogin())
++        m_user->setFocus();
++    else if (asksKey())
++        m_key->setFocus();
++    if (onChanged)
++        onChanged();
++}
++
++bool BackupPage::isComplete() const
++{
++    return selected() && !m_busy && (!asksAddress() || !m_address->text().empty())
++            && (!asksLogin() || !m_user->text().empty()) && (!asksKey() || !m_key->text().empty());
++}
++
++Row BackupPage::login() const
++{
++    using cutefish::base::dbus::Variant;
++    Row row;
++    if (selected())
++        row["id"] = Variant(m_place);
++    if (asksAddress())
++        row["address"] = Variant(m_address->text());
++    if (asksLogin()) {
++        row["user"] = Variant(m_user->text());
++        row["password"] = Variant(m_password->text());
++    }
++    return row;
++}
++
++std::string BackupPage::recoveryKey() const
++{
++    return m_key->text();
++}
++
++// Room for the longest form and a message, so that the list stays where it is.
++double BackupPage::contentHeight() const
++{
++    return kRows * ChoiceRow::kTallHeight + kGap + 2 * kFormRowHeight + kGap
++            + kMessageLines * m_message->sizeHint().height;
++}
++
++void BackupPage::layoutContent()
++{
++    const RectF bounds = content()->localRect();
++    const double height = (rows().size() > kRows ? kScrollingRows : double(rows().size())) * ChoiceRow::kTallHeight;
++    m_card->setVisible(!rows().empty());
++    m_card->setGeometry({0, 0, bounds.width, height});
++    m_list->setGeometry(m_card->localRect());
++
++    const auto place = [&](Label* caption, std::initializer_list<TextField*> fields, bool visible, double y) {
++        caption->setVisible(visible);
++        for (TextField* field : fields)
++            field->setVisible(visible);
++        const SizeF size = caption->sizeHint();
++        const double left = kCardPadding + size.width + kFormCaptionGap;
++        const double top = y + rounding::centeredStart(kFormRowHeight, kFieldHeight);
++        const RectF space {left, top, bounds.width - kCardPadding - left, kFieldHeight};
++        if (fields.size() == 1)
++            (*fields.begin())->setGeometry(space);
++        caption->setGeometry({kCardPadding, top + (*fields.begin())->baseline() - caption->baselineOffset(), size.width,
++                              size.height});
++        return space;
++    };
++    place(m_addressCaption, {m_address}, asksAddress(), 0);
++    const RectF pair = place(m_loginCaption, {m_user, m_password}, asksLogin(), asksAddress() ? kFormRowHeight : 0);
++    m_form->setPairGeometry(m_user, m_password, pair, asksLogin());
++    place(m_keyCaption, {m_key}, asksKey(), 0);
++    const int formRows = int(asksAddress()) + int(asksLogin() || asksKey());
++    m_form->setVisible(formRows > 0);
++    m_form->setRowSeparators(kFormRowHeight);
++    m_form->setGeometry({0, height + kGap, bounds.width, formRows * kFormRowHeight});
++
++    const double y = height + kGap + formRows * kFormRowHeight + (formRows ? kGap : 0);
++    m_message->setColor(accent::red);
++    m_message->setGeometry({0, y, bounds.width, m_message->heightForWidth(bounds.width)});
++    const bool busy = m_loading || m_busy;
++    m_busyIndicator->setVisible(busy);
++    m_busyIndicator->setRunning(busy);
++    const double x = rounding::centeredStart(bounds.width, kBusySize);
++    m_busyIndicator->setGeometry({x, m_loading ? rounding::centeredStart(bounds.height, kBusySize) : y, kBusySize, kBusySize});
++}
+diff --git a/src/backuppage.h b/src/backuppage.h
+new file mode 100644
+index 0000000..da2772a
+--- /dev/null
++++ b/src/backuppage.h
+@@ -0,0 +1,81 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++#pragma once
++
++#include "backend.h"
++#include "components.h"
++
++#include <functional>
++#include <string>
++#include <vector>
++
++namespace cutefish::ui {
++class BusyIndicator;
++class Label;
++class ListView;
++class TextField;
++}
++
++// Finds the backup of another computer, or of this one before it was erased:
++// first where it is, a disk or a server to log in to, then which computer's,
++// and its recovery key.
++class BackupPage : public Page
++{
++public:
++    BackupPage();
++
++    void setLoading();
++    void setPlaces(std::vector<Row> places);
++    void setComputers(std::vector<Row> computers);
++    // Back from the computers, with the place and its login as they were.
++    void showPlaces();
++    bool showsComputers() const { return m_showsComputers; }
++    // Nothing can be changed while the service looks.
++    void setBusy(bool busy);
++    void setProblem(std::string problem);
++
++    // Null while none is chosen.
++    const Row* selected() const;
++    void select(const std::string& id);
++    bool isComplete() const;
++    // What the service needs to look into the place.
++    Row login() const;
++    std::string recoveryKey() const;
++
++    std::function<void()> onChanged;
++    std::function<void()> onAccepted;
++
++    double contentHeight() const override;
++
++protected:
++    void layoutContent() override;
++
++private:
++    const std::vector<Row>& rows() const { return m_showsComputers ? m_computers : m_places; }
++    std::string& selectedId() { return m_showsComputers ? m_computer : m_place; }
++    bool asksAddress() const;
++    bool asksLogin() const;
++    bool asksKey() const;
++    void show();
++    cutefish::ui::TextField* addField(bool password);
++
++    Card* m_card;
++    cutefish::ui::ListView* m_list;
++    FormCard* m_form;
++    cutefish::ui::Label* m_addressCaption;
++    cutefish::ui::Label* m_loginCaption;
++    cutefish::ui::Label* m_keyCaption;
++    cutefish::ui::TextField* m_address;
++    cutefish::ui::TextField* m_user;
++    cutefish::ui::TextField* m_password;
++    cutefish::ui::TextField* m_key;
++    cutefish::ui::Label* m_message;
++    cutefish::ui::BusyIndicator* m_busyIndicator;
++    std::vector<Row> m_places;
++    std::vector<Row> m_computers;
++    std::string m_place;
++    std::string m_computer;
++    bool m_showsComputers = false;
++    bool m_loading = false;
++    bool m_busy = false;
++};
+diff --git a/src/installerwindow.cpp b/src/installerwindow.cpp
+index 0fcec74..b36c97c 100644
+--- a/src/installerwindow.cpp
++++ b/src/installerwindow.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "installerwindow.h"
+ 
++#include "backuppage.h"
+ #include "components.h"
+ #include "encryptionpage.h"
+ #include "kintsugiospages.h"
+@@ -152,6 +153,7 @@ void InstallerWindow::buildPages()
+                                              tr("Search for a keyboard"), tr("Type here to try the keyboard"));
+     m_target = pages->addChild<TargetPage>();
+     m_earlier = pages->addChild<TargetPage>(TargetPage::Purpose::GoBack);
++    m_backup = pages->addChild<BackupPage>();
+     m_encryption = pages->addChild<EncryptionPage>();
+     m_account = pages->addChild<AccountPage>();
+     m_timeZone = pages->addChild<TimeZonePage>();
+@@ -177,6 +179,8 @@ void InstallerWindow::buildPages()
+     m_target->onAccepted = [this] { primaryClicked(); };
+     m_earlier->onChanged = [this] { updateButtons(); };
+     m_earlier->onAccepted = [this] { primaryClicked(); };
++    m_backup->onChanged = [this] { updateButtons(); };
++    m_backup->onAccepted = [this] { primaryClicked(); };
+     m_encryption->onChanged = [this] { m_account->setUnlocksDisk(m_encryption->isEncrypted()); };
+     m_account->onChanged = [this] { updateButtons(); };
+     m_account->onAccepted = [this] { primaryClicked(); };
+@@ -199,7 +203,7 @@ void InstallerWindow::retranslate()
+     const TimeZonePage* timeZone = m_timeZone;
+     const ProgressPage* progress = m_progress;
+     const RecoveryPage* recovery = m_recovery;
+-    for (View* page : std::initializer_list<View*> {m_welcome, m_network, m_region, m_keyboard, m_target, m_earlier, m_encryption, m_account,
++    for (View* page : std::initializer_list<View*> {m_welcome, m_network, m_region, m_keyboard, m_target, m_earlier, m_backup, m_encryption, m_account,
+                                                     m_timeZone, m_programs, m_overview, m_notice, m_progress,
+                                                     m_recovery, m_result})
+         previous.push_back(m_root->pages->takeChild(page));
+@@ -269,6 +273,8 @@ Page* InstallerWindow::page(Step step) const
+         return m_notice;
+     case Step::Earlier:
+         return m_earlier;
++    case Step::Backup:
++        return m_backup;
+     case Step::Progress:
+         return m_progress;
+     case Step::Recovery:
+@@ -345,6 +351,9 @@ void InstallerWindow::go(Step step)
+     case Step::Earlier:
+         loadEarlierStates();
+         break;
++    case Step::Backup:
++        loadBackupPlaces();
++        break;
+     case Step::TimeZone:
+         chooseTimeZone();
+         m_timeZone->scrollToSelection();
+@@ -428,6 +437,10 @@ void InstallerWindow::updateButtons()
+         break;
+     case Step::Earlier:
+         back->setEnabled(!m_busy);
++        other->setVisible(m_earlierFiles);
++        // TRANSLATORS: A button: look for the backup of another computer.
++        other->setText(tr("Other Backup…"));
++        other->setEnabled(!m_busy);
+         if (m_earlier->isLocked()) {
+             primary->setText(tr("Unlock"));
+             primary->setEnabled(!m_busy && !m_earlier->password().empty());
+@@ -437,6 +450,14 @@ void InstallerWindow::updateButtons()
+             primary->setEnabled(!m_busy && m_earlier->isInstallable());
+         }
+         break;
++    case Step::Backup:
++        back->setEnabled(!m_busy);
++        other->setVisible(!m_backup->showsComputers());
++        // TRANSLATORS: A button: look for disks and servers again.
++        other->setText(tr("Search Again"));
++        other->setEnabled(!m_busy);
++        primary->setEnabled(!m_busy && m_backup->isComplete());
++        break;
+     case Step::Progress:
+         primary->setVisible(false);
+         back->setVisible(false);
+@@ -529,6 +550,9 @@ void InstallerWindow::primaryClicked()
+         else
+             goBackToState();
+         break;
++    case Step::Backup:
++        openBackup();
++        break;
+     case Step::Progress:
+         break;
+     case Step::Recovery:
+@@ -589,6 +613,12 @@ void InstallerWindow::backClicked()
+     case Step::Earlier:
+         go(m_beforeEarlier);
+         break;
++    case Step::Backup:
++        if (m_backup->showsComputers())
++            m_backup->showPlaces();
++        else
++            go(Step::Earlier);
++        break;
+     }
+ }
+ 
+@@ -605,6 +635,12 @@ void InstallerWindow::otherClicked()
+     case Step::Target:
+         openDiskUtility();
+         break;
++    case Step::Earlier:
++        go(Step::Backup);
++        break;
++    case Step::Backup:
++        loadBackupPlaces();
++        break;
+     case Step::Recovery:
+         chooseStick();
+         break;
+@@ -775,7 +811,7 @@ void InstallerWindow::openEarlier(bool files)
+     if (m_step == Step::Progress || m_step == Step::Recovery || m_busy || (m_step == Step::Earlier && m_earlierFiles == files))
+         return;
+     // A result is no step to come back to.
+-    if (m_step != Step::Earlier)
++    if (m_step != Step::Earlier && m_step != Step::Backup)
+         m_beforeEarlier = m_step == Step::Result ? Step::Language : m_step;
+     m_earlierFiles = files;
+     if (m_step == Step::Earlier)
+@@ -819,6 +855,48 @@ void InstallerWindow::goBackToState()
+     });
+ }
+ 
++void InstallerWindow::loadBackupPlaces()
++{
++    m_busy = true;
++    m_backup->setLoading();
++    updateButtons();
++    m_backend.loadBackupPlaces(locale(), [this](std::vector<Row> places, std::string error) {
++        m_busy = false;
++        m_backup->setPlaces(std::move(places));
++        if (!error.empty())
++            m_backup->setProblem(error);
++        updateButtons();
++    });
++}
++
++void InstallerWindow::openBackup()
++{
++    const auto wait = [this](bool busy) {
++        m_busy = busy;
++        m_backup->setBusy(busy);
++        updateButtons();
++    };
++    wait(true);
++    if (!m_backup->showsComputers()) {
++        m_backend.openBackupPlace(locale(), m_backup->login(), [this, wait](std::vector<Row> computers, std::string error) {
++            wait(false);
++            if (error.empty())
++                m_backup->setComputers(std::move(computers));
++            else
++                m_backup->setProblem(error);
++        });
++        return;
++    }
++    m_backend.openBackup(valueOf<std::string>(*m_backup->selected(), "id"), m_backup->recoveryKey(),
++                         [this, wait](std::string error) {
++                             wait(false);
++                             if (error.empty())
++                                 go(Step::Earlier);
++                             else
++                                 m_backup->setProblem(error);
++                         });
++}
++
+ void InstallerWindow::loadPrograms()
+ {
+     m_backend.loadPrograms(locale(), [this](std::vector<Row> programs, std::string error) {
+diff --git a/src/installerwindow.h b/src/installerwindow.h
+index 3d67447..9591045 100644
+--- a/src/installerwindow.h
++++ b/src/installerwindow.h
+@@ -19,6 +19,7 @@ namespace cutefish::ui {
+ class Animation;
+ }
+ 
++class BackupPage;
+ class Page;
+ class LanguagePage;
+ class WelcomePage;
+@@ -57,6 +58,8 @@ public:
+         Notice,
+         // From the menu: to an earlier state of a system, instead of installing.
+         Earlier,
++        // From there, for files in the backup of another computer.
++        Backup,
+         Progress,
+         // Only after encrypting a disk.
+         Recovery,
+@@ -79,6 +82,7 @@ public:
+     ChoicePage* keyboardPage() const { return m_keyboard; }
+     TargetPage* targetPage() const { return m_target; }
+     TargetPage* earlierPage() const { return m_earlier; }
++    BackupPage* backupPage() const { return m_backup; }
+     EncryptionPage* encryptionPage() const { return m_encryption; }
+     AccountPage* accountPage() const { return m_account; }
+     TimeZonePage* timeZonePage() const { return m_timeZone; }
+@@ -101,6 +105,8 @@ public:
+     void openEarlierStates() { openEarlier(false); }
+     // The same for everybody's files, from Time Travel.
+     void openEarlierFiles() { openEarlier(true); }
++    void openOtherBackup() { go(Step::Backup); }
++    bool canGoOn() const { return !m_busy; }
+     void updateButtonsForCapture() { updateButtons(); }
+ 
+ private:
+@@ -127,6 +133,9 @@ private:
+     void openEarlier(bool files);
+     void loadEarlierStates();
+     void goBackToState();
++    void loadBackupPlaces();
++    // The place, or the computer chosen in it.
++    void openBackup();
+     void loadPrograms();
+     void chooseTimeZone();
+     void unlock();
+@@ -154,6 +163,7 @@ private:
+     ChoicePage* m_keyboard = nullptr;
+     TargetPage* m_target = nullptr;
+     TargetPage* m_earlier = nullptr;
++    BackupPage* m_backup = nullptr;
+     EncryptionPage* m_encryption = nullptr;
+     AccountPage* m_account = nullptr;
+     TimeZonePage* m_timeZone = nullptr;
+diff --git a/tests/capture.cpp b/tests/capture.cpp
+index fe0a79d..71c09d8 100644
+--- a/tests/capture.cpp
++++ b/tests/capture.cpp
+@@ -6,6 +6,7 @@
+ // and prints each text that does not fit its place, for a run in another
+ // language; the exit status is 2 when one does not.
+ #include "backend.h"
++#include "backuppage.h"
+ #include "components.h"
+ #include "encryptionpage.h"
+ #include "installerwindow.h"
+@@ -218,6 +219,7 @@ int main(int argc, char** argv)
+                       "Passwörter bleiben, wie sie jetzt sind. Die heutigen Dateien werden eine Woche aufbewahrt: Du kommst "
+                       "auf demselben Weg wieder zu ihnen.");
+     };
++    window.openEarlierFiles();
+     window.earlierPage()->setTargets({files("a", "02.01.2027, 10:00", "Schnappschuss auf diesem Computer"),
+                                       files("b", "02.01.2027, 09:00", "Backup auf nas.local"),
+                                       files("c", "01.01.2027, 21:00", "Backup auf nas.local")}, "b");
+@@ -225,6 +227,26 @@ int main(int argc, char** argv)
+     window.earlierPage()->setTargets({}, {});
+     save("2-files-none");
+ 
++    BackupPage* backup = window.backupPage();
++    const auto place = [](const char* id, const char* kind, const char* title, const char* line) {
++        return Row {{"id", Variant(std::string(id))}, {"kind", Variant(std::string(kind))},
++                    {"title", Variant(std::string(title))}, {"disk", Variant(std::string(line))}};
++    };
++    backup->setPlaces({place("d", "disk", "Elements", "2 TB"), place("s", "server", "NAS", "Freigabe TimeMachine im Netzwerk"),
++                       place("m", "manual", "Anderer Server", "Mit seiner Adresse")});
++    window.showStep(InstallerWindow::Step::Backup);
++    save("2-backup");
++    backup->select("s");
++    save("2-backup-server");
++    backup->select("m");
++    backup->setProblem("Der Backup-Server lehnt den Namen oder das Passwort ab.");
++    window.updateButtonsForCapture();
++    save("2-backup-manual");
++    backup->setComputers({place("a", "computer", "annas-macbook-pro", "Letztes Backup: 02.01.2027, 10:00"),
++                          place("b", "computer", "buero", "Letztes Backup: 01.12.2026, 18:00")});
++    backup->select("a");
++    save("2-backup-key");
++
+     window.showStep(InstallerWindow::Step::Encryption);
+     save("3-encryption-on");
+     window.encryptionPage()->setEncrypted(false);
+diff --git a/tests/flow_test.cpp b/tests/flow_test.cpp
+index a5a6707..a91be82 100644
+--- a/tests/flow_test.cpp
++++ b/tests/flow_test.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
+ #include "backend.h"
++#include "backuppage.h"
+ #include "components.h"
+ #include "installerwindow.h"
+ #include "kintsugiospages.h"
+@@ -316,6 +317,104 @@ TEST(InstallerWindow, restoresEarlierFiles)
+     EXPECT_EQ(valueOf<std::string>(*window.earlierPage()->selected(), "id"), "system");
+ }
+ 
++// The backup of another computer: a place, its login, the computer and its key,
++// and then its backups are among the earlier files.
++TEST(InstallerWindow, opensTheBackupOfAnotherComputer)
++{
++    int argc = 1;
++    char name[] = "installer-tests";
++    char* argv[] = {name, nullptr};
++    ui::Application app(argc, argv, ui::Application::Platform::Headless);
++    base::EventLoop& loop = app.loop();
++    const auto open = [&loop] { return base::dbus::Connection::open(base::dbus::Connection::Bus::Session, &loop); };
++    const std::unique_ptr<base::dbus::Connection> services = open();
++    const std::unique_ptr<base::dbus::Connection> bus = open();
++    if (!services || !bus)
++        GTEST_SKIP() << "No session bus";
++
++    std::optional<Row> login;
++    std::vector<std::string> keys;
++    int searches = 0;
++    const auto row = [](const char* id, const char* kind, const char* title) {
++        return Row {{"id", text(id)}, {"kind", text(kind)}, {"title", text(title)}, {"disk", text("x")}};
++    };
++    base::dbus::Object service(services.get(), installer::kPath, installer::kInterface);
++    service.addMethod("GetDefaults", [] { return Row {}; });
++    service.addMethod("GetLocation", [] { return Row {}; });
++    service.addMethod("GetKeyboards", [](const std::string&) { return std::vector<Row> {}; });
++    service.addMethod("GetEarlierFiles", [&](const std::string&) {
++        return keys.size() < 2 ? std::vector<Row> {} : std::vector<Row> {row("other", "state", "2027-01-02, 10:00")};
++    });
++    service.addMethod("GetBackupPlaces", [&](const std::string&) {
++        ++searches;
++        return std::vector<Row> {row("d", "disk", "Elements"), row("s", "server", "NAS"), row("m", "manual", "Other Server")};
++    });
++    service.addMethod("OpenBackupPlace", [&](const std::string&, const Row& asked) {
++        login = asked;
++        return std::vector<Row> {row("c", "computer", "anna-pc")};
++    });
++    service.addMethod("OpenBackup", [&](const std::string& id, const std::string& key) {
++        keys.push_back(id + ":" + key);
++        return std::string(keys.size() < 2 ? "wrong" : "");
++    });
++    ASSERT_TRUE(service.publish());
++    ASSERT_TRUE(services->requestName(installer::kService));
++
++    Backend backend(bus.get(), bus.get());
++    InstallerWindow window(backend);
++    window.window().show();
++    BackupPage* page = window.backupPage();
++    const auto type = [&](const char* typed) { ui::TestInput::typeText(window.window(), typed); };
++    const auto press = [&](double x) {
++        window.window().grab();
++        ui::TestInput::click(window.window(), {x, kWindowHeight - kWindowMargin - kButtonHeight / 2});
++    };
++    const double primary = kWindowWidth - kWindowMargin - 20;
++    const double back = primary - 150;      // at the left of the other
++    ui::TestInput::setKeyboardFocus(window.window(), true);
++
++    window.openEarlierFiles();
++    window.showStep(Step::Earlier);
++    window.openOtherBackup();
++    ASSERT_EQ(window.step(), Step::Backup);
++    ASSERT_TRUE(runUntil(loop, [&] { return searches == 1 && !page->isComplete() && window.canGoOn(); }));
++    // A disk needs no login, a server typed in needs all three
++    page->select("d");
++    EXPECT_TRUE(page->isComplete());
++    page->select("m");
++    EXPECT_FALSE(page->isComplete());
++    type("nas.local/Backups");
++    EXPECT_FALSE(page->isComplete());
++    page->select("s");
++    EXPECT_FALSE(page->isComplete());
++    type("anna");
++    EXPECT_TRUE(page->isComplete());
++    EXPECT_EQ(page->login().count("address"), 0u);
++    ASSERT_TRUE(runUntil(loop, [&] {
++        if (!login)
++            press(primary);
++        return page->showsComputers();
++    }));
++    EXPECT_EQ(valueOf<std::string>(*login, "id"), "s");
++    EXPECT_EQ(valueOf<std::string>(*login, "user"), "anna");
++    // The only computer is chosen; back leads to the place with its login
++    EXPECT_FALSE(page->isComplete());
++    press(back);
++    EXPECT_FALSE(page->showsComputers());
++    EXPECT_EQ(valueOf<std::string>(page->login(), "user"), "anna");
++    press(primary);
++    ASSERT_TRUE(runUntil(loop, [&] { return page->showsComputers(); }));
++    type("AB");
++    press(primary);
++    ASSERT_TRUE(runUntil(loop, [&] { return keys.size() == 1 && window.canGoOn(); }));
++    EXPECT_EQ(window.step(), Step::Backup);     // a wrong key
++    type("C");
++    press(primary);
++    ASSERT_TRUE(runUntil(loop, [&] { return window.step() == Step::Earlier && window.earlierPage()->isInstallable(); }));
++    EXPECT_EQ(keys, (std::vector<std::string> {"c:AB", "c:ABC"}));
++    EXPECT_EQ(valueOf<std::string>(*window.earlierPage()->selected(), "id"), "other");
++}
++
+ // The menu bar leads to a terminal while the first page is still open: the
+ // keyboard is the one of the language marked there.
+ TEST(InstallerWindow, theKeyboardFollowsTheLanguageAtOnce)
